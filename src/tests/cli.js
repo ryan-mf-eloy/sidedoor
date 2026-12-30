@@ -49,10 +49,12 @@ export async function testCommand(names, values, { print }) {
   let app = null;
   let program = null;
   let running = null; // { base, id }
+  let starting = null; // the answer that will say its id
   const stop = async () => { if (program) await program.stop(); if (app) await app.close(); };
   let stopping = false;
   // First the run, whose clean-up still needs the app, then the app.
   const halt = async () => {
+    if (starting) await starting.catch(() => {});
     if (running) {
       const { base, id } = running;
       await appRequest(base, 'POST', `/test-runs/${id}/cancel`, {}).catch(() => {});
@@ -87,8 +89,10 @@ export async function testCommand(names, values, { print }) {
     if (values['wait-for']) await waitFor(values['wait-for'], program, Number(values['wait-seconds']) || 60);
 
     const variables = Object.fromEntries((values.var || []).map((pair) => { const at = pair.indexOf('='); if (at < 1) throw new Problem(`--var needs name=value, not "${pair}"`); return [pair.slice(0, at), pair.slice(at + 1)]; }));
-    const run = await appRequest(base, 'POST', '/test-runs', { ...(values.workflow ? { workflow: values.workflow } : {}), ...(names.length ? { names } : {}), ...(values.suite ? { suites: values.suite } : {}), ...(values.tag ? { tags: values.tag } : {}), ...(values.env ? { environment: values.env } : {}), variables, bail: !!values.bail, trigger: 'cli' });
-    running = { base, id: run.id };
+    // Stopped while the app was starting: then no test begins.
+    if (stopping) return;
+    starting = appRequest(base, 'POST', '/test-runs', { ...(values.workflow ? { workflow: values.workflow } : {}), ...(names.length ? { names } : {}), ...(values.suite ? { suites: values.suite } : {}), ...(values.tag ? { tags: values.tag } : {}), ...(values.env ? { environment: values.env } : {}), variables, bail: !!values.bail, trigger: 'cli' }).then((begun) => { running = { base, id: begun.id }; return begun; });
+    const run = await starting;
 
     let current;
     const told = new Set();
