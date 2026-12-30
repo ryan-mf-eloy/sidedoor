@@ -79,13 +79,26 @@ const boardEl = () => document.getElementById('board');
 // What had the focus is gone: the keys go on working on the canvas.
 const hold = () => { if (boardEl() && boardEl().contains(document.activeElement)) boardEl().focus(); };
 const world = (event) => { const box = boardEl().getBoundingClientRect(); const { x, y, z } = state.board.view; return { x: (event.clientX - box.left - x) / z, y: (event.clientY - box.top - y) / z }; };
+const groundOf = ({ x, y, z }) => `background-size:${24 * z}px ${24 * z}px;background-position:${x}px ${y}px`;
+const worldOf = ({ x, y, z }) => `transform:translate(${x}px,${y}px) scale(${z})`;
+// While only the view moves, nothing on the canvas is drawn anew: with hundreds of cards
+// that is the difference between smooth and not. The rest of the screen follows after it.
+let still = null;
+function look() {
+  const el = boardEl();
+  if (!el || !state.board.view) return;
+  el.style.cssText = groundOf(state.board.view);
+  el.querySelector('.board-world').style.cssText = worldOf(state.board.view);
+  clearTimeout(still);
+  still = setTimeout(update, 90);
+}
 function zoomTo(z, at = null) {
   const { view } = state.board;
   const el = boardEl();
   const next = Math.min(MAX, Math.max(MIN, z));
   const point = at || { x: el.clientWidth / 2, y: el.clientHeight / 2 };
   Object.assign(view, { x: point.x - ((point.x - view.x) / view.z) * next, y: point.y - ((point.y - view.y) / view.z) * next, z: next });
-  update();
+  if (at) look(); else update();
 }
 // When it is opened, small print is not what anybody wants to see first.
 export function fit({ least = MIN } = {}) {
@@ -149,7 +162,7 @@ function move(event) {
     const z = Math.min(MAX, Math.max(MIN, gesture.view.z * (now.d / Math.max(1, gesture.d))));
     const point = { x: (gesture.x - box.left - gesture.view.x) / gesture.view.z, y: (gesture.y - box.top - gesture.view.y) / gesture.view.z };
     board.view = { z, x: now.x - box.left - point.x * z, y: now.y - box.top - point.y * z };
-    update();
+    look();
     return;
   }
   if (event.pointerId !== gesture.id) return;
@@ -161,9 +174,10 @@ function move(event) {
     // From here on the pointer may leave the canvas.
     try { boardEl().setPointerCapture(event.pointerId); } catch { /* it has been lifted */ }
     if (gesture.type === 'move' && gesture.ids.join() !== picked().join()) pick(gesture.ids, { quiet: true });
+    update();
   }
   const { z } = board.view;
-  if (gesture.type === 'pan') board.view = { z, x: gesture.view.x + dx, y: gesture.view.y + dy };
+  if (gesture.type === 'pan') { board.view = { z, x: gesture.view.x + dx, y: gesture.view.y + dy }; look(); return; }
   if (gesture.type === 'move') Object.assign(gesture, { dx: Math.round(dx / z / SIZE.grid) * SIZE.grid, dy: Math.round(dy / z / SIZE.grid) * SIZE.grid });
   if (gesture.type === 'frame') gesture.at = world(event);
   if (gesture.type === 'size') editCard(gesture.card, (node) => { node.w = Math.min(800, Math.max(120, Math.round((gesture.w + dx / z) / 8) * 8)); node.h = Math.min(800, Math.max(56, Math.round((gesture.h + dy / z) / 8) * 8)); }, { together: 'size' });
@@ -193,7 +207,7 @@ function wheel(event) {
   if (event.ctrlKey || event.metaKey) { const box = boardEl().getBoundingClientRect(); zoomTo(view.z * Math.exp(-Math.max(-30, Math.min(30, event.deltaY * unit)) * 0.01), { x: event.clientX - box.left, y: event.clientY - box.top }); return; }
   const [x, y] = event.shiftKey && !event.deltaX ? [event.deltaY, 0] : [event.deltaX, event.deltaY];
   Object.assign(view, { x: view.x - x * unit, y: view.y - y * unit });
-  update();
+  look();
 }
 function click(event) {
   if (quiet) { quiet = false; return; }
@@ -339,11 +353,11 @@ function canvas(board) {
   const row = state.route.query.step || null;
   return h('div', {
     key: 'canvas', id: 'board', class: `board ${gesture && gesture.moved ? `is-${gesture.type}` : ''}`, tabindex: '0', role: 'region', 'aria-label': t('Canvas'), 'aria-describedby': 'board-keys',
-    style: `background-size:${24 * shown.z}px ${24 * shown.z}px;background-position:${shown.x}px ${shown.y}px`,
+    style: groundOf(shown),
     mount: () => { if (!state.board.view) fit({ least: 0.6 }); }, onpointerdown: down, onpointermove: move, onpointerup: up, onpointercancel: up, onwheel: wheel, onclick: click, ondblclick: twice,
   },
   h('p', { id: 'board-keys', class: 'sr-only' }, t('Tab goes from card to card and Enter chooses one. Arrow keys move the chosen card, Delete takes it away.')),
-  h('div', { class: `board-world ${board.glide ? 'gliding' : ''}`, style: `transform:translate(${shown.x}px,${shown.y}px) scale(${shown.z});${view ? '' : 'visibility:hidden'}` },
+  h('div', { class: `board-world ${board.glide ? 'gliding' : ''}`, style: `${worldOf(shown)}${view ? '' : ';visibility:hidden'}` },
     lines(draft, all, { chosen, row, link }),
     draft.nodes.map((node, i) => cardView(node, i, { ids, near, row: chosen === node ? row : null })),
     draft.links.map((item) => linkLabel(item, draft.links, link, near && !(chosen && (item.from === chosen.id || item.to === chosen.id)))),
