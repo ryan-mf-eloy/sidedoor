@@ -206,7 +206,7 @@ function addMenu(entry, list, label, { small = true, kind = '' } = {}) {
   return menu((props) => h('button', { type: 'button', class: `btn ${small ? 'sm' : ''} ${kind}`, ...props }, icon('plus', { w: 14 }), label), typeItems(add));
 }
 // Below the list on a small screen, so it is brought into view.
-const choose = (id) => { replaceQuery({ ...state.route.query, step: id }); update(); if (window.innerWidth <= 900) requestAnimationFrame(() => requestAnimationFrame(() => { const panel = document.getElementById('step-panel'); if (panel) panel.scrollIntoView({ block: 'start' }); })); };
+const choose = (id) => { replaceQuery({ ...state.route.query, step: id }); update(); if (window.innerWidth <= 900 && state.route.name === 'test') requestAnimationFrame(() => requestAnimationFrame(() => { const panel = document.getElementById('step-panel'); if (panel) panel.scrollIntoView({ block: 'start' }); })); };
 let dragged = null;
 function stepButton({ step, path, depth, index, total }, entry, chosen) {
   const outcome = stepOutcome(step.id);

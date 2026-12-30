@@ -25,8 +25,10 @@ export function side() {
   const link = pickedLink();
   const node = ids.length === 1 ? cardOf(ids[0]) : null;
   const wide = node && node.kind === 'test' && state.route.query.step && state.test && state.test.id === node.ref;
-  return h('aside', { id: 'canvas-side', class: `board-side ${wide ? 'wide' : ''}`, 'aria-label': t('Details') },
-    h('div', { class: 'side-body', key: link ? `link-${link.from}-${link.to}` : ids.join() || 'all' }, link ? linkSide(link) : ids.length > 1 ? severalSide(ids) : !node ? workflowSide(board) : isMissing(node) ? missingSide(node) : { test: testSide, endpoint: endpointSide, place: placeSide, note: noteSide }[node.kind](node)));
+  // Something else is shown from its beginning, and to a keyboard that was in here as well.
+  const held = (el) => requestAnimationFrame(() => { if (document.activeElement === document.body) el.focus({ preventScroll: true }); });
+  return h('aside', { id: 'canvas-side', key: link ? `link-${link.from}-${link.to}` : `${ids.join() || 'all'} ${wide ? state.route.query.step : ''}`, class: `board-side ${wide ? 'wide' : ''}`, tabindex: '-1', 'aria-label': t('Details'), mount: held },
+    h('div', { class: 'side-body' }, link ? linkSide(link) : ids.length > 1 ? severalSide(ids) : !node ? workflowSide(board) : isMissing(node) ? missingSide(node) : { test: testSide, endpoint: endpointSide, place: placeSide, note: noteSide }[node.kind](node)));
 }
 
 // ---------------- the workflow ----------------
