@@ -39,6 +39,9 @@ function dispatch(event) {
   if (handler) handler(event);
 }
 
+// "1." on its way to "1.5" is stored as 1, and must not be written back as that.
+const typing = (el, next) => el.inputMode === 'decimal' && el === document.activeElement && el.value !== '' && next !== '' && Number(el.value) === Number(next);
+
 function setProp(el, name, value, before) {
   if (name === 'key' || name === 'mount' || name === 'unmount') return;
   if (name.startsWith('on')) {
@@ -51,7 +54,7 @@ function setProp(el, name, value, before) {
   }
   if (name === 'html') { if (value !== before) el.innerHTML = value == null ? '' : value; return; }
   // Compared with the live value, not the last one: the user may have typed.
-  if (name === 'value') { const next = value == null ? '' : String(value); if (el.value !== next) el.value = next; return; }
+  if (name === 'value') { const next = value == null ? '' : String(value); if (el.value !== next && !typing(el, next)) el.value = next; return; }
   if (name === 'checked') { el.checked = !!value; return; }
   if (value === before) return;
   if (value == null || value === false) el.removeAttribute(name);

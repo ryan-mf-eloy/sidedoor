@@ -616,11 +616,15 @@ export class Store {
     return { runId: run.id, answer: last.responseStatus >= 400 ? String(last.responseBody || '').slice(0, 300) : null, status: run.status, total: run.jobs.length, target: last.requestUrl || null, responseStatus: last.responseStatus ?? null, error: bad.lastError || last.error || null };
   }
   // The same callbacks once more, as they are set up now.
-  againEventRun(id) {
+  // contextOf(run, events) says what fills them, when the run does not know it any more.
+  againEventRun(id, contextOf) {
     const row = this.db.prepare('SELECT * FROM event_runs WHERE id=?').get(id);
     if (!row) return null;
     const events = this.listScenarioEvents(row.scenario_id).filter((event) => event.enabled);
-    return events.length ? this.createEventRun({ endpointId: row.endpoint_id, scenarioId: row.scenario_id, requestId: row.request_id, source: 'test', events, context: safeParse(row.context, {}) || {} }) : null;
+    if (!events.length) return null;
+    const kept = safeParse(row.context, {}) || {};
+    const context = Object.keys(kept).length ? kept : contextOf({ endpointId: row.endpoint_id, requestId: row.request_id }, events);
+    return this.createEventRun({ endpointId: row.endpoint_id, scenarioId: row.scenario_id, requestId: row.request_id, source: 'test', events, context });
   }
   nextEventJobAt(now = 0) {
     const row = this.db.prepare(
@@ -735,7 +739,8 @@ export class Store {
   _forgetRunSecrets(runId) {
     const row = this.db.prepare('SELECT events_snapshot FROM event_runs WHERE id=?').get(runId);
     const events = (safeParse(row && row.events_snapshot, []) || []).map((event) => ({ ...event, request: { ...event.request, auth: undefined, hmac: undefined, headers: undefined, payload: undefined } }));
-    this.db.prepare("UPDATE event_runs SET context='{}', events_snapshot=? WHERE id=?").run(JSON.stringify(events), runId);
+    // Sample data of a try stays: it was typed for it, and nothing else holds it.
+    this.db.prepare("UPDATE event_runs SET context=CASE WHEN request_id IS NULL AND source='test' THEN context ELSE '{}' END, events_snapshot=? WHERE id=?").run(JSON.stringify(events), runId);
   }
   recordEventAttempt(jobId, outcome, now = Date.now()) {
     return this.tx(() => {
@@ -1312,6 +1317,9 @@ export class Store {
           const edge = this.db.prepare('SELECT seq FROM requests WHERE endpoint_id=? AND pinned=0 ORDER BY seq DESC LIMIT 1 OFFSET ?').get(ep.id, rule.maxRequests);
           if (edge) drop('DELETE FROM requests WHERE id IN (SELECT id FROM requests WHERE endpoint_id=? AND pinned=0 AND seq<=? LIMIT ?)', ep.id, edge.seq);
         }
+        // The general limit is for everything together, further down.
+        const own = ep.retention ? object(ep.retention).maxMegabytes : 0;
+        if (own > 0) drop('DELETE FROM requests WHERE id IN (SELECT id FROM (SELECT id, SUM(size + COALESCE(LENGTH(response_body),0)) OVER (ORDER BY seq DESC) AS kept FROM requests WHERE endpoint_id=? AND pinned=0) WHERE kept>? LIMIT ?)', ep.id, own * 1048576);
         if (removed > before) this.db.prepare('UPDATE endpoints SET request_count=(SELECT COUNT(*) FROM requests WHERE endpoint_id=endpoints.id) WHERE id=?').run(ep.id);
       }
       if (global.maxAgeDays > 0) {

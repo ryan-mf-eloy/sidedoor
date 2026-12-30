@@ -24,6 +24,15 @@ test('enabled without secret → invalid, not a silent bypass', () => {
   assert.equal(r.reason, 'no-secret-configured');
 });
 
+test('what a custom signature covers may be written {body} or {{body}}', () => {
+  const headers = { 'x-ts': '123', 'x-signature': compute('sha256', secret, `123.${body}|https://a.example/x|{other}`, 'hex') };
+  for (const payloadTemplate of ['{timestamp}.{body}|{url}|{other}', '{{timestamp}}.{{body}}|{{url}}|{other}']) {
+    const cfg = { enabled: true, provider: 'custom', secret, algo: 'sha256', header: 'X-Signature', encoding: 'hex', timestampHeader: 'X-Ts', payloadTemplate };
+    assert.equal(verify(cfg, { headers, rawBody: body, urls: ['https://a.example/x'] }).result, 'valid', payloadTemplate);
+    assert.equal(verify(cfg, { headers, rawBody: `${body} `, urls: ['https://a.example/x'] }).result, 'invalid', payloadTemplate);
+  }
+});
+
 test('custom provider: valid and invalid', () => {
   const cfg = { enabled: true, provider: 'custom', secret, algo: 'sha256', header: 'X-Signature', encoding: 'hex' };
   const sig = compute('sha256', secret, body, 'hex');

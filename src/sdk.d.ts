@@ -35,11 +35,11 @@ export interface Sidegate {
   pack(id: 'pix' | 'llm' | 'flaky'): Promise<Record<string, Endpoint>>;
   apply(file: string, variables?: Record<string, string>): Promise<Sidegate>;
   endpoint(slug: string): Endpoint | null;
-  simulate(options: ProviderEvent & { endpointId?: string; target?: string; copies?: number; duplicates?: number; shuffle?: boolean; concurrency?: number; retries?: number; retryDelayMs?: number; badSignatures?: number }): Promise<{ events: number; delivered: number; sends: number; retried: number; badSignaturesAccepted: number }>;
+  simulate(options: ProviderEvent & { endpointId?: string; target?: string; copies?: number; duplicates?: number; shuffle?: boolean; concurrency?: number; retries?: number; retryDelayMs?: number; badSignatures?: number }): Promise<{ events: number; delivered: number; sends: number; retried: number; signed: boolean; badSignaturesAccepted: number }>;
   /** Runs one test. Rejects with TestRunError when it fails. */
   test(definition: TestDefinition, options?: RunOptions): Promise<TestRun>;
   /** Runs stored tests, all of them when nothing is chosen. */
-  runTests(options?: RunOptions & { names?: string[]; suites?: string[]; tags?: string[] }): Promise<TestRun>;
+  runTests(options?: RunOptions & { names?: string[]; suites?: string[]; tags?: string[]; workflow?: string; nodeIds?: string[] }): Promise<TestRun>;
   stop(): Promise<void>;
   [Symbol.asyncDispose](): Promise<void>;
 }

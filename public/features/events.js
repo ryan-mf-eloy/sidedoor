@@ -5,7 +5,7 @@ import { duration, number, plural, t } from '../core/i18n.js';
 import { edit, form, isDirty, openDialog, state, submit, update } from '../core/store.js';
 import { go, href } from '../core/data.js';
 import { headersFromText, numeric } from '../core/drafts.js';
-import { badge, button, code, codeEditor, dialogView, field, input, loading, METHODS, note, outcome, segmented, select, status, suggest, templateSuggestions, textarea, toggle } from '../components/base.js';
+import { badge, button, code, codeEditor, dialogView, field, fold, input, loading, METHODS, note, outcome, reasonOf, segmented, select, status, suggest, templateSuggestions, textarea, toggle } from '../components/base.js';
 import { exampleBody, examplePath, routesOf } from './mock.js';
 import { callbackLine, callbacksOpen, diagnose } from './traffic.js';
 import { missingCredential } from './how.js';
@@ -66,7 +66,7 @@ export function openSendEvent(endpoint, route = null) {
         many && h('div', { class: 'stack' },
           h('div', { class: 'grid3' }, count(t('Different events'), 'copies'), count(t('Extra copies of each'), 'duplicates'), count(t('At the same time'), 'concurrency'), count(t('Retries after a failure'), 'retries'), count(t('With a wrong signature'), 'badSignatures', endpoint.signed ? undefined : t('This endpoint does not verify signatures'))),
           toggle(t('Out of order'), value.shuffle, () => change('shuffle')(!value.shuffle))),
-        !many && h('details', {}, h('summary', {}, t('Options')), h('div', { class: 'stack', style: 'margin-top:12px' }, field(t('Headers'), textarea(value.headersText, change('headersText'), { mono: true, rows: 2, placeholder: 'X-Example: value' }), { id: 'se-headers', error: errors.headers, hint: t('One per line') }), toggle(t('With the right credentials and signature'), value.sign, () => change('sign')(!value.sign), { hint: t('Turn off to see how an impostor is treated.') }))),
+        !many && fold(t('Options'), h('div', { class: 'stack' }, field(t('Headers'), textarea(value.headersText, change('headersText'), { mono: true, rows: 2, placeholder: 'X-Example: value' }), { id: 'se-headers', error: errors.headers, hint: t('One per line') }), toggle(t('With the right credentials and signature'), value.sign, () => change('sign')(!value.sign), { hint: t('Turn off to see how an impostor is treated.') }))),
         many && entry.saving && note('', t('Sending and retrying. This can take up to a minute.')),
         entry.failed && !Object.keys(errors).length && note('danger', entry.failed),
         entry.report && many && reportView(entry.report, endpoint)),
@@ -113,5 +113,5 @@ function reportView(report, endpoint) {
       report.attempts.some((item) => item.badSignature) && line(!report.badSignaturesAccepted, report.badSignaturesAccepted ? plural(report.badSignaturesAccepted, '{n} wrong signature was accepted', '{n} wrong signatures were accepted') : t('Every wrong signature was refused')),
       report.notSent > 0 && line(false, plural(report.notSent, '{n} was not sent, the time ran out', '{n} were not sent, the time ran out'))),
     h('div', { class: 'small muted' }, t('Typical answer {median}, slowest {slowest}', { median: duration(report.medianMs), slowest: duration(report.slowestMs) })),
-    h('details', {}, h('summary', { class: 'small' }, t('Every send, in order')), h('div', { class: 'scroll-x', style: 'max-height:260px;overflow:auto' }, h('table', { class: 'data' }, h('tbody', {}, report.attempts.map((item) => h('tr', { key: item.order }, h('td', {}, item.requestId ? h('a', { class: 'link', href: href('request', { id: endpoint.id, request: item.requestId }), onclick: () => { state.dialogs = []; } }, item.order) : item.order), h('td', {}, item.badSignature ? t('Wrong signature') : t('Event {n}', { n: item.event }), item.duplicate && ` · ${t('copy')}`, item.attempt > 1 && ` · ${t('attempt {n}', { n: item.attempt })}`), h('td', {}, item.status ? status(item.status) : h('span', { class: 't-danger' }, item.error)), h('td', { class: 'nowrap' }, duration(item.durationMs)))))))));
+    fold(t('Every send, in order'), h('div', { class: 'scroll-x', style: 'max-height:260px;overflow:auto' }, h('table', { class: 'data' }, h('tbody', {}, report.attempts.map((item) => h('tr', { key: item.order }, h('td', {}, item.requestId ? h('a', { class: 'link', href: href('request', { id: endpoint.id, request: item.requestId }), onclick: () => { state.dialogs = []; } }, item.order) : item.order), h('td', {}, item.badSignature ? t('Wrong signature') : t('Event {n}', { n: item.event }), item.duplicate && ` · ${t('repeated')}`, item.attempt > 1 && ` · ${t('attempt {n}', { n: item.attempt })}`), h('td', {}, item.status ? status(item.status) : h('span', { class: 't-danger' }, reasonOf(item.error))), h('td', { class: 'nowrap' }, duration(item.durationMs))))))), { small: true }));
 }

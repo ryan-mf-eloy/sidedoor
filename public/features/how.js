@@ -3,7 +3,7 @@ import { h } from '../core/vdom.js';
 import { number, plural, relative, t } from '../core/i18n.js';
 import { state } from '../core/store.js';
 import { href } from '../core/data.js';
-import { icon, linkButton } from '../components/base.js';
+import { icon, linkButton, tip } from '../components/base.js';
 import { flow } from '../components/flow.js';
 
 const bare = (url) => String(url || '').replace(/^\w+:\/\//, '');
@@ -74,7 +74,7 @@ function liveStops(endpoint, at) {
 export function endpointFlow(endpoint, routes) {
   const at = (tab, query) => href('endpoint', { id: endpoint.id, tab }, query);
   const stops = endpoint.protocol !== 'http' ? liveStops(endpoint, at) : endpoint.type === 'mock' ? mockStops(endpoint, routes.filter((route) => route.enabled), at) : webhookStops(endpoint, at);
-  return h('section', { class: 'card stack' }, h('div', {}, h('h2', {}, t('What happens to a call')), h('p', { class: 'small muted' }, t('Click a part to change it.'))), flow(stops));
+  return h('section', { class: 'card stack' }, h('div', { class: 'label-row' }, h('h2', {}, t('What happens to a call')), tip(t('Click a part to change it.'))), flow(stops));
 }
 
 // ---------------- one that is being created ----------------
@@ -94,7 +94,7 @@ export function newFlow(value, mock, address) {
   ]);
 }
 
-// ---------------- the three things Sidegate does ----------------
+// ---------------- the things Sidegate does ----------------
 export const WAYS = () => ({
   webhook: {
     icon: 'webhook', title: t('Receive webhooks'), text: t('Get an address for Stripe, GitHub or any other service, and see everything it sends.'),
@@ -110,6 +110,11 @@ export const WAYS = () => ({
     icon: 'flask', title: t('Test your app'), text: t('Write down what should happen once, and check it again with one click, on a schedule or in CI.'),
     stops: [{ icon: 'play', title: t('A test calls your app') }, { icon: 'mock', title: t('Your app calls the mock') }, { icon: 'check', title: t('All of it is checked') }],
     action: [t('Create a test'), 'tests', {}],
+  },
+  flow: {
+    icon: 'flow', title: t('See the whole flow'), text: t('Put tests, mocks and webhooks on a canvas, connect them in the order they run, and watch every step.'),
+    stops: [{ icon: 'flask', title: t('One test passes') }, { icon: 'link', title: t('The next one gets its values') }, { icon: 'warning', title: t('Another way when one fails') }],
+    action: [t('Create a workflow'), 'workflows', {}],
   },
 });
 export const wayFlow = (id) => flow(WAYS()[id].stops, { plain: true });
@@ -134,6 +139,7 @@ const WORDS = () => [
   [t('Callback'), t('A request that a mock sends to your app after its answer, as a payment provider would.')],
   [t('Traffic'), t('Every request that came in, with its content, its answer and what happened to it. Any of them can be sent again.')],
   [t('Test'), t('Steps that call your app and check what happens, one after the other.')],
+  [t('Workflow'), t('Tests in an order of their own on a canvas, with what they call. Each can wait for another one and gets the values it saved.')],
   [t('Environment'), t('Addresses and secrets that tests use, so that the same test runs on your computer and on a server.')],
   [t('Project, suite'), t('Headings in a list. A project groups webhooks and mocks, a suite groups tests, which can then run together.')],
   [t('Workspace'), t('A separate place with its own endpoints and tests, for example one for each client.')],
@@ -143,15 +149,16 @@ const WORDS = () => [
 export const SHORTCUTS = () => [
   [t('Anywhere'), [[['Ctrl', 'K'], t('Search anything')], [['?'], t('Shortcuts')], [['Esc'], t('Close')]]],
   [t('In a list of requests'), [[['/'], t('Search the requests')], [['J'], t('Next request')], [['K'], t('Previous request')], [['Enter'], t('Open the selected request')], [['X'], t('Choose a request to compare')], [['P'], t('Pause or resume')]]],
-  [t('In a test'), [[['Ctrl', 'Enter'], t('Run the open test')], [['Ctrl', 'S'], t('Save the open test')], [['Alt', '↑'], t('Move the chosen step')]]],
+  [t('In a test'), [[['Ctrl', 'Enter'], t('Run the open test')], [['Ctrl', 'S'], t('Save the open test')], [['↑', '↓', '←', '→'], t('Go from step to step')], [['Alt', '↑'], t('Move the chosen step')], [['Alt', '→'], t('Run it together with the one above')]]],
+  [t('On a canvas'), [[['Ctrl', 'Enter'], t('Run the workflow')], [['←', '→'], t('Move the chosen cards, further with Shift')], [['Delete'], t('Take them off the canvas')], [['Ctrl', 'Z'], t('Undo, and with Shift redo')], [['Ctrl', 'A'], t('Choose all cards')], [['+', '−'], t('Zoom')], [['1'], t('Show everything')]]],
 ];
 export const shortcutList = () => h('div', { class: 'stack' }, SHORTCUTS().map(([title, rows]) => h('div', { key: title, class: 'stack tight' }, h('h3', {}, title), h('dl', { class: 'keys' }, rows.map(([keys, text]) => h('div', { key: text, class: 'row' }, h('dt', { style: 'width:130px' }, keys.map((key) => h('kbd', { key, class: 'badge', style: 'margin-right:4px' }, key))), h('dd', {}, text)))))));
 const DOCS = 'https://github.com/ryan-mf-eloy/sidegate/tree/main/docs';
 export function helpScreen() {
   const local = String(state.baseUrls.local || '');
-  return h('div', { class: 'page' }, h('div', { class: 'page-head' }, h('div', { class: 'grow' }, h('h1', {}, t('How Sidegate works')), h('p', { class: 'muted', style: 'max-width:75ch' }, t('Sidegate runs on this computer and stands between your app and the services it talks to. Your endpoints answer at {address}.', { address: local }))),
+  return h('div', { class: 'page' }, h('div', { class: 'page-head' }, h('div', { class: 'grow label-row' }, h('h1', {}, t('How Sidegate works')), tip(t('Sidegate runs on this computer and stands between your app and the services it talks to. Your endpoints answer at {address}.', { address: local }))),
     h('a', { class: 'btn', href: DOCS, target: '_blank', rel: 'noreferrer' }, t('Documentation'), icon('arrowRight', { w: 14 }))),
-  h('div', { class: 'ways' }, ['webhook', 'mock', 'test'].map(wayCard)),
+  h('div', { class: 'ways' }, ['webhook', 'mock', 'test', 'flow'].map(wayCard)),
   h('div', { class: 'help-split' },
     h('section', { class: 'card stack' }, h('h2', {}, t('Words used here')), h('dl', { class: 'words' }, WORDS().map(([word, text]) => h('div', { key: word }, h('dt', {}, word), h('dd', {}, text))))),
     h('section', { class: 'card stack' }, h('h2', {}, t('Shortcuts')), shortcutList())));

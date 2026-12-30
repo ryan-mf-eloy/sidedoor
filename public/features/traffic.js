@@ -4,7 +4,7 @@ import * as api from '../core/api.js';
 import { bytes, clock, day, duration, number, plural, relative, stamp, t } from '../core/i18n.js';
 import { isDirty, removeWithUndo, visible, closeDialog, copyText, edit, form, mutate, openDialog, set, state, submit, throttle, toast, update } from '../core/store.js';
 import { go, href, refreshLists, loadFeed, openRequest, openSession, replaceQuery, showPreview } from '../core/data.js';
-import { button, callName, check, code, confirm, copyButton, copyIcon, dialogView, empty, field, icon, input, isCall, linkButton, loading, menu, method, METHODS, moreMenu, note, originBadge, outcome, resentBadge, OUTCOME_LIST, saveBar, searchInput, segmented, select, status, textarea } from '../components/base.js';
+import { button, callName, check, code, confirm, copyButton, copyIcon, dialogView, empty, field, fold, icon, input, isCall, linkButton, loading, longText, menu, method, METHODS, moreMenu, note, originBadge, outcome, OUTCOME_LIST, reader, resentBadge, saveBar, searchInput, segmented, select, status, textarea } from '../components/base.js';
 import { needsSignature, sampleCurl } from './lists.js';
 import { openSendEvent } from './events.js';
 import { routesOf, ruleText } from './mock.js';
@@ -346,21 +346,22 @@ function operationOf(request) {
 function bodyView(request, id) {
   const operation = operationOf(request);
   if (operation && !state.busy[`json-${id}`]) return h('div', { class: 'stack tight' },
-    h('div', { class: 'row wrap' }, h('h3', { class: 'grow' }, operation.operationName ? String(operation.operationName) : t('Operation')), button(t('See as JSON'), () => { state.busy[`json-${id}`] = true; update(); }, { small: true }), copyButton(operation.query, `op-${id}`)),
+    h('div', { class: 'row wrap' }, h('h3', { class: 'grow' }, operation.operationName ? String(operation.operationName) : t('Operation')), button(t('See as JSON'), () => { state.busy[`json-${id}`] = true; update(); }, { small: true })),
     code(operation.query, { language: 'graphql', id: `op-${id}` }), operation.variables && Object.keys(operation.variables).length > 0 && [h('h3', {}, t('Variables')), code(JSON.stringify(operation.variables), { language: 'json', id: `vars-${id}` })],
     id === 'preview' && request.responseBody && [h('h3', {}, t('Response')), code(request.responseBody, { id: `resp-${id}`, short: true })]);
   const isForm = /x-www-form-urlencoded/i.test(request.contentType || '');
   const tree = hasTree(request.body, request.id);
   const mode = state.busy[`mode-${id}`] || (isForm ? 'form' : tree && request.body.length > 50_000 ? 'tree' : 'formatted');
-  const choose = (value) => () => { state.busy[`mode-${id}`] = value; update(); };
+  const choose = (value) => { state.busy[`mode-${id}`] = value; update(); };
   if (request.body == null && request.bodyBase64) return note('', h('div', { class: 'strong' }, t('Binary body, {size}', { size: bytes(request.size) })), h('div', { style: 'margin-top:8px' }, button(t('Download the original'), () => mutate(() => api.download(`/requests/${request.id}/body`, 'body.bin')), { small: true, icon: 'download' })));
   if (!request.body) return h('p', { class: 'muted small' }, request.outcome === 'rate_limited' ? t('The body was not stored.') : t('No body.'));
   const large = /\d{17,}/.test(request.body.slice(0, 50_000));
-  return h('div', { class: 'stack tight' },
-    h('div', { class: 'row wrap' }, h('h3', { class: 'grow' }, t('Request body')), h('div', { class: 'segmented', role: 'group', 'aria-label': t('View') }, [isForm && ['form', t('Form')], ['formatted', t('Formatted')], tree && ['tree', t('Tree')], ['raw', t('Raw')]].filter(Boolean).map(([value, label]) => h('button', { key: value, type: 'button', 'aria-pressed': String(mode === value), onclick: choose(value) }, label))), copyButton(request.body, `body-${id}`)),
+  const views = [isForm && ['form', t('Form')], ['formatted', t('Formatted')], tree && ['tree', t('Tree')], ['raw', t('Raw')]].filter(Boolean);
+  const left = segmented(t('View'), mode, views, choose);
+  return h('div', { class: 'stack tight' }, h('h3', {}, t('Request body')),
     request.bodyBase64 && h('p', { class: 'small muted' }, t('Decompressed for reading. '), h('button', { class: 'link', type: 'button', onclick: () => mutate(() => api.download(`/requests/${request.id}/body`, 'body.bin')) }, t('Download the original'))),
     large && mode !== 'raw' && h('p', { class: 'small muted' }, t('Numbers are shown exactly as received. JavaScript would round the long ones.')),
-    mode === 'form' ? fields(formEntries(request.body), `form-${id}`) : mode === 'tree' && tree ? treeView(request.body, request.id) : code(request.body, { id: `body-${id}`, raw: mode === 'raw' }));
+    mode === 'form' ? reader(fields(formEntries(request.body), `form-${id}`), { id: `form-${id}`, left, copy: request.body, lines: false }) : mode === 'tree' && tree ? treeView(request.body, request.id, { left }) : code(request.body, { id: `body-${id}`, raw: mode === 'raw', left }));
 }
 function headerEntries(request) { return request.rawHeaders || Object.entries(request.headers || {}); }
 function responseView(request) {
@@ -384,9 +385,7 @@ export function requestScreen(endpoint) {
   const tab = state.requestTab;
   const query = [...new URLSearchParams(request.rawQuery || '')];
   const tabs = [['body', t('Request body')], ['headers', t('Headers'), headerEntries(request).length], ['query', t('Query'), query.length], ['response', t('Response')], ['replays', t('Replays'), (state.replays || []).length]];
-  const back = state.route.query.from === 'dashboard' ? [t('Back to dashboard'), href('dashboard')] : [t('Back to traffic'), href('endpoint', { id: endpoint.id, tab: 'traffic' }, window.innerWidth > 900 ? { selected: request.id } : {})];
   return h('div', { class: 'page' },
-    h('div', {}, linkButton(back[0], back[1], { kind: 'ghost', small: true, icon: 'chevLeft' })),
     h('div', { class: 'page-head' }, h('div', { class: 'grow stack tight' }, h('h1', {}, callName(request)), h('div', { class: 'row wrap' }, method(request.method), (!isCall(request) || request.rawQuery) && h('code', { class: 'break' }, request.path + (request.rawQuery || '')), status(request.status), outcome(request), originBadge(request))),
       copyMenu(request, endpoint), button(t('Replay'), () => set({ replay: state.replay ? null : newReplay(request, endpoint) }), { kind: 'primary', icon: 'replay', 'aria-expanded': String(!!state.replay) }), requestMenu(request, endpoint)),
     diagnosis(request, endpoint), resentLine({ status: request.status, resent: (state.replays || [])[0] || request.resent }),
@@ -419,7 +418,7 @@ function replayPanel(request, endpoint) {
   return h('form', { class: 'card stack', onsubmit: send },
     field(t('Send again to'), input(form.target, change('target'), { mono: true }), { error: form.error }),
     h('div', { class: 'row wrap' }, targets.length > 1 && segmented(t('Send again to'), form.target, targets, change('target')), !form.edit && !request.bodyBase64 && button(t('Edit before sending'), () => change('edit')(true), { small: true, icon: 'edit' })),
-    form.edit && [field(t('Method'), select(form.method, METHODS, change('method'))), field(t('Headers to change'), textarea(form.headers, change('headers'), { mono: true, placeholder: 'X-Example: value' })), field(t('Body'), textarea(form.body, change('body'), { mono: true, rows: 8 }))],
+    form.edit && [field(t('Method'), select(form.method, METHODS, change('method'))), field(t('Headers to change'), textarea(form.headers, change('headers'), { mono: true, placeholder: 'X-Example: value' })), field(t('Body'), longText(form.body, change('body'), { mono: true, rows: 8 }))],
     endpoint.config.hmac.enabled && h('div', {}, check(t('Sign again with the current time and secret'), form.resign, change('resign')), !form.resign && h('p', { class: 'small t-warning' }, t('The original signature is only valid for a few minutes, so this may be refused.'))),
     check(t('Include credentials and signatures even when the address is new'), form.includeCredentials, change('includeCredentials')),
     h('div', { class: 'row' }, h('button', { type: 'submit', class: 'btn primary', disabled: state.busy.replay }, state.busy.replay ? t('Sending…') : t('Send')), button(t('Close'), () => set({ replay: null }), { kind: 'ghost' })),
@@ -428,7 +427,7 @@ function replayPanel(request, endpoint) {
 function replayList() {
   const list = state.replays || [];
   if (!list.length) return empty(t('Not replayed yet'));
-  return h('div', { class: 'card flush' }, list.map((item) => h('details', { key: item.id, class: 'list-row', style: 'display:block' }, h('summary', {}, method(item.method), ' ', h('span', { class: 'break' }, item.target), ' ', item.error ? h('span', { class: 't-danger' }, item.error) : status(item.status), ' ', h('span', { class: 'muted small' }, `${duration(item.durationMs)} · ${relative(item.at)}`)), item.body && h('div', { style: 'margin-top:8px' }, code(item.body, { short: true, id: item.id })))));
+  return h('div', { class: 'card flush' }, list.map((item) => fold([method(item.method), ' ', h('span', { class: 'break' }, item.target), ' ', item.error ? h('span', { class: 't-danger' }, item.error) : status(item.status), ' ', h('span', { class: 'muted small' }, `${duration(item.durationMs)} · ${relative(item.at)}`)], item.body && h('div', { style: 'margin-top:8px' }, code(item.body, { short: true, id: item.id })), { key: item.id, class: 'list-row block' })));
 }
 
 // ---------------- compare ----------------
@@ -442,9 +441,9 @@ export function compareScreen(endpoint) {
   const side = (request, label) => h('a', { class: 'card card-link grow', href: href('request', { id: endpoint.id, request: request.id }) }, h('div', { class: 'small muted' }, label), h('div', { class: 'strong break' }, callName(request)), h('div', { class: 'row wrap small' }, method(request.method), status(request.status), h('span', { class: 'muted' }, stamp(request.receivedAt))));
   const lines = (left, right) => { const l = new Set(left), r = new Set(right); return [...left.filter((x) => !r.has(x)).map((text) => ({ type: 'del', text })), ...right.filter((x) => !l.has(x)).map((text) => ({ type: 'add', text }))].sort((x, y) => x.text.split(':')[0].localeCompare(y.text.split(':')[0])); };
   const shown = mode === 'body' || mode === 'response' ? rows : mode === 'headers' ? lines(describeHeaders(a), describeHeaders(b)) : lines([...new URLSearchParams(a.rawQuery)].map(([k, v]) => `${k}: ${v}`), [...new URLSearchParams(b.rawQuery)].map(([k, v]) => `${k}: ${v}`));
-  return h('div', { class: 'page' }, h('div', {}, linkButton(t('Back to traffic'), href('endpoint', { id: endpoint.id, tab: 'traffic' }), { kind: 'ghost', small: true, icon: 'chevLeft' })), h('h1', {}, t('Compare')),
+  return h('div', { class: 'page' }, h('h1', {}, t('Compare')),
     h('div', { class: 'row wrap', style: 'align-items:stretch' }, side(a, t('− Older')), side(b, t('+ Newer'))),
     h('div', { class: 'row wrap' }, h('div', { class: 'segmented', role: 'group', 'aria-label': t('What to compare') }, [['body', t('Body')], ['headers', t('Headers')], ['query', t('Query')], ['response', t('Response')]].map(([id, label]) => h('button', { key: id, type: 'button', 'aria-pressed': String(mode === id), onclick: () => { state.busy.compare = id; update(); } }, label))), h('span', { class: 'small muted' }, a.status !== b.status && mode === 'response' && `${t('Status {a} and {b}', { a: a.status, b: b.status })} · `, plural(Math.max(shown.filter((row) => row.type === 'add').length, shown.filter((row) => row.type === 'del').length), '{n} line differs', '{n} lines differ'))),
     coarse && note('', t('These bodies are too different and too large for a line-by-line comparison.')),
-    shown.length ? h('div', { class: 'card flush diff' }, shown.slice(0, 5000).map((row, i) => h('div', { key: i, class: row.type }, h('span', { class: 'n' }, row.an || ''), h('span', { class: 'n' }, row.bn || ''), h('span', { 'aria-label': row.type === 'add' ? t('added') : row.type === 'del' ? t('removed') : undefined }, row.type === 'add' ? '+' : row.type === 'del' ? '−' : ''), h('span', {}, row.text)))) : empty(t('No differences')));
+    shown.length ? reader(h('div', { class: 'diff', tabindex: '0', role: 'group', 'aria-label': t('What differs') }, shown.slice(0, 5000).map((row, i) => h('div', { key: i, class: row.type }, h('span', { class: 'n' }, row.an || ''), h('span', { class: 'n' }, row.bn || ''), h('span', { 'aria-label': row.type === 'add' ? t('added') : row.type === 'del' ? t('removed') : undefined }, row.type === 'add' ? '+' : row.type === 'del' ? '−' : ''), h('span', {}, row.text)))), { id: 'diff', long: shown.length > 24 }) : empty(t('No differences')));
 }

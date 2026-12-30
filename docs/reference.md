@@ -41,6 +41,7 @@
 | `--no-autostart` | `mcp` | Do not start Sidegate for the agent |
 | `--file <file>` | `test` | Run the tests of this file in a Sidegate of its own, in memory |
 | `--suite <name>`, `--tag <name>` | `test` | Only these tests; may be repeated |
+| `--workflow <name>` | `test` | Run this workflow, in its order |
 | `--env <name>` | `test` | Environment to use |
 | `--var <name=value>` | `test` | Set a variable; may be repeated |
 | `--start <command>` | `test` | Start your app before the tests and stop it afterwards |
@@ -230,7 +231,7 @@ in place of the database.
 | <kbd>P</kbd> | Pause or resume the list |
 | <kbd>Ctrl</kbd> <kbd>Enter</kbd> | Run the open test |
 | <kbd>Ctrl</kbd> <kbd>S</kbd> | Save the open test |
-| <kbd>?</kbd> | Show this list |
+| <kbd>?</kbd> | Show this list, with the keys of the [canvas](workflows.md#keys) |
 | <kbd>Esc</kbd> | Close |
 
 ## Coming from Sidedoor

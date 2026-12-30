@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync, readdirSync } from 'node:fs';
 import test from 'node:test';
 import { codeStatus, formatCode, highlightCode, validateCode } from '../public/code-format.js';
 import { placePopup } from '../public/core/popup.js';
@@ -23,6 +24,14 @@ test('formats, validates and safely highlights JSON, XML and GraphQL', () => {
   assert.match(incompleteTemplate, /text-decoration:underline wavy/);
   assert.match(incompleteTemplate, /\{\{response\.body\.order/);
   assert.equal(codeStatus('{"ok":true}', 'json').text, 'Valid JSON');
+});
+
+test('screens are made of our own controls, never of those a browser brings', () => {
+  const files = readdirSync(new URL('../public/', import.meta.url), { recursive: true }).filter((name) => name.endsWith('.js'));
+  const native = /h\('(?:select|datalist|option|details|summary|progress|meter)'|<(?:select|datalist|details|progress|meter)\b|type: '(?:checkbox|radio|search|range|color|date|time|datetime-local)'|\b(?:alert|prompt)\(/;
+  const found = files.flatMap((name) => readFileSync(new URL(`../public/${name}`, import.meta.url), 'utf8').split('\n').flatMap((line, i) => (native.test(line) ? [`${name}:${i + 1} ${native.exec(line)[0]}`] : [])));
+  assert.ok(files.length > 30);
+  assert.deepEqual(found, []);
 });
 
 test('a popup stays on screen, and in its part of the page', () => {

@@ -5,7 +5,7 @@ import { number, plural, t } from '../core/i18n.js';
 import { edit, form, isDirty, mutate, openDialog, removeWithUndo, state, submit, toast, update, visible } from '../core/store.js';
 import { refreshLists, go, loadEndpoint, loadRuns, openRun, replaceQuery } from '../core/data.js';
 import { behaviorDraft, behaviorForApi, eventDraft, eventForApi, headersFromText, headersToText, numeric, previewTemplate } from '../core/drafts.js';
-import { badge, button, code, codeEditor, confirm, dialogView, field, input, menu, method, METHODS, miniToggle, moreMenu, note, saveBar, searchInput, select, status as statusMark, suggest, templateInput, templateSuggestions, textarea, toggle } from '../components/base.js';
+import { badge, button, code, codeEditor, confirm, dialogView, field, fold, input, menu, method, METHODS, miniToggle, moreMenu, note, saveBar, searchInput, select, status as statusMark, suggest, templateInput, templateSuggestions, textarea, tip, toggle } from '../components/base.js';
 import { PROVIDERS } from './lists.js';
 import { credentials } from './endpoint.js';
 import { answerText } from './how.js';
@@ -156,7 +156,7 @@ export function exampleBody(route) {
   }
   return JSON.stringify(out, null, 2);
 }
-const pathField = (value, onchange, error, id) => field(t('Path'), input(value, onchange, { mono: true, placeholder: '/orders/:id' }), { error, id, hint: pathHint(value) });
+const pathField = (value, onchange, error, id) => field(t('Path'), input(value, onchange, { mono: true, placeholder: '/orders/:id' }), { error, id, hint: [pathHint(value)] });
 function addRoute(endpoint) {
   const key = 'new-route';
   delete state.forms[key];
@@ -244,19 +244,19 @@ function scenarioEditor(endpoint, route, scenario, list, add) {
       sequence && field(t('Times in a row'), input(extra.times, behave('times', numeric), { type: 'number', min: 1, placeholder: '1' }), { error: errors['behavior.times'], id: 'sc-times' }),
       random && field(t('Weight'), input(extra.weight, behave('weight', numeric), { type: 'number', min: 0, placeholder: '1' }), { error: errors['behavior.weight'], id: 'sc-weight' })),
     !extra.stream && h('div', { class: 'field' }, h('span', { class: 'label' }, t('Response body')), codeEditor(value.body, change('body'), { key: languageOf(value.contentType), language: languageOf(value.contentType), rows: 9, label: t('Response body'), suggestions }), bareName(value.body), errors.body && h('div', { class: 'error', role: 'alert' }, t(errors.body))),
-    extra.stream && h('div', { class: 'field' }, h('span', { class: 'label' }, t('Pieces of the stream, as a JSON list')), codeEditor(extra.streamText, behave('streamText'), { key: 'stream', rows: 9, label: t('Pieces of the stream, as a JSON list'), suggestions }), errors['behavior.stream'] && h('div', { class: 'error', role: 'alert' }, errors['behavior.stream']), h('div', { class: 'hint' }, t('Each has data and, if wanted, event, id and delayMs.'))),
+    extra.stream && h('div', { class: 'field' }, h('div', { class: 'label-row' }, h('span', { class: 'label' }, t('Pieces of the stream, as a JSON list')), tip(t('Each has data and, if wanted, event, id and delayMs.'))), codeEditor(extra.streamText, behave('streamText'), { key: 'stream', rows: 9, label: t('Pieces of the stream, as a JSON list'), suggestions }), errors['behavior.stream'] && h('div', { class: 'error', role: 'alert' }, errors['behavior.stream'])),
     field(t('Headers'), textarea(value.headersText, change('headersText'), { mono: true, rows: 3, placeholder: 'X-Example: value' }), { error: errors.headers, id: 'sc-headers', hint: t('One per line') }),
-    h('details', { open: !!unusual }, h('summary', {}, t('Failures, streaming and memory')), h('div', { class: 'stack', style: 'margin-top:12px' },
+    fold(t('Failures, streaming and memory'), h('div', { class: 'stack' },
       h('div', { class: 'grid2' }, field(t('Fail like this'), select(extra.fault, [['', t('Do not fail')], ...Object.entries(FAULTS).map(([id, label]) => [id, t(label)])], behave('fault')), { id: 'sc-fault' }), field(t('Random delay up to (ms)'), input(extra.delayMax, behave('delayMax', numeric), { type: 'number', min: 0, max: 60000 }), { id: 'sc-delaymax', error: errors['behavior.delayMax'], hint: t('Between the delay above and this') })),
       toggle(t('Answer in pieces, as a stream'), extra.stream, () => edit(entry, (f) => { f.behavior.stream = !f.behavior.stream; }), { hint: t('Server-sent events, or lines of JSON.') }),
       toggle(t('Send exactly as written'), extra.raw, () => edit(entry, (f) => { f.behavior.raw = !f.behavior.raw; }), { hint: t('Text between {{ }} is not replaced.') }),
-      h('div', { class: 'stack tight' }, h('h3', {}, t('Remember')), h('p', { class: 'small muted' }, t('Values kept between calls. Use them in any response as state.name.')),
+      h('div', { class: 'stack tight' }, h('div', { class: 'label-row' }, h('h3', {}, t('Remember')), tip(t('Values kept between calls. Use them in any response as state.name.'))),
         extra.actions.map((action, i) => { const set_ = (name) => (v) => edit(entry, (f) => { f.behavior.actions[i][name] = v; }); return h('div', { key: i, class: 'row wrap' },
           h('div', { style: 'flex:1 1 140px' }, select(action.op, [['set', t('Set')], ['add', t('Add to')], ['merge', t('Merge')], ['delete', t('Forget')]], set_('op'), { 'aria-label': t('Action') })()),
           h('div', { style: 'flex:1 1 120px' }, input(action.key, set_('key'), { mono: true, 'aria-label': t('Name'), placeholder: 'total' })({ id: `ac-${i}-key` })),
           action.op !== 'delete' && h('div', { style: 'flex:2 1 160px' }, templateInput(action.valueText, set_('valueText'), suggestions, { 'aria-label': t('Value'), placeholder: '{{request.body.id}}' })({ id: `ac-${i}-value` })),
           button('', () => edit(entry, (f) => { f.behavior.actions.splice(i, 1); }), { small: true, kind: 'ghost', icon: 'trash', label: t('Remove action {n}', { n: i + 1 }) })); }),
-        h('div', {}, button(t('Add value'), () => edit(entry, (f) => { f.behavior.actions.push({ op: 'set', key: '', valueText: '' }); }), { small: true, icon: 'plus' }))))),
+        h('div', {}, button(t('Add value'), () => edit(entry, (f) => { f.behavior.actions.push({ op: 'set', key: '', valueText: '' }); }), { small: true, icon: 'plus' })))), { open: !!unusual }),
     saveBar(entry, save));
 }
 
@@ -290,7 +290,7 @@ function matching(endpoint, route) {
     change('then', created.id);
   };
   return h('section', { class: 'card stack' },
-    h('div', { class: 'row wrap' }, h('div', { class: 'grow' }, h('h3', {}, t('Choose a response by request')), h('p', { class: 'small muted' }, t('The first rule that matches decides, whatever response is active.'), !list.length && ` ${t('For example: when the body field amount is greater than 10000, answer “Declined”.')}`)), button(t('Add rule'), add, { small: true, icon: 'plus', disabled: !route.scenarios.length })),
+    h('div', { class: 'row wrap' }, h('div', { class: 'grow' }, h('div', { class: 'label-row' }, h('h3', {}, t('Choose a response by request')), tip(t('The first rule that matches decides, whatever response is active.'))), !list.length && h('p', { class: 'small muted' }, t('For example: when the body field amount is greater than 10000, answer “Declined”.'))), button(t('Add rule'), add, { small: true, icon: 'plus', disabled: !route.scenarios.length })),
     list.map((rule, i) => {
       const read = (r) => ({ when: r.when, key: r.key === NO_FIELD && r.when === 'body' && !r.value ? '' : r.key || '', op: r.op, value: r.value || '', then: r.then, enabled: !!r.enabled, match: (r.conditions && r.conditions.match) || 'all', more: ((r.conditions && r.conditions.items) || []).map((item) => ({ when: item.when, key: item.key || '', op: item.op, value: item.value || '' })) });
       const entry = form(formKey(endpoint, route, `match-${rule.id}`), read(rule));
@@ -330,7 +330,7 @@ function recording(endpoint) {
   const { value, errors } = entry;
   const save = () => submit(entry, async (v) => { const fresh = await api.patch(base(endpoint), { record: v.target.trim() ? v : null }); state.endpoint = fresh; return read(fresh); });
   return h('form', { class: 'card stack', onsubmit: (event) => { event.preventDefault(); save(); } },
-    h('div', {}, h('h3', {}, t('Calls that fit no route')), h('p', { class: 'small muted' }, t('They get status 404. If the real API exists, they can go on to it, and its answers can become routes here. Cookies and credentials are not kept.'))),
+    h('div', { class: 'label-row' }, h('h3', {}, t('Calls that fit no route')), tip(t('They get status 404. If the real API exists, they can go on to it, and its answers can become routes here. Cookies and credentials are not kept.'))),
     h('div', { class: 'grid2' }, field(t('Address of the real API'), input(value.target, (v) => edit(entry, (f) => { f.target = v; }), { mono: true, placeholder: 'https://api.example.com' }), { id: 'rec-target', error: errors['record.target'] || errors.record }), field(t('Pass on'), select(value.mode, [['off', t('Nothing')], ['fallback', t('Only calls that fit no route')], ['record', t('Every call, and keep the answers as routes')]], (v) => edit(entry, (f) => { f.mode = v; })), { id: 'rec-mode' })),
     saveBar(entry, save));
 }
@@ -357,7 +357,7 @@ async function openMemory(endpoint) {
 function callbacks(endpoint, scenario, others = []) {
   const list = visible([...(scenario.events || [])].sort((a, b) => a.position - b.position));
   return h('section', { class: 'card stack' },
-    h('div', { class: 'row wrap' }, h('div', { class: 'grow' }, h('h3', {}, t('Callbacks')), h('p', { class: 'small muted' }, t('Requests sent to your app after this response, in this order.'), !list.length && ` ${t('For example: a payment API answers “processing”, and two seconds later sends a webhook that says “paid”.')}`)),
+    h('div', { class: 'row wrap' }, h('div', { class: 'grow' }, h('div', { class: 'label-row' }, h('h3', {}, t('Callbacks')), tip(t('Requests sent to your app after this response, in this order.'))), !list.length && h('p', { class: 'small muted' }, t('For example: a payment API answers “processing”, and two seconds later sends a webhook that says “paid”.'))),
       list.length > 0 && button(t('Run now'), () => testCallbacks(endpoint, scenario), { small: true, icon: 'play' }), button(t('Add callback'), () => editCallback(endpoint, scenario, null, others), { small: true, icon: 'plus' })),
     list.length > 0 && h('div', { class: 'card inset flush' }, list.map((event, i) => h('div', { key: event.id, class: 'list-row' },
       h('div', { class: 'grow' }, h('button', { type: 'button', class: 'link strong', onclick: () => editCallback(endpoint, scenario, event) }, event.name), h('div', { class: 'mono muted ellipsis' }, `${event.request.method} ${event.request.url}`),
@@ -386,7 +386,7 @@ function editCallback(endpoint, scenario, event = null, others = []) {
     // One of our own that asks for a signature or a password: both ends are known here.
     const hook = hooks.find((item) => [item.urls.local, item.urls.public].filter(Boolean).some((url) => request.url === url || request.url.startsWith(`${url}/`)));
     const asks = hook && { sign: hook.config.hmac.enabled && !request.hmac.enabled, login: hook.config.auth.enabled && !request.auth.enabled };
-    const known = hook && (!asks.sign || !!EVENT_PROVIDERS[hook.config.hmac.provider]);
+    const known = hook && (!asks.sign || !!EVENT_PROVIDERS[hook.config.hmac.provider] && !(hook.config.hmac.provider === 'custom' && hook.config.hmac.payloadTemplate));
     const comply = () => mutate(async () => {
       const { hmac, auth } = await api.get(`/endpoints/${hook.id}/secrets`);
       edit(entry, () => {
@@ -403,17 +403,17 @@ function editCallback(endpoint, scenario, event = null, others = []) {
       body: h('form', { class: 'stack', onsubmit: (e) => { e.preventDefault(); save(); } },
         field(t('Name'), input(value.name, change(value, 'name'), { placeholder: t('e.g. Payment confirmed') }), { error: errors.name, id: 'ev-name' }),
         !event && others.length > 0 && toggle(t('After every response of this route'), value.everywhere, () => edit(entry, () => { value.everywhere = !value.everywhere; }), { hint: t('Off: only after “{name}”.', { name: scenario.name }) }),
-        h('div', { class: 'row top wrap' }, h('div', { style: 'width:120px' }, field(t('Method'), select(request.method, METHODS, change(request, 'method')), { id: 'ev-method' })), h('div', { style: 'flex:1 1 260px' }, field(t('Send to'), templateInput(request.url, change(request, 'url'), suggestions, { placeholder: 'http://localhost:3000/webhook' }), { error: errors['request.url'], id: 'ev-url', hint: h('span', {}, t('An address of your app, or of a webhook here to look at it.'), hooks.length > 0 && [' ', menu((props) => h('button', { type: 'button', class: 'link', ...props }, t('Choose a webhook')), hooks.map((item) => ({ label: item.name, icon: 'webhook', run: () => edit(entry, () => { request.url = item.urls.local; request.method = 'POST'; }) })))]) })), h('div', { style: 'width:130px' }, count(t('Delay (ms)'), 'delayMs'))),
+        h('div', { class: 'row top wrap' }, h('div', { style: 'width:120px' }, field(t('Method'), select(request.method, METHODS, change(request, 'method')), { id: 'ev-method' })), h('div', { style: 'flex:1 1 260px' }, field(t('Send to'), templateInput(request.url, change(request, 'url'), suggestions, { placeholder: 'http://localhost:3000/webhook' }), { error: errors['request.url'], id: 'ev-url', hint: hooks.length > 0 && h('span', {}, [menu((props) => h('button', { type: 'button', class: 'link', ...props }, t('Choose a webhook')), hooks.map((item) => ({ label: item.name, icon: 'webhook', run: () => edit(entry, () => { request.url = item.urls.local; request.method = 'POST'; }) })))]) })), h('div', { style: 'width:130px' }, count(t('Delay (ms)'), 'delayMs'))),
         hook && (asks.sign || asks.login) && note('warning', h('div', { class: 'row wrap' }, h('span', { class: 'grow' }, asks.sign ? t('{name} checks signatures and refuses what is not signed.', { name: hook.name }) : t('{name} asks for credentials.', { name: hook.name })), known && button(asks.sign ? t('Sign it as it expects') : t('Send what it expects'), comply, { small: true }))),
         h('div', { class: 'field' }, h('span', { class: 'label' }, t('Body')), codeEditor(request.payload, change(request, 'payload'), { language: languageOf(request.contentType), rows: 7, label: t('Body'), suggestions })),
-        h('details', {}, h('summary', {}, t('Preview')), h('div', { style: 'margin-top:8px' }, code(`${request.method} ${sampleOf(request.url)}\n${sampleOf(request.headersText)}\n\n${sampleOf(request.payload)}`, { language: 'http', id: 'event-preview' }))),
-        h('details', { open: more || undefined }, h('summary', {}, t('Signature, credentials, repeats and headers')), h('div', { class: 'stack loose', style: 'margin-top:12px' },
+        fold(t('Preview'), code(`${request.method} ${sampleOf(request.url)}\n${sampleOf(request.headersText)}\n\n${sampleOf(request.payload)}`, { language: 'http', id: 'event-preview' })),
+        fold(t('Signature, credentials, repeats and headers'), h('div', { class: 'stack loose' },
           h('div', { class: 'stack' }, toggle(t('Sign the body'), request.hmac.enabled, () => edit(entry, () => { request.hmac.enabled = !request.hmac.enabled; }), { hint: t('As the real provider would.') }),
             request.hmac.enabled && h('div', { class: 'grid2' }, field(t('Provider'), select(request.hmac.provider, PROVIDERS.filter(([name]) => EVENT_PROVIDERS[name]), (v) => edit(entry, () => { const [algo, header, encoding] = EVENT_PROVIDERS[v]; Object.assign(request.hmac, { provider: v, algo, header, encoding }); })), { id: 'ev-provider' }), field(t('Signing secret'), input(request.hmac.secret, change(request.hmac, 'secret'), { type: 'password', autocomplete: 'new-password' }), { error: errors['request.hmac.secret'], id: 'ev-secret' }), field(t('Signature header'), input(request.hmac.header, change(request.hmac, 'header'), { mono: true }), { id: 'ev-sigheader' }), field(t('Algorithm'), select(request.hmac.algo, ['sha256', 'sha1', 'sha384', 'sha512'], change(request.hmac, 'algo')), { id: 'ev-algo' }), field(t('Encoding'), select(request.hmac.encoding, ['hex', 'base64', 'base64url'], change(request.hmac, 'encoding')), { id: 'ev-encoding' }))),
           h('div', { class: 'stack' }, toggle(t('Send credentials'), request.auth.enabled, () => edit(entry, () => { request.auth.enabled = !request.auth.enabled; if (request.auth.method === 'none') request.auth.method = 'bearer'; })), request.auth.enabled && credentials(request.auth, (name) => change(request.auth, name), errors, 'request.auth.')),
           h('div', { class: 'grid3' }, count(t('How many times'), 'repeatCount'), count(t('Between repeats (ms)'), 'repeatIntervalMs'), count(t('Retries after a failure'), 'retryCount'), count(t('First retry after (ms)'), 'retryBaseDelayMs')),
           h('div', { class: 'grid2' }, field(t('Content type'), suggest(request.contentType, change(request, 'contentType'), CONTENT_TYPES, { mono: true }), { error: errors['request.contentType'], id: 'ev-type' }), field(t('Wait at most (ms)'), input(request.timeoutMs, change(request, 'timeoutMs', numeric), { type: 'number' }), { error: errors['request.timeoutMs'], id: 'ev-timeout' })),
-          field(t('Headers'), textarea(request.headersText, change(request, 'headersText'), { mono: true, rows: 3, placeholder: 'X-Example: value' }), { error: errors['request.headers'], id: 'ev-headers', hint: t('One per line') }))),
+          field(t('Headers'), textarea(request.headersText, change(request, 'headersText'), { mono: true, rows: 3, placeholder: 'X-Example: value' }), { error: errors['request.headers'], id: 'ev-headers', hint: t('One per line') })), { open: more }),
         entry.failed && h('div', { class: 'error', role: 'alert' }, entry.failed, Object.keys(errors).length > 0 && `: ${Object.values(errors).map((text) => t(text)).join(', ')}`)),
       footer: (close) => [button(t('Cancel'), close), button(entry.saving ? t('Saving…') : event ? t('Save changes') : t('Add callback'), save, { kind: 'primary', disabled: entry.saving })] });
   } });

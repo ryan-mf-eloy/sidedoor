@@ -4,7 +4,7 @@ import * as api from '../core/api.js';
 import { plural, t } from '../core/i18n.js';
 import { edit, form, mutate, set, state, submit, toast } from '../core/store.js';
 import { go, href, loadEndpoints, loadState } from '../core/data.js';
-import { button, check, field, icon, input, loading, method, note, textarea } from '../components/base.js';
+import { button, check, field, icon, input, loading, longText, method, note } from '../components/base.js';
 
 export function mockStart(kind) {
   return h('nav', { class: 'tabs', 'aria-label': t('How to start') }, [['mock', t('From scratch')], ['import', t('Import a file')], ['pack', t('Ready-made servers')]].map(([id, label]) => h('a', { key: id, href: href('new', { kind: id }), 'aria-current': id === kind ? 'page' : undefined }, label)));
@@ -35,11 +35,11 @@ export function importScreen() {
   const flip = (name) => edit(entry, (f) => { f.off = f.off.includes(name) ? f.off.filter((other) => other !== name) : [...f.off, name]; });
   return h('div', { class: 'page narrow' }, h('h1', {}, t('New mock')), mockStart('import'),
     h('form', { class: 'stack', onsubmit: (event) => { event.preventDefault(); if (plan) create(); else read(); } },
-      field(t('Paste OpenAPI, Postman, HAR or a curl command'), textarea(value.text, (v) => { entry.plan = null; edit(entry, (f) => { f.text = v; }); }, { mono: true, rows: plan ? 5 : 14, placeholder: 'openapi: 3.0.0\npaths: …' }), { id: 'im-text', error: errors.text }),
+      field(t('Paste OpenAPI, Postman, HAR or a curl command'), longText(value.text, (v) => { entry.plan = null; edit(entry, (f) => { f.text = v; }); }, { rows: plan ? 5 : 14, placeholder: 'openapi: 3.0.0\npaths: …' }), { id: 'im-text', error: errors.text }),
       h('div', { class: 'row wrap' }, fileInput(load, '.json,.yaml,.yml,.har,.txt'), !plan && h('button', { type: 'submit', class: 'btn primary', disabled: entry.saving || !value.text.trim() }, entry.saving ? t('Reading…') : t('Continue')), entry.failed && !errors.text && h('span', { class: 'error', role: 'alert' }, entry.failed)),
       plan && [
         plan.warnings.length > 0 && note('warning', h('ul', {}, plan.warnings.map((text, i) => h('li', { key: i }, t(text))))),
-        h('div', { class: 'grid2' }, field(t('Name'), input(value.name, (v) => edit(entry, (f) => { f.name = v; }), { mount: (el) => el.focus() }), { id: 'im-name', error: errors.name }), field(t('Address'), input(value.slug, (v) => edit(entry, (f) => { f.slug = v; }), { mono: true }), { id: 'im-slug', error: errors.slug, hint: `${state.baseUrls.local}/${value.slug}` })),
+        h('div', { class: 'grid2' }, field(t('Name'), input(value.name, (v) => edit(entry, (f) => { f.name = v; }), { mount: (el) => el.focus() }), { id: 'im-name', error: errors.name }), field(t('Address'), input(value.slug, (v) => edit(entry, (f) => { f.slug = v; }), { mono: true }), { id: 'im-slug', error: errors.slug, hint: [`${state.baseUrls.local}/${value.slug}`] })),
         h('div', { class: 'row wrap' }, h('h2', { class: 'grow' }, t('{kind}: {n}', { kind: KINDS[plan.kind], n: plural(all.length, '{n} route', '{n} routes') })), button(value.off.length ? t('Choose all') : t('Choose none'), () => edit(entry, (f) => { f.off = f.off.length ? [] : all; }), { small: true })),
         h('div', { class: 'card flush', style: 'max-height:420px;overflow:auto' }, plan.routes.flatMap((route) => route.methods.map((verb) => { const name = `${verb} ${route.path}`; return check([method(verb), h('code', { class: 'grow break' }, route.path), h('span', { class: 'small muted' }, [...new Set(route.scenarios.map((item) => item.status))].join(', '))], !value.off.includes(name), () => flip(name), { key: name, class: 'list-row check' }); }))),
         h('div', { class: 'row' }, h('button', { type: 'submit', class: 'btn primary', disabled: entry.saving || value.off.length === all.length }, entry.saving ? t('Creating…') : t('Create mock')))]));

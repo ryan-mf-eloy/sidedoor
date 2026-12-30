@@ -15,6 +15,7 @@ const byColumn = {
 
 const byWorkspace = {
   test: 'SELECT workspace_id AS id FROM tests WHERE id=?',
+  workflow: 'SELECT workspace_id AS id FROM workflows WHERE id=?',
   'test-environment': 'SELECT workspace_id AS id FROM test_environments WHERE id=?',
   'test-run': 'SELECT workspace_id AS id FROM test_runs WHERE id=?',
   'test-result': 'SELECT r.workspace_id AS id FROM test_results t JOIN test_runs r ON r.id=t.run_id WHERE t.id=?',

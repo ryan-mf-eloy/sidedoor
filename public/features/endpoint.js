@@ -5,7 +5,7 @@ import { plural, t } from '../core/i18n.js';
 import { edit, form, mutate, state, submit, update } from '../core/store.js';
 import { href, refreshLists } from '../core/data.js';
 import { headersFromText, headersToText, numeric } from '../core/drafts.js';
-import { badge, button, check, code, codeEditor, copyButton, empty, field, input, linkButton, loading, miniToggle, note, protocolName, saveBar, secret, segmented, select, templateSuggestions, textarea, toggle, urlBox } from '../components/base.js';
+import { badge, button, check, code, codeEditor, copyButton, empty, field, fold, input, linkButton, loading, miniToggle, note, protocolName, saveBar, secret, segmented, select, templateSuggestions, textarea, tip, toggle, urlBox } from '../components/base.js';
 import { endpointMenu, needsSignature, PROVIDERS, sampleCurl } from './lists.js';
 import { clearHistory, traffic } from './traffic.js';
 import { conversations, openConversationTest, realtimeLimits, schemaAndFixtures, sessions } from './realtime.js';
@@ -13,6 +13,7 @@ import { deliveries } from './deliveries.js';
 import { condition, languageOf, mockBehavior, routesOf, schemaCheck } from './mock.js';
 import { openSendEvent } from './events.js';
 import { endpointFlow, missingCredential } from './how.js';
+import { usedIn } from './used.js';
 
 const base = (endpoint) => `/endpoints/${endpoint.id}`;
 export const isWebhook = (endpoint) => endpoint.type === 'inspector';
@@ -45,7 +46,6 @@ function runTest(endpoint) {
 export function endpointScreen(endpoint) {
   if (!endpoint) return loading();
   const tab = currentTab(endpoint);
-  const list = isWebhook(endpoint) && endpoint.protocol === 'http' ? ['webhooks', t('Webhooks')] : ['mocks', t('Mock servers')];
   const testable = endpoint.protocol === 'http' || endpoint.type === 'mock';
   const http = endpoint.protocol === 'http' || endpoint.protocol === 'graphql';
   const head = [
@@ -59,17 +59,16 @@ export function endpointScreen(endpoint) {
       ].filter(Boolean) : [])),
     h('nav', { class: 'tabs', key: 'tabs', 'aria-label': t('Sections of {name}', { name: endpoint.name }) }, endpointTabs(endpoint).map(([id, label]) => h('a', { key: id, href: href('endpoint', { id: endpoint.id, tab: id }), 'aria-current': id === tab ? 'page' : undefined }, label))),
   ];
-  const crumb = h('a', { class: 'sr-only', href: href(list[0]) }, list[1]);
   if (tab === 'traffic') {
     const both = endpoint.protocol === 'graphql';
     const view = both ? state.busy.transport || 'all' : endpoint.protocol === 'http' ? 'http' : 'sessions';
-    return h('div', { class: 'traffic-page' }, h('div', { class: 'page' }, crumb, head,
+    return h('div', { class: 'traffic-page' }, h('div', { class: 'page' }, head,
       both && h('div', {}, segmented(t('Transport'), view, [['all', t('Everything')], ['sessions', plural(state.sessions.length, '{n} subscription', '{n} subscriptions')]], (value) => { state.busy.transport = value; update(); })),
       endpoint.protocol === 'http' && h('div', { key: 'url' }, urlBox(endpoint.urls.public || endpoint.urls.local, 'traffic-url', endpoint.urls.public ? t('Public') : t('Local')))),
     view !== 'sessions' ? traffic(endpoint) : h('div', { class: 'page', style: 'overflow:auto;padding-bottom:40px;flex:1' }, sessions(endpoint)));
   }
   const body = { overview, behavior, deliveries, settings }[tab];
-  return h('div', { class: 'page' }, crumb, head, body && endpointTabs(endpoint).some(([id]) => id === tab) ? h('div', { key: tab, class: 'stack loose' }, body(endpoint)) : empty(t('This page does not exist'), null, linkButton(t('Open the overview'), href('endpoint', { id: endpoint.id, tab: 'overview' }))));
+  return h('div', { class: 'page' }, head, body && endpointTabs(endpoint).some(([id]) => id === tab) ? h('div', { key: tab, class: 'stack loose' }, body(endpoint)) : empty(t('This page does not exist'), null, linkButton(t('Open the overview'), href('endpoint', { id: endpoint.id, tab: 'overview' }))));
 }
 
 // ---------------- overview ----------------
@@ -93,13 +92,14 @@ function overview(endpoint) {
   const settingsLink = href('endpoint', { id: endpoint.id, tab: 'settings' });
   return [
     endpointFlow(endpoint, isHttpMock(endpoint) ? routesOf(endpoint) : []),
+    usedIn('endpoint', endpoint.id),
     h('section', { class: 'card stack' }, h('div', {}, h('h2', {}, isWebhook(endpoint) ? (urls.public ? t('Register this address with the provider') : t('The address of this webhook')) : t('Call this mock')), !urls.public && h('p', { class: 'small muted' }, t('Only this computer can reach it. '), h('a', { class: 'link', href: href('access') }, t('Turn on public access')))),
       isHttpMock(endpoint) && routesOf(endpoint).length > 1 && routeSummary(endpoint),
       // With one route its whole address is what one wants to call.
       isHttpMock(endpoint) && routesOf(endpoint).length === 1 && endpoint.path !== '/' ? [h('div', { key: 'full' }, urlBox(`${urls.public || urls.local}${endpoint.path}`, 'ov-full', routesOf(endpoint)[0].methods[0])), h('p', { class: 'small muted' }, t('In the settings of your app, use the base address. Your app adds the path.')), addresses.filter(Boolean).map(([label, url]) => h('div', { key: label }, urlBox(url, `ov-${label}`, label === t('Local') ? t('Base') : label)))]
         : addresses.filter(Boolean).map(([label, url]) => h('div', { key: label }, urlBox(url, `ov-${label}`, label)))),
     urls.public && open && note('warning', t('Anyone with the public address can use this endpoint. '), h('a', { class: 'link', href: settingsLink }, t('Require authentication or a signature'))),
-    h('section', { class: 'card stack' }, h('div', { class: 'row' }, h('h2', { class: 'grow' }, t('Try it')), needsSignature(endpoint) ? button(t('Send an event'), () => runTest(endpoint), { small: true, icon: 'play' }) : copyButton(sample, 'sample-ov')), needsSignature(endpoint) ? h('p', { class: 'small muted' }, missingCredential(endpoint.config) ? t('Every request is refused until the signing secret is saved in the settings.') : t('Only signed requests are accepted here, so a plain command would get 401.')) : code(sample, { language: 'shell', id: 'sample-ov' })),
+    h('section', { class: 'card stack' }, h('div', { class: 'row' }, h('h2', { class: 'grow' }, t('Try it')), needsSignature(endpoint) ? button(t('Send an event'), () => runTest(endpoint), { small: true, icon: 'play' }) : copyButton(sample, 'sample-ov')), needsSignature(endpoint) ? h('p', { class: 'small muted' }, missingCredential(endpoint.config) ? t('Every request is refused until the signing secret is saved in the settings.') : t('Only signed requests are accepted here, so a plain command would get 401.')) : code(sample, { language: 'shell', id: 'sample-code', copy: false })),
   ];
 }
 
@@ -128,7 +128,7 @@ function rules(endpoint) {
   const change = (index) => (key, v) => edit(entry, (f) => { f.rules[index][key] = v; });
   const actions = [['forward', t('Forward')], ['drop', t('Keep, but do not forward')], ['tag', t('Tag and keep')], ['respond', t('Answer directly')], ['transform', t('Change the body, then forward')]];
   return h('section', { class: 'card stack' },
-    h('div', { class: 'row wrap' }, h('div', { class: 'grow' }, h('h2', {}, t('Rules')), h('p', { class: 'small muted' }, t('Without rules every request is forwarded unchanged. Rules run from top to bottom.'))),
+    h('div', { class: 'row wrap' }, h('div', { class: 'grow label-row' }, h('h2', {}, t('Rules')), tip(t('Without rules every request is forwarded unchanged. Rules run from top to bottom.'))),
       value.rules.length > 1 && segmented(t('Conditions'), value.ruleMatch, [['all', t('All must match')], ['any', t('Any may match')]], (v) => edit(entry, (f) => { f.ruleMatch = v; }))),
     value.rules.map((rule, i) => h('div', { key: rule.id || `new${i}`, class: 'card inset stack' },
       h('div', { class: 'row' }, h('h3', { class: 'grow' }, t('Rule {n}', { n: i + 1 })), miniToggle(t('Rule {n} is on', { n: i + 1 }), rule.enabled !== false, () => change(i)('enabled', rule.enabled === false)), button('', () => edit(entry, (f) => { f.rules.splice(i, 1); }), { small: true, kind: 'ghost', icon: 'trash', label: t('Remove rule {n}', { n: i + 1 }) })),
@@ -206,10 +206,10 @@ function signature(endpoint) {
       field(value.provider === 'discord' ? t('Public key') : t('Signing secret'), secret(shown('secret'), change('secret'), view.flip, { shown: view.shown }), { error: errors['hmac.secret'], id: 'hm-secret', hint: SECRET_HINT[value.provider] && t(SECRET_HINT[value.provider]) }),
       !value.secret && note('warning', value.reject ? t('Until you fill this in, every request is refused.') : t('Until you fill this in, every request is marked as invalid.')),
       toggle(t('Refuse invalid signatures'), value.reject, () => edit(entry, (f) => { f.reject = !f.reject; }), { hint: t('When off, they are accepted and marked.') }),
-      h('details', { open: value.provider === 'custom' }, h('summary', {}, t('Details')), h('div', { class: 'stack', style: 'margin-top:12px' },
+      fold(t('Details'), h('div', { class: 'stack' },
         h('div', { class: 'grid2' }, field(t('Signature header'), input(value.header, change('header'), { mono: true }), { id: 'hm-header', error: errors['hmac.header'] }), field(t('Algorithm'), select(value.algo, ['sha256', 'sha1', 'sha384', 'sha512', 'ed25519'], change('algo')), { id: 'hm-algo' }), field(t('Encoding'), select(value.encoding, ['hex', 'base64'], change('encoding')), { id: 'hm-encoding' }), field(t('Oldest accepted (seconds)'), input(value.tolerance, change('tolerance', numeric), { type: 'number', min: 0 }), { id: 'hm-tolerance', error: errors['hmac.tolerance'], hint: t('0 accepts any age') })),
         value.provider === 'custom' && h('div', { class: 'grid2' }, field(t('Prefix'), input(value.prefix, change('prefix'), { mono: true, placeholder: 'sha256=' }), { id: 'hm-prefix' }), field(t('Timestamp header'), input(value.timestampHeader, change('timestampHeader'), { mono: true }), { id: 'hm-ts' }), field(t('What is signed'), input(value.payloadTemplate, change('payloadTemplate'), { mono: true, placeholder: '{{timestamp}}.{{body}}' }), { id: 'hm-template', hint: t('Empty means the body alone') })),
-        field(t('Previous secret'), secret(shown('previousSecret'), change('previousSecret'), view.flip, { shown: view.shown }), { id: 'hm-previous', hint: t('Accepted too, while you rotate the secret') })))],
+        field(t('Previous secret'), secret(shown('previousSecret'), change('previousSecret'), view.flip, { shown: view.shown }), { id: 'hm-previous', hint: t('Accepted too, while you rotate the secret') })), { open: value.provider === 'custom' })],
     saveBar(entry, save));
 }
 function rateLimit(endpoint) {
@@ -224,7 +224,7 @@ function rateLimit(endpoint) {
 }
 const LIMITS = ['maxAgeDays', 'maxRequests', 'maxMegabytes'];
 export function retentionFields(value, errors, change, prefix = '') {
-  return h('div', { class: 'grid3' }, [[t('Days'), LIMITS[0]], [t('Requests'), LIMITS[1]], [t('Megabytes'), LIMITS[2]]].map(([label, name]) => field(label, input(value[name], change(name), { type: 'number', min: 0 }), { id: `keep-${name}`, error: errorAt(errors, prefix + name, name), hint: value[name] === 0 ? t('No limit') : undefined })));
+  return h('div', { class: 'grid3' }, [[t('Days'), LIMITS[0]], [t('Requests'), LIMITS[1]], [t('Megabytes'), LIMITS[2]]].map(([label, name]) => field(label, input(value[name], change(name), { type: 'number', min: 0 }), { id: `keep-${name}`, error: errorAt(errors, prefix + name, name), hint: value[name] === 0 ? [t('No limit')] : undefined })));
 }
 function retention(endpoint) {
   const { entry, value, errors, save } = part(endpoint, 'retention', (e) => ({ own: !!e.retention, ...Object.fromEntries(LIMITS.map((name) => [name, (e.retention || state.retention)[name] ?? 0])) }), ({ own, ...limits }) => ({ retention: own ? limits : null }));

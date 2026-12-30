@@ -5,11 +5,12 @@ import { number, plural, relative, t } from '../core/i18n.js';
 import { edit, form, forgetForms, isDirty, mutate, openDialog, set, state, submit, toast, update } from '../core/store.js';
 import { go, href, loadDashboard, loadEndpoints, loadState } from '../core/data.js';
 import { loadTests } from '../core/tests.js';
-import { badge, button, callName, code, codeEditor, confirm, copyButton, copyIcon, dialogView, empty, field, icon, input, isCall, linkButton, method, METHODS, moreMenu, originBadge, outcome, protocolName, saveBar, searchInput, segmented, select, status, suggest, toggle } from '../components/base.js';
+import { badge, button, callName, code, codeEditor, confirm, copyButton, copyIcon, dialogView, empty, field, fold, icon, input, isCall, linkButton, method, METHODS, moreMenu, originBadge, outcome, protocolName, saveBar, searchInput, segmented, select, status, suggest, toggle } from '../components/base.js';
 import { importScreen, mockStart, packScreen } from './import.js';
 import { sdlCheck } from './realtime.js';
 import { emptyWay, newFlow, wayCard } from './how.js';
 import { bareName, exampleBody, examplePath, paramsOf, pathHint, routesOf, suggestionsFor } from './mock.js';
+import { freeWorkflowName } from '../core/workflows.js';
 import { WORKSPACE_COLORS, WORKSPACE_ICONS, workspaceColor, workspaceIcon } from '../components/icons.js';
 
 export const endpointHref = (endpoint) => href('endpoint', { id: endpoint.id, tab: '' });
@@ -38,13 +39,14 @@ async function loadSample() {
       { name: t('Pay'), request: `POST {{sidegate}}/${mock.slug}/charges`, body: { amount: 4990 }, checks: [{ status: 201 }, { 'body.status': 'paid' }], save: { chargeId: 'body.id' } },
       { name: t('The shop is told'), expect: hook.slug, where: [{ when: 'body', key: 'charge', value: '{{chargeId}}' }], exactly: 1, watch: '200ms' },
     ] });
-    localStorage.setItem(SAMPLE, JSON.stringify({ workspace: state.workspace, mock: mock.id, hook: hook.id, test: test.id, call: call.requestId }));
+    const workflow = await api.post('/workflows', { workspaceId: state.workspace, name: freeWorkflowName(t('Payment, from charge to webhook (sample)')), testIds: [test.id] });
+    localStorage.setItem(SAMPLE, JSON.stringify({ workspace: state.workspace, mock: mock.id, hook: hook.id, test: test.id, workflow: workflow.id, call: call.requestId }));
     return true;
   }, { busy: 'sample', done: t('Sample data added.') });
   if (done) await Promise.all([loadEndpoints(), loadState(), loadDashboard(), loadTests()]);
 }
 const removeSample = (sample) => mutate(async () => {
-  for (const path of [`/tests/${sample.test}`, `/endpoints/${sample.mock}`, `/endpoints/${sample.hook}`]) await api.del(path).catch((error) => { if (error.status !== 404) throw error; });
+  for (const path of [...(sample.workflow ? [`/workflows/${sample.workflow}`] : []), `/tests/${sample.test}`, `/endpoints/${sample.mock}`, `/endpoints/${sample.hook}`]) await api.del(path).catch((error) => { if (error.status !== 404) throw error; });
   localStorage.removeItem(SAMPLE);
   await Promise.all([loadEndpoints(), loadState(), loadDashboard(), loadTests()]);
 }, { busy: 'sample', done: t('Sample data removed') });
@@ -53,7 +55,8 @@ function sampleCard(sample) {
   return h('section', { class: 'card stack' }, h('div', { class: 'row wrap' }, h('div', { class: 'grow' }, h('h2', {}, t('Look around in the sample')), h('p', { class: 'small muted' }, t('A shop pays through a payments API that does not exist, and is told when the payment is confirmed.'))), button(t('Remove sample data'), () => confirm({ title: t('Remove the sample data?'), text: t('The mock, the webhook and the test of the sample are deleted, with their requests and everything you changed in them.'), action: t('Remove'), danger: true, run: () => removeSample(sample) }), { small: true, icon: 'trash', disabled: state.busy.sample })),
     h('div', { class: 'ways' }, look('mock', t('See a mock answer'), t('A call to the payments API, and what it answered.'), sample.call ? href('request', { id: sample.mock, request: sample.call }, { tab: 'response' }) : href('endpoint', { id: sample.mock, tab: 'overview' })),
       look('webhook', t('See a webhook that came in'), t('The confirmation the shop received afterwards.'), href('endpoint', { id: sample.hook, tab: 'traffic' })),
-      look('flask', t('Run a test'), t('It pays, and checks that the shop was told once.'), href('test', { test: sample.test, part: '' }))));
+      look('flask', t('Run a test'), t('It pays, and checks that the shop was told once.'), href('test', { test: sample.test, part: '' })),
+      sample.workflow && look('flow', t('See the whole flow'), t('The test and what it calls, on one canvas.'), href('workflow', { workflow: sample.workflow }))));
 }
 // First what one can do here; then, with an endpoint, the way to its first request.
 function onboarding() {
@@ -68,7 +71,7 @@ function onboarding() {
     h('h2', {}, t('Next: a first request')),
     h('ol', { class: 'steps' },
       step(true, t('{name} is ready', { name: first.name })),
-      step(activity.length > 0, t('Send it a request'), !activity.length && needsSignature(first) && h('div', {}, linkButton(t('Open {name}', { name: first.name }), endpointHref(first), { small: true })), !activity.length && !needsSignature(first) && [code(sampleCurl(first), { language: 'shell', id: 'onboarding' }), h('div', {}, copyButton(sampleCurl(first), 'onb', { label: t('Copy command') }))]),
+      step(activity.length > 0, t('Send it a request'), !activity.length && needsSignature(first) && h('div', {}, linkButton(t('Open {name}', { name: first.name }), endpointHref(first), { small: true })), !activity.length && !needsSignature(first) && [code(sampleCurl(first), { language: 'shell', id: 'onboarding', copy: false }), h('div', {}, copyButton(sampleCurl(first), 'onb', { label: t('Copy command') }))]),
       step(false, t('Look at the result'), h('p', { class: 'muted small' }, t('It appears here at once, with its content and what happened to it.')), h('div', {}, linkButton(t('Open {name}', { name: first.name }), endpointHref(first), { small: true })))));
 }
 // A command typed by hand cannot sign a request.
@@ -106,7 +109,7 @@ export function dashboard() {
       h('div', { class: 'chart-axis small muted', 'aria-hidden': 'true' }, h('span', {}, { '24h': t('24 hours ago'), '7d': t('7 days ago'), '30d': t('30 days ago') }[overview.period]), h('span', {}, t('now'))),
       h('div', { class: 'row wrap small' }, h('span', { class: 'strong' }, plural(overview.total, '{n} request', '{n} requests')), badge(`2xx ${number(overview.statusBreakdown.ok)}`, 'success'), badge(`4xx ${number(overview.statusBreakdown.clientError)}`, overview.statusBreakdown.clientError ? 'warning' : ''), badge(`5xx ${number(overview.statusBreakdown.serverError)}`, overview.statusBreakdown.serverError ? 'danger' : ''))),
     activity.length > 0 && h('section', { class: 'stack tight' }, h('h2', {}, t('Latest requests')),
-      h('div', { class: 'card flush' }, activity.map((item) => h('a', { key: item.id, class: 'list-row', href: href('request', { id: item.endpointId, request: item.id }, { from: 'dashboard' }) },
+      h('div', { class: 'card flush' }, activity.map((item) => h('a', { key: item.id, class: 'list-row', href: href('request', { id: item.endpointId, request: item.id }) },
         method(item.method), h('span', { class: 'grow ellipsis' }, callName(item), isCall(item) && item.event && h('span', { class: 'muted' }, ` · ${item.event}`)), originBadge(item), h('span', { class: 'muted small ellipsis wide-only', style: 'max-width:28%' }, item.epName), outcome(item), status(item.status), h('span', { class: 'muted small nowrap wide-only' }, relative(item.receivedAt)))))));
 }
 
@@ -144,7 +147,7 @@ function editEndpoint(endpoint) {
     };
     return dialogView({ id, title: t('Edit {name}', { name: endpoint.name }), dirty: () => isDirty(entry), body: h('form', { class: 'stack', onsubmit: (event) => { event.preventDefault(); save(); } },
       field(t('Name'), input(value.name, (v) => edit(entry, (f) => { f.name = v; })), { error: errors.name }),
-      field(t('Address'), input(value.slug, (v) => edit(entry, (f) => { f.slug = v; }), { mono: true, onblur: () => edit(entry, (f) => { f.slug = slugify(f.slug); }) }), { error: errors.slug, hint: `${state.baseUrls.local}/${slugify(value.slug)}` }),
+      field(t('Address'), input(value.slug, (v) => edit(entry, (f) => { f.slug = v; }), { mono: true, onblur: () => edit(entry, (f) => { f.slug = slugify(f.slug); }) }), { error: errors.slug, hint: [`${state.baseUrls.local}/${slugify(value.slug)}`] }),
       value.slug !== endpoint.slug && h('p', { class: 'small t-warning' }, t('The old address stops working as soon as you save.')),
       projectSelect(value.projectName, (v) => edit(entry, (f) => { f.projectName = v; })),
       saveBar(entry, save, { always: true })) });
@@ -231,21 +234,21 @@ export function createScreen() {
     h('form', { class: 'stack loose', onsubmit: save },
       mock && h('div', { class: 'field' }, h('span', { class: 'label' }, t('Protocol')), h('div', { class: 'grid2', role: 'radiogroup', 'aria-label': t('Protocol') }, [['http', 'HTTP', t('Fixed answers for a method and path')], ['websocket', 'WebSocket', t('Scripted conversations')], ['socketio', 'Socket.IO', t('Events and acknowledgements')], ['graphql', 'GraphQL', t('A schema with example answers')]].map(([id, label, text]) => h('button', { key: id, type: 'button', role: 'radio', 'aria-checked': value.protocol === id ? 'true' : 'false', class: 'choice', onclick: () => change('protocol')(id) }, h('span', {}, h('span', { class: 'strong' }, label), h('br', {}), h('span', { class: 'muted small' }, text)))))),
       field(t('Name'), input(value.name, change('name'), { autofocus: true, placeholder: mock ? t('e.g. Payments API') : t('e.g. Stripe'), mount: (el) => el.focus() }), { error: errors.name }),
-      field(t('Address'), input(value.touched ? value.slug : slug, (v) => edit(entry, (f) => { f.slug = v; f.touched = true; }), { mono: true, onblur: () => edit(entry, (f) => { if (f.touched) f.slug = slugify(f.slug); }) }), { error: errors.slug, hint: address }),
+      field(t('Address'), input(value.touched ? value.slug : slug, (v) => edit(entry, (f) => { f.slug = v; f.touched = true; }), { mono: true, onblur: () => edit(entry, (f) => { if (f.touched) f.slug = slugify(f.slug); }) }), { error: errors.slug, hint: [address] }),
       mock && http && [
-        h('div', { class: 'grid2' }, field(t('Method'), select(value.method, METHODS, change('method'))), field(t('Path'), input(value.path, change('path'), { mono: true }), { error: errors.path, hint: pathHint(value.path) })),
+        h('div', { class: 'grid2' }, field(t('Method'), select(value.method, METHODS, change('method'))), field(t('Path'), input(value.path, change('path'), { mono: true }), { error: errors.path, hint: [pathHint(value.path)] })),
         field(t('Status'), input(value.status, change('status'), { type: 'number', min: 200, max: 599 }), { error: errors.status }),
         h('div', { class: 'field' }, h('span', { class: 'label' }, t('Response body')), codeEditor(value.body, change('body'), { key: `nb-${paramsOf(value.path).join()}`, label: t('Response body'), suggestions: suggestionsFor(value.path) }), bareName(value.body), errors.body && h('div', { class: 'error', role: 'alert' }, t(errors.body))),
-        h('details', { open: value.auth !== 'none' || value.pathMode !== 'exact' }, h('summary', {}, t('Authentication and path options')), h('div', { class: 'stack', style: 'margin-top:12px' },
+        fold(t('Authentication and path options'), h('div', { class: 'stack' },
           h('div', { class: 'grid2' }, field(t('Authentication'), select(value.auth, [['none', t('None')], ['bearer', 'Bearer'], ['apikey', 'API key'], ['basic', 'Basic']], change('auth'))),
             field(t('Path matches'), select(value.pathMode, [['exact', t('Exactly this path')], ['prefix', t('This path and everything below it')]], change('pathMode')))),
           ['bearer', 'apikey'].includes(value.auth) && field(t('Token callers must send'), input(value.authToken, change('authToken'), { mono: true })),
-          value.auth === 'basic' && h('div', { class: 'grid2' }, field(t('User'), input(value.authUser, change('authUser'))), field(t('Password'), input(value.authPass, change('authPass')))))),
+          value.auth === 'basic' && h('div', { class: 'grid2' }, field(t('User'), input(value.authUser, change('authUser'))), field(t('Password'), input(value.authPass, change('authPass'))))), { open: value.auth !== 'none' || value.pathMode !== 'exact' }),
       ],
       mock && value.protocol === 'graphql' && h('div', { class: 'field' }, h('span', { class: 'label' }, t('Schema')), codeEditor(value.sdl, (v, editor) => { change('sdl')(v); sdlCheck(v, editor); }, { language: 'graphql', rows: 9, label: t('Schema'), onready: (editor) => sdlCheck(editor.value, editor) }), errors.sdl && h('div', { class: 'error', role: 'alert' }, errors.sdl)),
       !mock && [
         toggle(t('Verify signatures'), value.validate, () => change('validate')(!value.validate), { hint: t('Refuse requests the provider did not sign.') }),
-        value.validate && h('div', { class: 'grid2' }, field(t('Provider'), select(value.provider, PROVIDERS, change('provider'))), field(t('Signing secret'), input(value.hmacSecret, change('hmacSecret'), { mono: true, type: 'password', autocomplete: 'new-password' }), { hint: t('You can add it later, once the provider shows it. Until then every request is refused.') })),
+        value.validate && h('div', { class: 'grid2' }, field(t('Provider'), select(value.provider, PROVIDERS, change('provider'))), field(t('Signing secret'), input(value.hmacSecret, change('hmacSecret'), { mono: true, type: 'password', autocomplete: 'new-password' }), { hint: [t('You can add it later. Until then every request is refused.')] })),
         field(t('Forward to'), input(value.forwardTarget, change('forwardTarget'), { mono: true, placeholder: 'http://localhost:3000/webhook' }), { error: errors.forwardTarget, hint: t('Optional. Your app receives every request too.') }),
       ],
       projectSelect(value.projectName, change('projectName')),
@@ -260,7 +263,7 @@ export const workspaceBadge = (workspace) => h('span', { class: 'ws-icon', style
 export async function switchWorkspace(id) {
   if (id === state.workspace) return;
   state.workspace = id;
-  Object.assign(state, { endpoints: [], projects: [], activity: [], overview: null, endpoint: null, listSearch: '' });
+  Object.assign(state, { endpoints: [], workflows: null, links: null, projects: [], activity: [], overview: null, endpoint: null, listSearch: '' });
   go('dashboard');
   // Also the default for new tabs and for tools that name no workspace.
   await mutate(() => api.post(`/workspaces/${id}/activate`));

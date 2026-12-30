@@ -7,6 +7,7 @@ import { HMAC_ALGOS, HMAC_ENCODINGS, HMAC_PROVIDERS } from '../lib/hmac.js';
 import { RULE_FIELDS, RULE_OPS } from '../lib/match.js';
 import { LEVELS, PRESET_IDS } from '../mcp/policy.js';
 import { TEST_ROUTES } from './testSpecs.js';
+import { WORKFLOW_ROUTES } from './workflowSpecs.js';
 
 export const HTTP_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS', 'QUERY'];
 const PROTOCOLS = ['http', 'websocket', 'socketio', 'graphql'];
@@ -33,12 +34,12 @@ export const rateSchema = obj({
   enabled: bool(), limit: int(0, 1_000_000), window: oneOf(WINDOWS), key: oneOf(['ip', 'endpoint', 'header']), keyHeader: str(),
   burst: int(0, 1_000_000), status: status(), retryAfter: bool(),
 });
-const forwardRule = obj({
+export const forwardRule = obj({
   id: str(), enabled: bool(), field: oneOf(RULE_FIELDS), when: oneOf(RULE_FIELDS), key: str(), op: oneOf(RULE_OPS), value: text({ maxLength: 10_000 }),
   action: oneOf(['forward', 'drop', 'tag', 'respond', 'transform']),
   respondStatus: { anyOf: [status(), { type: 'string', enum: [''] }], message: 'Use a status from 200 to 599' }, respondBody: text(), transform: text(),
 }, ['op', 'action']);
-const forwardOptions = obj({ path: bool(), query: bool(), timeoutMs: int(100, 120_000) });
+export const forwardOptions = obj({ path: bool(), query: bool(), timeoutMs: int(100, 120_000) });
 export const retentionSchema = obj({ maxAgeDays: int(0, 36_500), maxRequests: int(0, 10_000_000), maxMegabytes: int(0, 1_000_000) });
 const stateAction = obj({ op: oneOf(['set', 'add', 'merge', 'delete']), key: str({ minLength: 1, maxLength: 100 }), value: anything() }, ['op', 'key']);
 // How a scenario acts beyond its fixed answer.
@@ -48,10 +49,10 @@ const behaviorSchema = obj({
   fault: nullable(oneOf(['close', 'reset', 'truncate', 'hang', 'slow', 'invalid-json'])), actions: list(stateAction, { maxItems: 50 }),
   stream: nullable(list(obj({ delayMs: int(0, MAX_DELAY_MS), event: str(), id: str(), data: anything() }), { maxItems: 1000 })),
 });
-const selectionSchema = obj({ onEnd: oneOf(['repeat', 'stay', 'default']), key: str({ description: 'Keeps a separate position per value, for example params.id' }), random: bool() });
-const answerSchema = obj({ status: status(), headers: headerMap(), contentType: str(), body: text(), delay: int(0, MAX_DELAY_MS), handshake: nullable(oneOf(['meta', 'slack'])), verifyToken: str() });
-const validationSchema = obj({ schema: jsonObject(), reject: bool() }, ['schema']);
-const recordSchema = obj({ target: str({ maxLength: 8192 }), mode: oneOf(['off', 'record', 'fallback']) }, ['target']);
+export const selectionSchema = obj({ onEnd: oneOf(['repeat', 'stay', 'default']), key: str({ description: 'Keeps a separate position per value, for example params.id' }), random: bool() });
+export const answerSchema = obj({ status: status(), headers: headerMap(), contentType: str(), body: text(), delay: int(0, MAX_DELAY_MS), handshake: nullable(oneOf(['meta', 'slack'])), verifyToken: str() });
+export const validationSchema = obj({ schema: jsonObject(), reject: bool() }, ['schema']);
+export const recordSchema = obj({ target: str({ maxLength: 8192 }), mode: oneOf(['off', 'record', 'fallback']) }, ['target']);
 export const scenarioFields = {
   name: name(), status: status(), delay: int(0, MAX_DELAY_MS), headers: headerMap(), body: { anyOf: [text(), jsonObject(), { type: 'array' }], message: 'Must be text or JSON' },
   contentType: str(), active: bool(), routeId: str(), behavior: nullable(behaviorSchema),
@@ -77,16 +78,17 @@ const updateEndpoint = obj({ ...endpointCommon, auth: authSchema });
 
 export const routeFields = { name: str({ maxLength: 120 }), methods: list(oneOf(HTTP_METHODS), { maxItems: 8 }), path: path(), pathMode: oneOf(['exact', 'prefix']), mode: oneOf(['single', 'sequence']), selection: selectionSchema, enabled: bool(), validation: nullable(validationSchema) };
 
-const workspace = { name: name(), icon: str({ pattern: '^[a-zA-Z][a-zA-Z0-9-]{0,31}$', message: 'Unknown icon' }), color: str({ pattern: '^#[0-9a-fA-F]{6}$', message: 'Use a #rrggbb color' }) };
+export const workspaceFields = { name: name(), icon: str({ pattern: '^[a-zA-Z][a-zA-Z0-9-]{0,31}$', message: 'Unknown icon' }), color: str({ pattern: '^#[0-9a-fA-F]{6}$', message: 'Use a #rrggbb color' }) };
 // These bodies are checked in depth by their own normalizers (lib/eventConfig.js
 // and lib/realtime.js), which also report the failing field.
 const asyncEvent = obj({ id: str(), name: str(), enabled: bool(), position: anything(), scenarioId: str(), createdAt: anything(), updatedAt: anything(), request: jsonObject(), schedule: jsonObject() });
 const script = obj({ name: str(), enabled: bool(), connectActions: { type: 'array' } });
 const step = obj({ match: jsonObject(), actions: { type: 'array' } });
-const fixture = obj({
+export const fixtureFields = {
   name: str(), operationName: nullable(str()), documentHash: nullable(str()), operationType: oneOf(['query', 'mutation', 'subscription']),
   variablesMatch: anything(), response: anything(), subscriptionEvents: { type: 'array' }, delayMs: anything(), enabled: bool(),
-});
+};
+const fixture = obj(fixtureFields);
 
 const criteriaSchema = obj({
   method: oneOf(HTTP_METHODS), path: str({ maxLength: 2000 }), status: int(100, 599), outcome: str(), signature: oneOf(['valid', 'invalid', 'skipped']), scenarioId: str(),
@@ -109,8 +111,8 @@ export const ROUTES = {
   'POST /storage/backup': write('storage', 'updated', 'Copy the database next to itself'),
 
   'GET /workspaces': read('List workspaces'),
-  'POST /workspaces': write('workspace', 'created', 'Create a workspace', obj({ ...workspace, activate: bool() }, ['name'])),
-  'PATCH /workspaces/:id': write('workspace', 'updated', 'Rename or restyle a workspace', obj(workspace), { owner: 'workspace' }),
+  'POST /workspaces': write('workspace', 'created', 'Create a workspace', obj({ ...workspaceFields, activate: bool() }, ['name'])),
+  'PATCH /workspaces/:id': write('workspace', 'updated', 'Rename or restyle a workspace', obj(workspaceFields), { owner: 'workspace' }),
   'DELETE /workspaces/:id': write('workspace', 'deleted', 'Delete a workspace and everything in it', none, { owner: 'workspace' }),
   'POST /workspaces/:id/activate': write('workspace', 'activated', 'Make a workspace the default one', none, { owner: 'workspace' }),
   'GET /workspaces/:id/projects': read('List projects', { owner: 'workspace' }),
@@ -215,6 +217,7 @@ export const ROUTES = {
   'GET /activity': read('Latest requests across endpoints'),
 
   ...TEST_ROUTES,
+  ...WORKFLOW_ROUTES,
 
   'GET /agents': read('Connected agents'),
   'GET /agents/options': read('Permission presets and supported clients'),

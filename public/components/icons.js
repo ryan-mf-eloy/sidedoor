@@ -47,10 +47,20 @@ export const icons = {
 
 
 Object.assign(icons, {
+  together: (o = {}) => svg('<rect x="4" y="4" width="6" height="16" rx="2"/><rect x="14" y="4" width="6" height="16" rx="2"/>', { sw: 1.8, ...o }),
+  inorder: (o = {}) => svg('<rect x="4" y="4" width="16" height="6" rx="2"/><rect x="4" y="14" width="16" height="6" rx="2"/>', { sw: 1.8, ...o }),
+  loop: (o = {}) => svg('<path d="m17 2 4 4-4 4"/><path d="M3 11V9a3 3 0 0 1 3-3h15M7 22l-4-4 4-4"/><path d="M21 13v2a3 3 0 0 1-3 3H3"/>', { sw: 1.8, ...o }),
+  rows: (o = {}) => svg('<path d="M9 6h12M9 12h12M9 18h12M4 6h.01M4 12h.01M4 18h.01"/>', { sw: 2, ...o }),
+  branch: (o = {}) => svg('<path d="M12 3v5c0 4-6 3-6 8v4M12 8c0 4 6 3 6 8v4"/>', { sw: 1.9, ...o }),
+  skip: (o = {}) => svg('<path d="m5 5 9 7-9 7ZM18.5 5v14"/>', { sw: 1.8, ...o }),
   globe: (o = {}) => svg('<circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20M12 2a14.5 14.5 0 0 1 0 20M2 12h20"/>', o),
   pin: (o = {}) => svg('<path d="M12 17v5M5 17h14l-2-4V5h1V3H6v2h1v8Z"/>', o),
   play: (o = {}) => svg('<path d="m7 4 12 8-12 8Z"/>', o),
   pause: (o = {}) => svg('<path d="M8 5v14M16 5v14"/>', { sw: 2.4, ...o }),
+  move: (o = {}) => svg('<path d="M12 3v18M3 12h18M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3"/>', { sw: 1.8, ...o }),
+  flag: (o = {}) => svg('<path d="M5 21V4h13l-3 4.5L18 13H5"/>', { sw: 1.8, ...o }),
+  target: (o = {}) => svg('<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="3"/>', { sw: 1.8, ...o }),
+  checks: (o = {}) => svg('<path d="m3 6 2 2 3-4M3 15l2 2 3-4M12 7h9M12 16h9"/>', { sw: 2, ...o }),
   stop: (o = {}) => svg('<rect x="5" y="5" width="14" height="14" rx="2"/>', o),
   up: (o = {}) => svg('<path d="m6 15 6-6 6 6"/>', { sw: 2, ...o }),
   down: (o = {}) => svg('<path d="m6 9 6 6 6-6"/>', { sw: 2, ...o }),
@@ -61,6 +71,17 @@ Object.assign(icons, {
   chat: (o = {}) => svg('<path d="M4 5h11v8H8l-4 3ZM19 9h1v11l-4-3h-6"/>', o),
   help: (o = {}) => svg('<circle cx="12" cy="12" r="9"/><path d="M9.4 9.4a2.7 2.7 0 1 1 3.9 2.4c-.8.4-1.3 1-1.3 1.9M12 16.8v.1"/>', o),
   minus: (o = {}) => svg('<path d="M6 12h12"/>', { sw: 2, ...o }),
+  flow: (o = {}) => svg('<rect x="3" y="3" width="7.5" height="6" rx="1.5"/><rect x="13.5" y="15" width="7.5" height="6" rx="1.5"/><path d="M6.75 9v5a4 4 0 0 0 4 4h2.75"/><path d="M13.5 6h3.75v5.5"/><path d="m15 9.5 2.25 2.25L19.5 9.5"/>', o),
+  undo: (o = {}) => svg('<path d="M8 5 3.5 9.5 8 14"/><path d="M4 9.5h10a5.5 5.5 0 0 1 0 11h-3"/>', { sw: 1.9, ...o }),
+  redo: (o = {}) => svg('<path d="m16 5 4.5 4.5L16 14"/><path d="M20 9.5H10a5.5 5.5 0 0 0 0 11h3"/>', { sw: 1.9, ...o }),
+  fit: (o = {}) => svg('<path d="M4 9V5a1 1 0 0 1 1-1h4M15 4h4a1 1 0 0 1 1 1v4M20 15v4a1 1 0 0 1-1 1h-4M9 20H5a1 1 0 0 1-1-1v-4"/><rect x="8.5" y="8.5" width="7" height="7" rx="1"/>', { sw: 1.8, ...o }),
+  tidy: (o = {}) => svg('<rect x="4" y="3.5" width="7" height="5" rx="1"/><rect x="4" y="15.5" width="7" height="5" rx="1"/><rect x="15" y="9.5" width="6" height="5" rx="1"/><path d="M7.5 8.5v7M11 6h3v6M11 18h3v-6h1"/>', { sw: 1.7, ...o }),
+  note: (o = {}) => svg('<path d="M20 4H4v16h10l6-6Z"/><path d="M14 20v-6h6M8 9h8M8 13h3"/>', { sw: 1.7, ...o }),
+  link: (o = {}) => svg('<path d="M12 3v15"/><path d="m6.5 13 5.5 5.5 5.5-5.5"/>', { sw: 2, ...o }),
+  app: (o = {}) => svg('<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M6.5 6.5h.01M9.5 6.5h.01"/>', { sw: 1.8, ...o }),
+  panel: (o = {}) => svg('<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/>', { sw: 1.8, ...o }),
+  wrap: (o = {}) => svg('<path d="M3 6h18M3 12h14.5a3.2 3.2 0 0 1 0 6.4H13M3 18.4h5"/><path d="m15.4 15.8-2.6 2.6 2.6 2.6"/>', { sw: 1.8, ...o }),
+  tall: (o = {}) => svg('<path d="M4 3h16M4 21h16M12 7v10M9 9.6 12 7l3 2.6M9 14.4l3 2.6 3-2.6"/>', { sw: 1.8, ...o }),
   command: (o = {}) => svg('<path d="M9 6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3Z"/>', o),
 });
 

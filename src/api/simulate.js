@@ -10,6 +10,7 @@ const sleep = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
 export async function simulateDeliveries(ctx, { copies = 1, duplicates = 0, shuffle = false, concurrency = 1, retries = 0, retryDelayMs = 500, badSignatures = 0, signal, keep = false, ...event }) {
   const until = Date.now() + DEADLINE_MS;
   const attempts = [];
+  let signed = false;
   // Each event has its own content, the same in every copy, known beforehand so
   // that copies can really arrive at the same moment.
   const bodies = Array.from({ length: copies + 1 }, () => renderEvent(event).payload);
@@ -26,6 +27,7 @@ export async function simulateDeliveries(ctx, { copies = 1, duplicates = 0, shuf
       if (Date.now() >= until) { if (attempt === 1) unsent.push(item); return; }
       const sent = await sendProviderEvent(ctx, { ...event, tamper: item.tamper, body: bodies[item.event], literal: true });
       const accepted = sent.ok && sent.status >= 200 && sent.status < 300;
+      signed ||= sent.signed;
       attempts.push({ order: attempts.length + 1, event: item.event, duplicate: item.copy > 0 && !item.tamper, badSignature: !!item.tamper, attempt, status: sent.status, error: sent.error, durationMs: sent.durationMs, requestId: sent.requestId, outcome: sent.outcome });
       if (accepted || item.tamper || attempt > retries) return;
       await sleep(Math.min(retryDelayMs * 2 ** (attempt - 1), Math.max(0, until - Date.now())));
@@ -38,7 +40,7 @@ export async function simulateDeliveries(ctx, { copies = 1, duplicates = 0, shuf
   const times = attempts.map((a) => a.durationMs).sort((a, b) => a - b);
   const delivered = new Set(good.filter((a) => a.status >= 200 && a.status < 300).map((a) => a.event));
   return {
-    events: copies, delivered: delivered.size, sends: attempts.length, retried: attempts.filter((a) => a.attempt > 1).length,
+    events: copies, delivered: delivered.size, sends: attempts.length, retried: attempts.filter((a) => a.attempt > 1).length, signed,
     badSignaturesAccepted: attempts.filter((a) => a.badSignature && a.status >= 200 && a.status < 300).length,
     ...(keep ? { sent: bodies.slice(1, 21) } : {}), medianMs: times[Math.floor(times.length / 2)] ?? null, slowestMs: times.at(-1) ?? null, notSent: dropped + unsent.length, attempts: attempts.slice(0, 500),
   };

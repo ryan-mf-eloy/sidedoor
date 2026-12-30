@@ -30,13 +30,20 @@ function walk(value, hide, at, secret, numbers) {
   return typeof value === 'string' ? inText(value, hide, at) : value;
 }
 
+// Where a step has others inside it. A list among those that run together is a group too.
+const INSIDE = ['group', 'together', 'parallel'];
+const insideOf = (item) => INSIDE.find((key) => item && Array.isArray(item[key]));
+
 function step(item, hide, at, numbers) {
+  if (Array.isArray(item)) return item.map((child, i) => step(child, hide, [...at, i + 1], numbers));
   if (!isObject(item)) return item;
   // What a step saves or asks for by these names is no credential itself.
-  const { save, group, where, signature, name, ...rest } = item;
+  const key = insideOf(item);
+  const { save, where, signature, name, ...others } = item;
+  const { [key]: group, ...rest } = others;
   const out = walk(rest, hide, at, false, numbers);
   if (where !== undefined) out.where = Array.isArray(where) ? where.map((rule, i) => (isObject(rule) && rule.key !== undefined ? { ...rule, value: walk(rule.value, hide, [...at, 'where', i + 1], isCredentialName(rule.key), numbers) } : walk(rule, hide, [...at, 'where', i + 1], false, numbers))) : walk(where, hide, [...at, 'where'], false, numbers);
-  if (group !== undefined) out.group = Array.isArray(group) ? group.map((child, i) => step(child, hide, [...at, i + 1], numbers)) : group;
+  if (group !== undefined) out[key] = step(group, hide, at, numbers);
   // In the order it was written, so that a file stays as it was.
   for (const [key, value] of Object.entries({ save, signature, name })) if (value !== undefined) out[key] = value;
   return Object.fromEntries(Object.keys(item).map((key) => [key, out[key]]));
@@ -76,8 +83,8 @@ export function patched(next, old, gap) {
 }
 const HEADS = ['request', 'event', 'expect', 'mock', 'websocket', 'test', 'set', 'check', 'wait'];
 const headOf = (item) => JSON.stringify([HEADS.map((key) => (['set', 'check'].includes(key) ? key in item : item[key])), item.to]);
-function* flat(items) { for (const item of items || []) { yield item; if (item && Array.isArray(item.group)) yield* flat(item.group); } }
-const alone = ({ group: _group, ...item }) => item;
+function* flat(items) { for (const item of items || []) { if (Array.isArray(item)) { yield* flat(item); continue; } yield item; const key = insideOf(item); if (key) yield* flat(item[key]); } }
+const alone = (item) => { const { [insideOf(item)]: _inside, ...rest } = item; return rest; };
 
 export function fillGaps(next, old, gap) {
   const lost = [];
@@ -99,10 +106,12 @@ export function fillGaps(next, old, gap) {
   };
   let count = 0;
   const fill = (items, label) => items && items.map((item, i) => {
+    if (Array.isArray(item)) return fill(item, `${label} ${i + 1}.`);
+    const key = insideOf(item);
     const at = after[count++];
     const found = hasGap(at, gap) ? choose(at) : at;
     if (!found) lost.push({ where: `${label} ${i + 1}`, value: at });
-    return { ...(found || at), ...(item.group ? { group: fill(item.group, `${label} ${i + 1}.`) } : {}) };
+    return { ...(found || at), ...(key ? { [key]: fill(item[key], `${label} ${i + 1}.`) } : {}) };
   });
   const out = { ...next, steps: fill(next.steps || [], 'step') };
   if (next.cleanup) out.cleanup = fill(next.cleanup, 'clean-up step');

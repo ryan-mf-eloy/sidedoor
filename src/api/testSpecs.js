@@ -38,7 +38,7 @@ export const TEST_ROUTES = {
   'POST /test-environments/:id/allow': env('updated', 'Let tests do everything in an environment that an agent wrote', none, { owner: 'test-environment' }),
   'DELETE /test-environments/:id': env('deleted', 'Delete an environment', none, { owner: 'test-environment' }),
   'PUT /test-environments/active': env('updated', 'Choose the environment that runs use', obj({ id: nullable(str()), workspaceId: str() }, [])),
-  'POST /test-runs': { summary: 'Run tests', body: obj({ ...runOptions, workspaceId: str(), definition: { type: 'object', description: 'A test to run without saving it' }, label: str({ maxLength: 200 }), trigger: { type: 'string', enum: ['manual', 'api', 'cli'] }, wait: bool({ description: 'Answer when the run is over, with its results' }) }) },
+  'POST /test-runs': { summary: 'Run tests, or a workflow', body: obj({ ...runOptions, workspaceId: str(), workflowId: str({ description: 'Run this workflow' }), workflow: str({ description: 'The same, by its name' }), nodeIds: names('Only these cards of the workflow'), definition: { type: 'object', description: 'A test to run without saving it' }, label: str({ maxLength: 200 }), trigger: { type: 'string', enum: ['manual', 'api', 'cli'] }, wait: bool({ description: 'Answer when the run is over, with its results' }) }) },
   'GET /test-runs': { summary: 'Runs, newest first' },
   'GET /test-runs/:id': { summary: 'One run and the result of each test', owner: 'test-run' },
   'GET /test-results/:id': { summary: 'Everything one test did in a run', owner: 'test-result' },

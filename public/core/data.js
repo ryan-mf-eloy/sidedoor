@@ -4,7 +4,9 @@ import { buildHash } from './router.js';
 import { emptyFeed, forgetForms, set, state, throttle, toast, update, describe } from './store.js';
 import { t } from './i18n.js';
 import { closePopup } from './popup.js';
+import { readdress } from './trail.js';
 import { loadTestRuns, loadTests, onProgress, onRun, openTest, openTestRun, refreshTests, reloadTest } from './tests.js';
+import { closeWorkflow, inspect, loadWorkflows, onBoardProgress, onBoardRun, onHit, onWorkflowChange, openWorkflow, refreshBoard, refreshWorkflows, reloadBoard, showRun } from './workflows.js';
 
 const FEED_PAGE = 50;
 const FEED_LIMIT = 5000; // summaries kept in memory while requests stream in
@@ -19,6 +21,17 @@ export async function loadState() {
   if (!state.workspace || !data.workspaces.some((item) => item.id === state.workspace)) state.workspace = data.activeWorkspace;
   update();
 }
+// What was opened belongs to another workspace: that one is shown from here on.
+export async function followWorkspace(id) {
+  if (id === state.workspace) return;
+  Object.assign(state, { workspace: id, workflows: null, links: null });
+  await loadEndpoints();
+  toast(t('Switched to the workspace {name}.', { name: (state.workspaces.find((item) => item.id === id) || {}).name || '' }));
+  readdress(href(state.route.name, state.route.params, state.route.query));
+}
+// Which tests and workflows use what: shown where a test or an endpoint is open.
+export async function loadLinks() { const { workspace } = state; const links = await api.get(`/connections?workspace=${workspace}`); if (workspace === state.workspace) set({ links }); }
+const refreshLinks = throttle(() => (['test', 'endpoint'].includes(state.route.name) ? loadLinks() : set({ links: null })), 600);
 export async function loadEndpoints() {
   const workspace = state.workspace;
   const [endpoints, projects] = await Promise.all([api.get(`/endpoints?workspace=${workspace}`), api.get(`/workspaces/${workspace}/projects`)]);
@@ -81,6 +94,7 @@ function onRequest(request) {
       if (feed.items.length > FEED_LIMIT) { feed.items.length = FEED_LIMIT; feed.cursor = feed.items.at(-1).seq; }
     }
   }
+  if (state.board) onHit(request);
   if (state.route.name === 'dashboard') refreshDashboard();
 }
 function onRequestUpdated(request) {
@@ -166,14 +180,19 @@ export async function reloadEverything() {
   await Promise.all([loadApprovals(), state.agents && loadAgents(), loadTests()]);
   if (state.route.name === 'test') await reloadTest();
   if (state.route.name === 'test-run') await openTestRun(state.route.params.run);
+  if (state.route.name === 'workflows') await loadWorkflows();
+  if (state.board) { await reloadBoard(); if (state.board && state.board.run) await showRun(state.board.run.id); }
 }
 
 const TRAFFIC_ENTITIES = new Set(['request', 'replay', 'run', 'session', 'storage', 'approval', 'audit', 'agent']);
 function onChange(change) {
   if (change.actor && change.actor.client === api.clientId) return;
   if (['agent', 'approval', 'audit'].includes(change.entity)) { refreshAgents(); return; }
+  if (state.links && !TRAFFIC_ENTITIES.has(change.entity) && change.entity !== 'test-run') refreshLinks();
+  if (change.entity === 'workflow') { if (!change.workspaceId || change.workspaceId === state.workspace) onWorkflowChange(change); return; }
+  if (state.board && !TRAFFIC_ENTITIES.has(change.entity) && change.entity !== 'test-run') refreshBoard();
   if (change.entity === 'request' && change.action !== 'created') { if (state.feed.endpointId === change.endpointId) loadFeed(); refreshLists(); }
-  if (/^test/.test(change.entity)) { if (!change.workspaceId || change.workspaceId === state.workspace) { refreshTests(); if (state.test && change.id === state.test.id) { state.conflict = change.actor && change.actor.name || null; reloadTest().catch(() => {}); } } return; }
+  if (/^test/.test(change.entity)) { if (!change.workspaceId || change.workspaceId === state.workspace) { refreshTests(); if (state.route.name === 'workflows') refreshWorkflows(); if (state.test && change.id === state.test.id) { state.conflict = change.actor && change.actor.name || null; reloadTest().catch(() => {}); } } return; }
   if (TRAFFIC_ENTITIES.has(change.entity)) return;
   refreshLists();
   if (state.endpoint && change.endpointId === state.endpoint.id) {
@@ -187,8 +206,8 @@ export function onLive(type, data) {
   if (type === 'request') onRequest(data.request);
   else if (type === 'request_updated') onRequestUpdated(data.request);
   else if (type === 'change') onChange(data);
-  else if (type === 'test_run') onRun(data.run);
-  else if (type === 'test_progress') onProgress(data);
+  else if (type === 'test_run') { onRun(data.run); onBoardRun(data.run); if (data.run.workflowId && state.route.name === 'workflows') refreshWorkflows(); }
+  else if (type === 'test_progress') { onProgress(data); onBoardProgress(data); }
   else if (type === 'resync') reloadEverything().catch(() => {});
   else if (type === 'delivery') { if (state.endpoint && data.endpointId === state.endpoint.id && data.run) mergeRun(data.run); }
   else if (type === 'funnel') { state.funnel = data || {}; if (state.access) state.access.state = data; }
@@ -214,15 +233,16 @@ export function onLive(type, data) {
 export const href = (name, params, q) => buildHash(name, params, q, state.workspace);
 export function go(name, params, q) { location.hash = href(name, params, q); }
 // Filters change the address without adding history entries.
-export function replaceQuery(q) { const { name, params } = state.route; state.route.query = q; history.replaceState(null, '', href(name, params, q)); }
+export function replaceQuery(q) { const { name, params } = state.route; state.route.query = q; readdress(href(name, params, q)); }
 
 export async function enter(route) {
   const before = state.route;
   state.route = route;
   closePopup();
-  if (route.workspace && route.workspace !== state.workspace && state.workspaces.some((item) => item.id === route.workspace)) { state.workspace = route.workspace; await loadEndpoints(); }
+  if (route.workspace && route.workspace !== state.workspace && state.workspaces.some((item) => item.id === route.workspace)) { Object.assign(state, { workspace: route.workspace, workflows: null, links: null }); await loadEndpoints(); }
   if (state.route !== route) return;
   const sameEndpoint = before.params.id === route.params.id && state.endpoint && state.endpoint.id === route.params.id;
+  if (state.board && state.board.id !== route.params.workflow) closeWorkflow();
   if (!route.params.id) Object.assign(state, { endpoint: null, session: null, run: null, request: null, selection: [] });
   state.missing = false;
   try {
@@ -231,10 +251,19 @@ export async function enter(route) {
     if (route.name === 'settings') await loadStorage();
     if (route.name === 'agents') await Promise.all([loadAgents(), loadApprovals(), loadAudit()]);
     if (['tests', 'test-environments'].includes(route.name)) await loadTests();
+    if (route.name === 'workflows') await loadWorkflows();
+    if (route.name === 'workflow') {
+      if (!state.board) await openWorkflow(route.params.workflow);
+      if (!state.workflows) loadWorkflows().catch(() => {});
+      if (state.route !== route || !state.board) return;
+      if (route.query.run) await showRun(route.query.run);
+      await inspect();
+    }
     if (route.name === 'test-runs') { set({ testRuns: null }); await loadTestRuns(); }
     if (route.name === 'test' && (!state.test || state.test.id !== route.params.test)) { Object.assign(state, { test: null, testView: null }); update(); await openTest(route.params.test); }
     if (route.name === 'test' && route.params.part === 'runs') { set({ testRuns: null }); await loadTestRuns(route.params.test); }
     if (route.name === 'test-run' && (!state.testRun || state.testRun.id !== route.params.run)) { Object.assign(state, { testRun: null, testResult: null }); update(); await openTestRun(route.params.run, route.query.result); }
+    if (['test', 'endpoint'].includes(route.name) && !state.links) loadLinks().catch(() => {});
     if (!route.params.id) { update(); return; }
     if (!sameEndpoint) {
       Object.assign(state, { endpoint: null, feed: emptyFeed(), sessions: [], session: null, runs: [], run: null, scripts: [], fixtures: [], schema: null, request: null, replay: null, selection: [], conflict: null });
@@ -242,13 +271,7 @@ export async function enter(route) {
       update();
       const endpoint = await loadEndpoint(route.params.id);
       if (!endpoint) return;
-      if (endpoint.workspaceId !== state.workspace) {
-        state.workspace = endpoint.workspaceId;
-        await loadEndpoints();
-        const workspace = state.workspaces.find((item) => item.id === endpoint.workspaceId);
-        toast(t('Switched to the workspace {name}.', { name: workspace ? workspace.name : '' }));
-        history.replaceState(null, '', href(route.name, route.params, route.query));
-      }
+      await followWorkspace(endpoint.workspaceId);
       if (endpoint.protocol !== 'http') await loadRealtime(endpoint);
       if (endpoint.type === 'mock' && endpoint.protocol === 'http') await loadRuns(endpoint.id);
     }

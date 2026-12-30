@@ -6,14 +6,17 @@ export const spent = (ms) => (ms == null ? '' : ms < 1000 ? `${ms} ms` : ms < 60
 
 // Every step with its depth, groups included.
 export function* walk(steps, depth = 0) { for (const step of steps || []) { yield { step, depth }; if (step.children) yield* walk(step.children, depth + 1); } }
+// It asked for a number that passes, so what is wrong is told by itself.
+const counted = (step) => (step.children || []).some((child) => child.excused);
 const SIGN = { passed: '✓', failed: '✗', skipped: '-', not_run: '·', canceled: '·', round: ' ' };
 export function lines(result, { all = true } = {}) {
   const out = [];
   for (const { step, depth } of walk([...(result.steps || []), ...(result.cleanup || [])])) {
-    if (!all && step.status !== 'failed') continue;
+    if (!all && (step.status !== 'failed' || step.excused)) continue;
     const pad = '  '.repeat(depth);
-    out.push(`${pad}${SIGN[step.status] || ' '} ${step.name}${step.durationMs != null ? ` (${spent(step.durationMs)})` : ''}`);
-    if (step.status === 'failed' && !step.children) {
+    out.push(`${pad}${step.excused ? '-' : SIGN[step.status] || ' '} ${step.name}${step.excused ? ' did not pass' : ''}${step.durationMs != null ? ` (${spent(step.durationMs)})` : ''}`);
+    if (step.status === 'failed' && counted(step) && step.message) out.push(`${pad}    ${step.message}`);
+    if (step.status === 'failed' && !step.children && !step.excused) {
       const bad = (step.checks || []).filter((check) => !check.passed);
       if (!bad.length && step.message) out.push(`${pad}    ${step.message}`);
       for (const check of bad) out.push(`${pad}    ${check.message}`);
@@ -41,7 +44,7 @@ const STATUS = { passed: 'Passed', failed: 'Failed', not_run: 'Not run', skipped
 const message = (title, { method, url, headers, body, status, timeMs }) => `<details><summary>${title} <code>${xml(method ? `${method} ${url}` : `${status} · ${spent(timeMs)}`)}</code></summary><pre>${xml(Object.entries(headers || {}).map(([name, value]) => `${name}: ${value}`).join('\n'))}${body ? `\n\n${xml(pretty(body))}` : ''}</pre></details>`;
 const pretty = (body) => { try { return JSON.stringify(JSON.parse(body), null, 2); } catch { return body; } };
 export function html(run, results) {
-  const step = ({ step: item, depth }) => `<li class="${item.status}" style="margin-left:${depth * 20}px"><b></b><div><p>${xml(item.name)} <small>${spent(item.durationMs)}${item.tries > 1 ? ` · ${item.tries} tries` : ''}</small></p>${(item.checks || []).map((check) => `<p class="check ${check.passed ? 'passed' : 'failed'}">${check.passed ? xml(check.label) : `<em>${xml(check.message)}</em>`}</p>`).join('')}${item.message && !(item.checks || []).some((check) => !check.passed) && !item.children ? `<p class="why">${xml(item.message)}</p>` : ''}${item.request ? message('Request', item.request) : ''}${item.response ? message('Answer', item.response) : ''}</div></li>`;
+  const step = ({ step: item, depth }) => `<li class="${item.excused ? 'skipped' : item.status}" style="margin-left:${depth * 20}px"><b></b><div><p>${xml(item.name)} <small>${spent(item.durationMs)}${item.tries > 1 ? ` · ${item.tries} tries` : ''}</small></p>${(item.checks || []).map((check) => `<p class="check ${check.passed ? 'passed' : 'failed'}">${check.passed ? xml(check.label) : `<em>${xml(check.message)}</em>`}</p>`).join('')}${item.message && !(item.checks || []).some((check) => !check.passed) && (!item.children || counted(item)) ? `<p class="why">${xml(item.message)}</p>` : ''}${item.request ? message('Request', item.request) : ''}${item.response ? message('Answer', item.response) : ''}</div></li>`;
   const total = (status) => results.filter((result) => result.status === status).length;
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${xml(run.label || 'Tests')} · ${STATUS[run.status]}</title><style>
 :root{color-scheme:light dark;--line:#8883;--ok:#1a7f4b;--bad:#c62f3d;--dim:#7a7a80}@media(prefers-color-scheme:dark){:root{--ok:#4cc38a;--bad:#ff7b86}}

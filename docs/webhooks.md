@@ -61,7 +61,7 @@ secret can be added later; until then every request is refused, and the webhook 
 | Woovi (OpenPix) | `X-OpenPix-Signature` | SHA-1, Base64 |
 | Discord | `X-Signature-Ed25519` | Ed25519; paste the public key |
 | Standard Webhooks | `webhook-signature` | SHA-256, with time limit |
-| Custom | yours | SHA-1, 256, 384 or 512, hex or Base64, with your own template of what is signed |
+| Custom | yours | SHA-1, 256, 384 or 512, hex or Base64, with your own template of what is signed, such as `{{timestamp}}.{{body}}` |
 
 - During a rotation, keep the **previous secret** too: both are accepted.
 - Signatures are computed over the original bytes, never over formatted text.

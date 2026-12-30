@@ -3,6 +3,16 @@
 export class CookieJar {
   constructor(cookies = []) { this.cookies = cookies; }
   copy() { return new CookieJar([...this.cookies]); }
+  // Those of another jar as well; where both have one, the other's counts.
+  with(other) { const same = (a, b) => a.name === b.name && a.host === b.host && a.path === b.path; return new CookieJar([...this.cookies.filter((mine) => !other.cookies.some((theirs) => same(mine, theirs))), ...other.cookies]); }
+
+  // What changed in a copy since `before`: cookies that are new, and those that are gone.
+  learn(before, copy) {
+    const same = (a, b) => a.name === b.name && a.host === b.host && a.path === b.path;
+    const fresh = copy.cookies.filter((item) => !before.cookies.includes(item));
+    const gone = before.cookies.filter((item) => !copy.cookies.some((other) => same(item, other)));
+    this.cookies = [...this.cookies.filter((mine) => ![...fresh, ...gone].some((other) => same(mine, other))), ...fresh];
+  }
 
   store(url, headers) {
     const { hostname, pathname } = new URL(url);

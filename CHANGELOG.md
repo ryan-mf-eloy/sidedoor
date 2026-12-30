@@ -4,7 +4,64 @@ All notable changes are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [1.2.0] - 2026-12-30
+
+### Added
+- Steps of a test [run at the same time](docs/tests.md#at-the-same-time): put one beside another,
+  with several steps in a lane if needed, and say how many must pass and when it ends. For
+  races, for what arrives while a request is still running, and to save time. In a file it is
+  `together`; branches of a workflow can run at the same time as well.
+- The steps of a test are a picture: cards on a line, side by side where they run together, in
+  a frame where they repeat. Add one between two others, and move them by dragging, by choosing
+  a place, or with the keyboard. After a run, bars show when each one ran.
+- An example for it that works without an app of your own.
+- [Workflows](docs/workflows.md): a canvas with your tests in the order they run, the
+  webhooks, mocks and servers they call, and what happened in each run. Drag from one test to
+  the next to connect them, choose whether it runs when the first passed, failed or either
+  way, and hand on what was saved. Steps are edited, mocks switched and requests read beside
+  the canvas. With undo, notes, values for each card, a list for phones, and everything within
+  reach of the keyboard.
+- Workflows in `sidegate.yaml`, `sidegate test --workflow` for CI, on a schedule, and three
+  tools with which an agent builds, changes and runs the same canvas.
+- A test, a webhook and a mock say which tests and workflows use them.
+- Agents can set what was only possible on screen: the answer of a webhook with the address
+  check of Meta and Slack, the check of bodies against a schema, recording a real API, random
+  responses on the first route of a mock, forwarding options, history per endpoint, signatures
+  of your own making and the rotation of a secret, and how long a callback waits.
+- An agent can send signed events straight to your app, sign a callback the way the webhook it
+  goes to expects, send the callbacks of an earlier run again, and compare headers, query and
+  answers of two requests.
+- A simulation says whether its events were signed.
+- Code, JSON and long texts have one frame everywhere: they scroll inside, their lines wrap or
+  not (the choice is kept), they can take their full height, and they can be copied.
+
+### Changed
+- Less to read: what explains a field or a part of a page waits behind a small sign, and shows
+  when it is pointed at, tapped or reached with the keyboard. What a step does besides is
+  switched on where it was unfolded before.
+- Finding one's way: every screen has a **Back** that names where it leads and is always in the
+  same place, and a path in which every level is a link. Going back brings the screen as it was
+  left, with its filters, its tab and its position. From an endpoint or a test one can go
+  straight to another one.
+- Number fields, search, tick boxes, sections that fold and progress are our own components
+  too, like the selectors. Nothing on screen is drawn by the browser any more.
+- Repeated deliveries are called that, and a connection that failed says why in words.
+
+### Fixed
+- An agent that was allowed to save or run a test it had written was asked again each time.
+- `sidegate test` that is stopped while your app is still starting begins no test any more.
+- A pattern in a rule or a check has its answer on a busy computer too. It could count as too slow
+  although it had hardly been looked at.
+- A custom signature accepts `{{timestamp}}.{{body}}` as well as `{timestamp}.{body}`. The
+  first is what the form showed as an example, and it never matched.
+- Callbacks sent again are filled from the request that caused them. Those with values of the
+  request in them failed.
+- A try of callbacks knows the values of the path, such as `{{params.id}}`.
+- The limit in megabytes of one endpoint is applied. It could be set and did nothing.
+- What a request brings cannot lead a callback or a forwarded call to another path than the
+  one that was set up.
+- Agents are asked about more that weakens a protection or passes credentials on, texts are
+  masked before they are cut to a part, and options that would do nothing are refused.
 
 ## [1.1.0] - 2026-12-30
 

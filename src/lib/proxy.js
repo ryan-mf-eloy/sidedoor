@@ -10,7 +10,12 @@ const CREDENTIALS = /^(authorization|proxy-authorization|cookie|x-api-key)$|sign
 
 export function buildTargetUrl(target, { subpath = '', rawQuery = '' } = {}) {
   const url = new URL(target);
-  if (subpath && subpath !== '/') url.pathname = url.pathname.replace(/\/$/, '') + subpath;
+  if (subpath && subpath !== '/') {
+    const base = url.pathname.replace(/\/$/, '');
+    url.pathname = base + subpath;
+    // What is added may not climb out of the address a person chose.
+    if (base && url.pathname !== base && !url.pathname.startsWith(`${base}/`)) throw new Error('the path leaves the address requests are passed on to');
+  }
   const extra = rawQuery.replace(/^\?/, '');
   if (extra) url.search = url.search ? `${url.search}&${extra}` : `?${extra}`;
   return url.toString();
@@ -21,7 +26,8 @@ export async function sendRequest({ target, method, rawHeaders = [], extraHeader
   const failed = (reason) => ({ ok: false, status: 502, headers: {}, bytes: Buffer.alloc(0), text: '', error: reason, durationMs: Date.now() - started, target });
   const problem = targetProblem(target, { adminPort });
   if (problem) return failed(problem);
-  const url = buildTargetUrl(target, { subpath, rawQuery });
+  let url;
+  try { url = buildTargetUrl(target, { subpath, rawQuery }); } catch (error) { return failed(error.message); }
   const perHop = new Set(rawHeaders.filter(([k]) => k.toLowerCase() === 'connection').flatMap(([, v]) => String(v).toLowerCase().split(',').map((s) => s.trim())));
   const replaced = new Set(Object.keys(extraHeaders).map((k) => k.toLowerCase()));
   const headers = new Headers();

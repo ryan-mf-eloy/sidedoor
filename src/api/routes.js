@@ -36,6 +36,7 @@ import { diffConfig, exportConfig, readConfig, toYaml } from '../lib/configFile.
 import { EVENT_CATALOG, eventText } from '../lib/eventCatalog.js';
 import { addAgentRoutes } from './agentRoutes.js';
 import { addTestRoutes } from './testRoutes.js';
+import { addWorkflowRoutes } from './workflowRoutes.js';
 import { history, verifyRequests, waitForRequest } from '../lib/verify.js';
 import { SOCKET_IO_PATH } from '../realtime-hub.js';
 import { sendRequest } from '../lib/proxy.js';
@@ -46,6 +47,8 @@ import { buildOutboundHmacHeaders, getHeader } from '../lib/hmac.js';
 import { multiMap } from '../lib/body.js';
 import { backupDb } from '../db.js';
 import { openApiDocument } from './openapi.js';
+import { contextAgain } from '../ingest/again.js';
+import { matchPath } from '../lib/mockPath.js';
 import { version } from '../cli.js';
 
 // ---- URL helpers ----
@@ -307,13 +310,18 @@ function fixtureObject(value, field) {
   return value;
 }
 
-function manualEventContext(fixture, scenario, endpoint) {
+function manualEventContext(fixture, scenario, endpoint, route) {
   const root = fixture && typeof fixture === 'object' ? fixture : {};
   const request = fixtureObject(root.request, 'request');
   const response = fixtureObject(root.response, 'response');
   const requestBody = fixtureBody(request.body);
   const responseBody = fixtureBody(response.body == null ? scenario.body : response.body);
+  // {{params.id}} has a value in a try as well: that of the path, or a 1.
+  const pattern = (route || endpoint).path || '/';
+  const params = Object.fromEntries([...pattern.matchAll(/(?<=^|\/)(?::([\w-]+)|\{([\w-]+)\})(?=\/|$)/g)].map(([, a, b]) => [a || b, '1']));
+  const found = request.path && matchPath(pattern, 'prefix', request.path);
   return buildEventContext({
+    params: { ...params, ...(found ? found.params : {}) },
     request: {
       method: request.method || endpoint.method || 'POST',
       path: request.path || `/${endpoint.slug}`,
@@ -852,7 +860,7 @@ export function createApiRouter() {
     if (!events.length) throw new ApiError(409, 'Enable at least one async event before running a test flow');
     const run = ctx.store.createEventRun({
       endpointId: endpoint.id, scenarioId: scenario.id, source: 'test', events,
-      context: manualEventContext(body, scenario, endpoint),
+      context: manualEventContext(body, scenario, endpoint, scenario.routeId && ctx.store.getRoute(scenario.routeId)),
     });
     ctx.events.broadcast('delivery', { endpointId: endpoint.id, run });
     if (ctx.dispatcher) ctx.dispatcher.wake();
@@ -879,7 +887,11 @@ export function createApiRouter() {
 
   r.post('/event-runs/:id/again', ({ ctx, params }) => {
     if (!ctx.store.getEventRun(params.id)) throw new ApiError(404, 'Delivery run not found');
-    const run = ctx.store.againEventRun(params.id);
+    const run = ctx.store.againEventRun(params.id, (earlier, events) => {
+      const context = contextAgain(ctx, earlier, events);
+      if (!context) throw new ApiError(409, 'The request that caused these callbacks is gone, so there is nothing to fill them with');
+      return context;
+    });
     if (!run) throw new ApiError(409, 'This response has no callbacks any more');
     ctx.events.broadcast('delivery', { endpointId: run.endpointId, run });
     if (ctx.dispatcher) ctx.dispatcher.wake();
@@ -1068,6 +1080,7 @@ export function createApiRouter() {
   r.get('/funnel/history', ({ ctx }) => ctx.store.listFunnelHistory(20));
 
   addTestRoutes(r);
+  addWorkflowRoutes(r);
   addAgentRoutes(r);
   return r;
 }

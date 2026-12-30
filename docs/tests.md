@@ -11,6 +11,7 @@ run it by hand, on a schedule, or in CI.
 - [Variables and saved values](#variables-and-saved-values)
 - [Environments and secrets](#environments-and-secrets)
 - [One test, many rows](#one-test-many-rows)
+- [At the same time](#at-the-same-time)
 - [Conditions, retries and loops](#conditions-retries-and-loops)
 - [What a run shows](#what-a-run-shows)
 - [Run by itself](#run-by-itself)
@@ -28,12 +29,16 @@ run it by hand, on a schedule, or in CI.
    Nothing has to be saved first.
 3. The answer appears under **What happened**. Click the name of a value to check it, or
    to save it for a later step.
-4. Add the next step with **Add step**. Drag steps to change their order; **Run up to here**
-   in the menu of a step tries only the part before it.
+4. Add the next step with **Add step**, or with the **+** between two of them. Drag a step
+   above or below another to change the order, or to its side to run both
+   [at the same time](#at-the-same-time). Without dragging, **Move…** in the menu of a step
+   shows every place it can go to. **Run up to here** tries only the part before it.
 
-![A test with its steps on the left and the answer of one of them](screenshots/test-editor.webp)
+![A test with its steps as a picture on the left, two of them side by side, and what one of them does on the right](screenshots/test-editor.webp)
 
-<kbd>Ctrl</kbd> <kbd>Enter</kbd> runs the test and <kbd>Ctrl</kbd> <kbd>S</kbd> saves it. A run of
+<kbd>Ctrl</kbd> <kbd>Enter</kbd> runs the test and <kbd>Ctrl</kbd> <kbd>S</kbd> saves it. The arrow keys go
+from step to step; with <kbd>Alt</kbd> they move the chosen one: up and down, into a loop and out of
+it, among the lanes, and with <kbd>Alt</kbd> <kbd>→</kbd> beside the one above it. A run of
 changes that are not saved says nothing about the stored test, so it does not change its
 state in the list.
 
@@ -44,16 +49,17 @@ the traffic of a webhook or mock and choose **Make a test**.
 
 | Step | What it does |
 | --- | --- |
-| **Send a request** | Calls any HTTP address with a JSON, form, file, GraphQL or text body. Cookies carry over to the next request unless you turn that off, redirects are followed, and it can be sent many times at once |
-| **Send an event** | Sends an event of one of [11 providers](webhooks.md#send-signed-events) with a valid signature, to your app or to a webhook of Sidegate; also repeated, out of order, badly signed or signed long ago |
+| **Request** | Calls any HTTP address with a JSON, form, file, GraphQL or text body. Cookies carry over to the next request unless you turn that off, redirects are followed, and it can be sent many times at once |
+| **Event** | Sends an event of one of [11 providers](webhooks.md#send-signed-events) with a valid signature, to your app or to a webhook of Sidegate; also repeated, out of order, badly signed or signed long ago |
 | **Expect a call** | Waits until a mock or webhook was called with certain content, and counts how often. It also makes sure that something was *not* called |
 | **Change a mock** | Chooses its response, makes its next calls fail with any status, gives it values to remember, or starts it over |
-| **Talk over WebSocket** | Sends messages and expects others |
-| **Wait**, **Set variables**, **Check values** | Small helpers |
-| **Use another test** | Runs its steps here, for what several tests share, such as signing in |
-| **Group or loop** | Repeats steps, goes through a list, or runs steps at the same time |
+| **WebSocket** | Sends messages and expects others |
+| **Wait**, **Set values**, **Check values** | Small helpers |
+| **Another test** | Runs its steps here, for what several tests share, such as signing in |
+| **Loop** | Repeats steps a number of times, or once for each item of a list |
+| **At the same time** | Runs steps side by side, with a rule for how many must pass |
 
-Steps run from top to bottom. When one fails the test stops, unless **Go on when it
+Steps run from top to bottom. When one fails the test stops, unless **Go on if it
 fails** is on. **Clean-up** steps always run at the end, whatever happened before.
 
 ### Watch what your app sends
@@ -120,17 +126,49 @@ Under **Variables and data**, add rows to the table. The test runs once for each
 column is a variable. A CSV or TSV file can be loaded. A column called `name` names the row in the
 results.
 
+## At the same time
+
+Real people do not wait for each other. Drag a step to the side of another one, or press the
+**+** at its side, and both start together. Each lane can have several steps, which run one
+after another, and any kind of step can be in it.
+
+![Two people buy at the same time, and only one of them may get the last item](screenshots/test-together.webp)
+
+| To test | Do this |
+| --- | --- |
+| **A race:** two people want the last item, or a button is pressed twice | Put both requests side by side and say that **exactly 1** must pass |
+| **Something slow while it happens:** a report is being made and the shop must go on answering | One lane starts the report, the other one uses the shop |
+| **What arrives while you wait:** your app calls a webhook before it answers | One lane sends the request, the other one expects the call |
+| **Several sources for the same thing** | **Any** must pass, and it ends when one does |
+| **Independent things, faster** | Put them side by side. All must pass, as usual |
+| **The same steps by many at once** | A loop with **All rounds at the same time** on, and how many **at once** |
+
+Click the head of the block to say how it is judged:
+
+- **Must pass:** all of them, any, or exactly as many as you say. When not all have to, a lane
+  that does not pass is shown in grey and is not a failure.
+- **Ends when** all are done, the first is done, or one fails. The others are stopped then.
+- **Most at once** and **Start apart** spread them out, for example a new one every 200 ms.
+- **Checks** compare the whole block: how long it took, and how many passed, failed or were
+  stopped.
+
+Every lane has cookies of its own, so two people can be signed in at once. What a lane saves
+is there for the steps after the block. A step that needs what a lane beside it saves is
+marked with a warning, because that value may not be there yet: put it below that one.
+After a run, bars show when each step ran and what overlapped.
+
 ## Conditions, retries and loops
 
-Open **Name, timing and conditions** in a step:
+Switch these on below what a step does:
 
-- **Try again until it passes** repeats the step for some time. Use it for what takes a
-  moment, such as a job in the background, instead of a fixed wait.
-- **Only under a condition** skips the step unless a variable has a certain value.
-- **Go on when it fails** lets the rest of the test run. The test still fails.
+- **Wait first** lets some time pass before the step.
+- **Try again** repeats the step until it passes, for as long as you say. Use it for what takes
+  a moment, such as a job in the background, instead of a fixed wait.
+- **Only if** skips the step unless a variable has a certain value.
+- **Go on if it fails** lets the rest of the test run. The test still fails.
 
-A **Group** repeats its steps a number of times or for each item of a list, one after the
-other or at the same time. Inside, `{{item}}` is the current item and `{{index}}` its
+A **Loop** repeats its steps a number of times or for each item of a list, one round after
+the other or all at the same time. Inside, `{{item}}` is the current item and `{{index}}` its
 position. Rounds that run at the same time have their own values and cookies.
 
 Under **Settings**, a whole test can be tried again when it fails. One that passes only
@@ -148,6 +186,12 @@ share, as JUnit XML for a CI server, or as JSON. Runs are cleaned up with the re
 
 Under **Settings → Run by itself**, a test can run every few minutes, hours or days while
 Sidegate is running. A failure appears on screen and beside **Tests** in the sidebar.
+
+## Several tests as one flow
+
+Tests do not depend on each other. When one needs what another one did, connect them in a
+[workflow](workflows.md): a canvas where a test runs after another, gets the values it saved,
+and can be the way out when it failed.
 
 ## In a file and in CI
 
@@ -209,6 +253,16 @@ tests:
         body: { amount: 100 }
         checks: [{ status: 402 }, { body.message: { contains: declined } }]
 
+  - name: Only one gets the last item
+    suite: Checkout
+    steps:
+      - name: Both buy at once
+        together:
+          - { name: Ana buys, request: "POST {{shop}}/checkout", body: { item: 7 }, checks: [{ status: 201 }] }
+          - - { name: Bo looks first, request: "GET {{shop}}/items/7" }
+            - { name: Bo buys, request: "POST {{shop}}/checkout", body: { item: 7 }, checks: [{ status: 201 }] }
+        passes: 1
+
   - name: A repeated event is handled once
     suite: Webhooks
     steps:
@@ -264,6 +318,7 @@ steps:
 | Mock | `mock: slug` with `respond: name` and `route`, `fail: 2` with `status`, `remember: { … }` or `reset: true` |
 | WebSocket | `websocket: address or slug` with `messages: [{ send, expect, within }]` |
 | Others | `wait: 2s`; `set: { … }`; `check: [ … ]`; `test: name` with `values`; `group: [ … ]` with `times`, `each`, `as`, `parallel` |
+| At the same time | `together: [ step, [step, step], … ]`, where a list is a lane that runs in order, with `passes` (`all`, `any` or a number), `until` (`all`, `first` or `failure`), `concurrency` and `stagger`. The last four go with `group` and `parallel: true` too |
 | Every step | `name`, `checks`, `save`, `when`, `delay`, `retry`, `continueOnFailure`, `enabled` |
 | The test | `name`, `suite`, `description`, `tags`, `variables`, `data`, `steps`, `cleanup`, `timeout`, `retries`, `every`, `enabled` |
 

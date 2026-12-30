@@ -223,14 +223,133 @@ test('going back always lands on the feed of the same endpoint', options, async 
   const [{ id }] = await requestsOf(second);
   // The address used by earlier versions.
   await page.evaluate((hash) => { location.hash = hash; }, `#/request?ep=${second.id}&req=${id}&tab=body`);
-  await page.getByRole('link', { name: 'Back to traffic' }).click();
+  // The path leads up in the endpoint of the request, "Back" to where one was.
+  const crumb = (name) => page.getByRole('navigation', { name: 'You are here' }).getByRole('link', { name, exact: true });
+  await crumb('Traffic').click();
   await row(page, 'only.two').waitFor();
   assert.equal(await row(page, 'only.one').count(), 0);
+  await page.getByRole('link', { name: `Back to only.two` }).click();
+  await page.getByRole('heading', { name: 'only.two', level: 1 }).waitFor();
+  await page.getByRole('link', { name: `Back to ${first.name}` }).click();
+  await row(page, 'only.one').waitFor();
 
   await page.getByRole('link', { name: 'Dashboard' }).first().click();
   await page.locator('main').getByText('only.one').first().click();
-  await page.getByRole('link', { name: 'Back to dashboard' }).click();
+  await page.getByRole('link', { name: 'Back to Dashboard' }).click();
   await page.waitForFunction(() => location.hash.endsWith('/dashboard'));
+});
+
+test('the way back is where one came from, as it was left', options, async (t) => {
+  const ep = await webhook('trail');
+  const other = await webhook('trail-other');
+  for (let i = 1; i <= 60; i++) await send('trail', { type: i % 2 ? 'odd' : 'even', id: `no-${i}` });
+  // Opened directly there is nothing to go back to but the level above.
+  const page = await open(t, `#/endpoints/${ep.id}/traffic?status=2xx`);
+  const back = page.locator('.back-link');
+  const here = page.getByRole('navigation', { name: 'You are here' });
+  assert.match(await back.getAttribute('href'), /webhooks$/);
+  await page.waitForFunction(() => document.getElementById('feed').scrollHeight > 1500);
+  await page.locator('#feed').evaluate((el) => { el.scrollTop = 700; });
+  await page.waitForTimeout(100);
+  await page.locator('.feed-row').nth(12).dblclick();
+  await here.getByText(/odd|even/).waitFor();
+  assert.deepEqual((await here.getByRole('listitem').allInnerTexts()).map((text) => text.replace(/[/\s]+/g, ' ').trim()).slice(0, 3), ['Webhooks', ep.name, 'Traffic']);
+  assert.match(await page.title(), new RegExp(`(odd|even) · Traffic · Sidegate`));
+
+  // Tabs are the same place: one step back leaves the request, not a tab of it.
+  await page.getByRole('tab', { name: /^Headers/ }).click();
+  await back.click();
+  await page.locator('#feed').waitFor();
+  assert.match(page.url(), /status=2xx/);
+  await becomes(async () => Math.round(await page.locator('#feed').evaluate((el) => el.scrollTop) / 100), 7);
+  // The buttons of the browser agree with it.
+  await page.goForward();
+  await page.getByRole('tab', { name: /^Headers/, selected: true }).waitFor();
+  await page.goBack();
+  await page.locator('#feed').waitFor();
+
+  // Another endpoint from the same place, and the settings of it.
+  await here.getByRole('button', { name: 'Another webhook' }).click();
+  await page.getByRole('menuitemradio', { name: other.name }).click();
+  await page.getByRole('heading', { name: other.name }).waitFor();
+  assert.match(page.url(), /traffic$/);
+  await page.getByRole('navigation', { name: `Sections of ${other.name}` }).getByRole('link', { name: 'Settings' }).click();
+  await page.getByRole('link', { name: `Back to ${ep.name}` }).click();
+  await page.getByRole('heading', { name: ep.name }).waitFor();
+
+  // The way is still known after the page was loaded again.
+  await page.reload();
+  await back.waitFor();
+  await page.getByRole('link', { name: 'Settings' }).first().click();
+  await page.reload();
+  await page.getByRole('link', { name: /^Back to Hook trail/ }).waitFor();
+
+  // Unsaved changes are asked about, and staying leaves the way as it was.
+  await page.getByRole('link', { name: /^Back to Hook trail/ }).click();
+  await page.getByRole('navigation', { name: `Sections of ${ep.name}` }).getByRole('link', { name: 'Settings' }).click();
+  await page.getByRole('switch', { name: /^Limit the rate/ }).click();
+  await page.getByRole('link', { name: 'Dashboard' }).first().click();
+  await page.getByRole('dialog', { name: 'Leave without saving?' }).getByRole('button', { name: 'Cancel' }).click();
+  assert.match(page.url(), /settings$/);
+  await page.getByRole('link', { name: 'Dashboard' }).first().click();
+  await page.getByRole('dialog', { name: 'Leave without saving?' }).getByRole('button', { name: 'Leave' }).click();
+  await page.waitForFunction(() => location.hash.endsWith('/dashboard'));
+  await page.getByRole('link', { name: `Back to ${ep.name}` }).waitFor();
+});
+
+test('every code, JSON and text area scrolls or wraps, as was chosen', options, async (t) => {
+  const long = 'word '.repeat(80).trim();
+  const ep = await webhook('wrapped');
+  const mock = await create({ type: 'mock', name: 'Wrapped mock', slug: 'wrapped-mock', method: 'GET', path: '/', body: JSON.stringify({ long, list: Array.from({ length: 60 }, (_, i) => i) }, null, 2) });
+  await send('wrapped', { type: 'first', long, list: Array.from({ length: 60 }, (_, i) => i) });
+  await send('wrapped', { type: 'second', long: `${long} more`, list: [] });
+  const [second, first] = await requestsOf(ep);
+  const page = await open(t, `#/endpoints/${ep.id}/requests/${first.id}`);
+  const wrap = page.getByRole('button', { name: 'Wrap', exact: true }).first();
+  // What is wider than its frame can be reached by scrolling inside it, never by moving the page.
+  const areas = () => page.evaluate(() => [...document.querySelectorAll('.code, .tree, .diff, .editor, .long-text textarea')].filter((el) => el.checkVisibility()).map((el) => {
+    el.scrollLeft = 50;
+    const { overflowX, overflowY } = getComputedStyle(el);
+    const out = { name: el.className || el.tagName, wide: el.scrollWidth > el.clientWidth + 1, moved: el.scrollLeft > 0, fits: el.scrollHeight <= el.clientHeight + 1 || ['auto', 'scroll'].includes(overflowY), x: ['auto', 'scroll'].includes(overflowX) };
+    el.scrollLeft = 0;
+    return out;
+  }));
+  const pageFits = () => page.evaluate(() => { const main = document.getElementById('main'); return main.scrollWidth <= main.clientWidth && document.documentElement.scrollWidth <= innerWidth; });
+  const both = async (what) => {
+    for (const wrapped of [true, false]) {
+      await becomes(() => wrap.getAttribute('aria-pressed'), String(wrapped));
+      const found = await areas();
+      assert.ok(found.length, what);
+      for (const area of found) assert.ok(area.fits && area.x, `${what}: ${JSON.stringify(area)}`);
+      assert.ok(wrapped ? found.every((area) => !area.wide) : found.some((area) => area.wide && area.moved), `${what} ${wrapped ? 'wrapped' : 'in one line'}: ${JSON.stringify(found)}`);
+      assert.ok(await pageFits(), `${what}: the page moves sideways`);
+      await wrap.click();
+      assert.deepEqual([...new Set(await page.locator('.wrap-toggle').evaluateAll((all) => all.map((el) => el.getAttribute('aria-pressed'))))], [String(!wrapped)]);
+    }
+  };
+  await both('formatted');
+  await page.getByRole('button', { name: 'Tree', exact: true }).click();
+  await both('tree');
+  await page.getByRole('button', { name: 'Raw', exact: true }).click();
+  await both('raw');
+  await page.getByRole('button', { name: 'Formatted', exact: true }).click();
+  const height = () => page.locator('.reader .code').first().evaluate((el) => el.scrollHeight - el.clientHeight);
+  await becomes(async () => await height() > 100, true);
+  await page.getByRole('button', { name: 'Full height' }).click();
+  await becomes(height, 0);
+  await visit(page, `#/endpoints/${ep.id}/compare/${first.id}/${second.id}`);
+  await both('compare');
+  await visit(page, `#/endpoints/${mock.id}/behavior`);
+  await page.locator('sd-json-editor').first().waitFor();
+  await both('editor');
+  await visit(page, '#/tests');
+  await page.getByRole('button', { name: /^Import/ }).first().click();
+  await field(page, 'Paste it here').fill(`curl https://api.example.com/${'x'.repeat(400)}`);
+  assert.ok(await page.locator('dialog .wrap-toggle').isVisible());
+  // The choice is kept, and there before anything is drawn.
+  await page.locator('dialog .wrap-toggle').click();
+  await page.reload();
+  assert.equal(await page.evaluate(() => document.documentElement.dataset.wrap), 'off');
 });
 
 test('payloads and mock bodies are shown and saved exactly as written', options, async (t) => {
@@ -296,7 +415,7 @@ test('missing endpoints say so, and links switch to the right workspace', option
   assert.ok(page.url().includes(`/w/${other.id}/`));
   await page.goto(`${app.adminUrl}/#/w/${other.id}/webhooks`);
   await page.reload();
-  await page.getByRole('link', { name: 'Far away' }).waitFor();
+  await page.getByRole('link', { name: 'Far away', exact: true }).waitFor();
 });
 
 test('the whole path from creating to comparing works with the keyboard alone', options, async (t) => {
@@ -653,7 +772,7 @@ test('search reaches request bodies, notes are kept and searches are saved', opt
   await field(page, 'Your note').fill('Refund that arrived twice');
   await page.getByRole('button', { name: 'Save note' }).click();
   await page.getByText(/^Saved at/).waitFor();
-  await page.getByRole('link', { name: 'Back to traffic' }).click();
+  await page.getByRole('navigation', { name: 'You are here' }).getByRole('link', { name: 'Traffic' }).click();
   await page.locator('.preview').getByText('Refund that arrived twice').waitFor();
   await field(page, 'Search requests').fill('odd');
   await page.getByRole('button', { name: 'Saved searches' }).click();
@@ -1084,9 +1203,15 @@ async function everyScreen() {
   const short = (await api(app, 'POST', '/tests', { name: `Uses another ${hook.slug}`, suite, steps: [{ test: long.name }] })).json;
   const { json: runs } = await api(app, 'POST', '/test-runs', { testIds: [long.id, short.id], wait: true });
   const step = (n) => `#/tests/${long.id}?step=${long.steps[n].id}`;
+  // A workflow with every kind of card, one of them folded and one that is gone.
+  const lost = (await api(app, 'POST', '/tests', { name: `Lost ${hook.slug}`, steps: [{ wait: 1 }] })).json;
+  const flow = (await api(app, 'POST', '/workflows', { name: `Flow ${hook.slug}`, description: 'What it is for', nodes: [{ id: 'long', kind: 'test', ref: long.id }, { id: 'short', kind: 'test', ref: short.id, open: false, values: { x: 2 } }, { id: 'lost', kind: 'test', ref: lost.id }, { id: 'mock', kind: 'endpoint', ref: mock.id }, { id: 'hook', kind: 'endpoint', ref: hook.id }, { id: 'app', kind: 'place', ref: '{{baseUrl}}' }, ...['yellow', 'green', 'blue', 'red', 'purple', 'grey'].map((color, i) => ({ id: `n${i}`, kind: 'note', color, text: `A note in ${color}`, x: 1200 + (i % 2) * 260, y: Math.floor(i / 2) * 140 }))], links: [{ from: 'long', to: 'short', when: 'failed' }, { from: 'short', to: 'lost', when: 'always' }] })).json;
+  await api(app, 'POST', '/test-runs', { workflowId: flow.id, nodeIds: ['long', 'short'], wait: true });
+  await api(app, 'DELETE', `/tests/${lost.id}`);
+  const flows = ['#/workflows', ...['', '?card=long', `?card=long&step=${long.steps[0].id}`, '?card=lost', '?card=mock', `?card=mock&step=${route.id}`, '?card=hook', '?card=app', '?card=n1', '?card=long,mock,n1', '?link=long~short'].map((query) => `#/workflows/${flow.id}${query}`)];
   const testing = ['#/tests', '#/test-runs', '#/test-environments', ...every.map((_item, n) => step(n)), `#/tests/${long.id}/data`, `#/tests/${long.id}/settings`, `#/tests/${long.id}/runs`, `#/tests/${short.id}`, `#/test-runs/${runs.id}`];
   const at = (ep, rest) => `#/endpoints/${ep.id}/${rest}`;
-  return ['', '#/help', '#/webhooks', '#/mocks', '#/new/webhook', '#/new/mock', '#/new/import', '#/new/pack', '#/public-access', '#/agents', '#/agents/connect', '#/agents/approvals', '#/settings', at(hook, 'traffic'), at(hook, 'overview'), at(hook, 'behavior'), at(hook, 'settings'), at(hook, `requests/${a.id}`), at(hook, `compare/${a.id}/${b.id}`), at(mock, 'overview'), at(mock, 'behavior'), at(mock, `behavior?route=${route.id}`), at(mock, 'deliveries'), at(graph, 'behavior'), at(chat, 'behavior'), at(chat, 'settings'), ...testing];
+  return [...flows, '', '#/help', '#/webhooks', '#/mocks', '#/new/webhook', '#/new/mock', '#/new/import', '#/new/pack', '#/public-access', '#/agents', '#/agents/connect', '#/agents/approvals', '#/settings', at(hook, 'traffic'), at(hook, 'overview'), at(hook, 'behavior'), at(hook, 'settings'), at(hook, `requests/${a.id}`), at(hook, `compare/${a.id}/${b.id}`), at(mock, 'overview'), at(mock, 'behavior'), at(mock, `behavior?route=${route.id}`), at(mock, 'deliveries'), at(graph, 'behavior'), at(chat, 'behavior'), at(chat, 'settings'), ...testing];
 }
 async function visit(page, hash) {
   await page.goto(`${app.adminUrl}/${hash}`);
@@ -1116,6 +1241,8 @@ const readingProblems = (page) => page.evaluate(() => {
       if (parseFloat(style.fontSize) < 11) found.push(`too small ${describe(el)}`);
     }
     if (el.matches('button, a[href], [role=button], [role=switch], [role=option]') && !(el.getAttribute('aria-label') || el.textContent.trim() || (el.getAttribute('aria-labelledby') && document.getElementById(el.getAttribute('aria-labelledby'))))) found.push(`no name ${el.outerHTML.slice(0, 120)}`);
+    // Every control is ours: what a browser brings looks different in each of them.
+    if (el.matches('select, datalist, details, progress, meter, input:not([type=text], [type=password], [type=file])')) found.push(`native control ${el.outerHTML.slice(0, 120)}`);
     if (el.matches('input:not([type=hidden]), select, textarea') && !(el.getAttribute('aria-label') || (el.labels && el.labels.length))) found.push(`no label ${el.outerHTML.slice(0, 160)}`);
   }
   const ids = [...document.querySelectorAll('[id]')].map((el) => el.id);
@@ -1177,7 +1304,11 @@ test('whatever opens over the page is on top of it, whole and on screen', option
       const controls = page.locator('[aria-haspopup]:visible');
       for (let i = 0; i < await controls.count(); i++) {
         const control = controls.nth(i);
-        if (await control.evaluate((el) => el.tagName) === 'INPUT') { await control.focus(); await page.keyboard.press('ArrowDown'); } else await control.click();
+        if (await control.evaluate((el) => el.tagName) === 'INPUT') { await control.focus(); await page.keyboard.press('ArrowDown'); }
+        // On a canvas it may stand where the tools are, until it has the focus.
+        else if (await control.evaluate((el) => !!el.dataset.handle)) { await control.focus(); await page.keyboard.press('Enter'); }
+        // The “+” at the side of a step is there while the pointer is on its card.
+        else { if (await control.evaluate((el) => el.classList.contains('step-beside'))) await control.locator('..').hover(); await control.click(); }
         const problem = await page.evaluate(() => {
           const popup = document.querySelector('.popup');
           if (!popup) return 'did not open';

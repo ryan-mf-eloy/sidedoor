@@ -5,15 +5,17 @@ import addFormats from 'ajv-formats';
 import { regexProblem, regexTest } from './safeRegex.js';
 
 class SlowCheck extends Error {}
-let deadline = Infinity;
+// Counted in work, not on the clock, which also passes while the computer does other things.
+let begun = null;
 const BUDGET_MS = 300;
+const spent = () => { const { user, system } = process.threadCpuUsage(begun); return (user + system) / 1000; };
 const stable = (value) => (Array.isArray(value) ? `[${value.map(stable).join(',')}]` : value && typeof value === 'object' ? `{${Object.keys(value).sort().map((k) => `${JSON.stringify(k)}:${stable(value[k])}`).join(',')}}` : JSON.stringify(value));
 const safeRegExp = Object.assign((pattern) => {
   const problem = regexProblem(pattern);
   if (problem) throw new Error(`Invalid pattern: ${problem}`);
   return { test: (input) => {
     // Many slow patterns add up, so one check has a time limit of its own.
-    if (Date.now() > deadline) throw new SlowCheck();
+    if (begun && spent() > BUDGET_MS) throw new SlowCheck();
     return regexTest(pattern, input);
   } };
 }, { code: 'safeRegExp' });
@@ -39,9 +41,9 @@ export function schemaProblem(schema) { try { compile(schema); return null; } ca
 // → [] when valid, otherwise readable problems.
 export function problemsWith(schema, value) {
   const validate = compile(schema);
-  deadline = Date.now() + BUDGET_MS;
+  begun = process.threadCpuUsage();
   try { if (validate(value)) return []; }
   catch (error) { if (error instanceof SlowCheck || error instanceof RangeError) return ['the check took too long']; throw error; }
-  finally { deadline = Infinity; }
+  finally { begun = null; }
   return validate.errors.map((e) => `${e.instancePath || '/'} ${e.message}${e.params && e.params.additionalProperty ? ` (${e.params.additionalProperty})` : ''}`);
 }

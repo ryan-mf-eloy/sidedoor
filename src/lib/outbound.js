@@ -66,7 +66,7 @@ export function buildOutboundEventRequest(event, context, now = Date.now()) {
   const request = event && event.request;
   if (!request) throw new EventConfigError('Event request configuration is missing');
   const renderedUrl = renderEventTemplate(request.url, context);
-  const parsedUrl = validateRenderedEventUrl(renderedUrl, request.origin);
+  const parsedUrl = validateRenderedEventUrl(renderedUrl, request.origin, request.url);
   const headers = {};
   for (const [name, value] of Object.entries(request.headers || {})) {
     const [safeName, safeValue] = validateHeader(name, renderEventTemplate(value, context));

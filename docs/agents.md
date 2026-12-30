@@ -59,7 +59,15 @@ You can also do all of this in the app: **AI agents → Connect an agent**.
 > Write end-to-end tests for the checkout, run them, and tell me whether the tests or the
 > app are wrong.
 
-There are 45 tools, and ready-made prompts for the most common of these tasks.
+> Make my mock sign its callback the way my webhook expects, and send it again.
+
+> Put our checkout on a canvas: order, payment and refund, one test after the other, and run
+> it.
+
+On the canvas of a [workflow](workflows.md) you see what the agent builds while it does.
+
+There are 48 tools, and ready-made prompts for the most common of these tasks. What you can
+set on screen, an agent can set too, except for what is [kept for you](#what-only-you-can-do).
 
 ### ChatGPT and claude.ai on the web
 
@@ -102,9 +110,21 @@ the preset:
 - What was agreed when a test or an environment was saved is also its limit later, whoever
   runs it. Changing an environment of yours, or choosing another one for your tests, always
   asks, with the new values shown.
+- Forwarding an endpoint that checks who calls asks you too, also to an address on this
+  computer: what callers sign in with is passed on.
+- Passing the calls of a mock on to a real API counts as *Send elsewhere*, and keeping less
+  history of an endpoint as *Delete*.
 - Secrets are masked, including copies of them inside bodies. An agent can have a
-  secret generated, but not see it. A secret you never configured, and that has
+  secret generated, or a callback signed with the secret of the webhook it goes to, but not
+  see it. A secret you never configured, and that has
   no recognisable name, cannot be detected.
+
+### What only you can do
+
+- See and type secrets, connect agents, change what they may do, and approve.
+- Apply a configuration file, and put a test or a workflow on a schedule.
+- Change how long history is kept in general, compact the database, and back it up.
+- Pin requests, write notes on them, and save searches.
 
 **Pause agents** stops all of them at once; `sidegate mcp stop` does the same.
 Resuming is only possible on screen. Everything an agent did is listed under

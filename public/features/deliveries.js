@@ -5,7 +5,7 @@ import { duration, plural, relative, stamp, t } from '../core/i18n.js';
 import { mutate, set, state } from '../core/store.js';
 import { href, loadRuns, openRun } from '../core/data.js';
 import { whyNoAnswer } from './traffic.js';
-import { badge, button, code, confirm, empty, linkButton, loading, status } from '../components/base.js';
+import { badge, button, code, confirm, empty, fold, linkButton, loading, status } from '../components/base.js';
 
 const STATES = { completed: ['Delivered', 'success'], succeeded: ['Delivered', 'success'], completed_with_failures: ['Finished with failures', 'danger'], failed: ['Failed', 'danger'], configuration: ['Wrong settings', 'danger'], cancelled: ['Cancelled', ''], running: ['Sending', 'info'], retrying: ['Trying again', 'warning'], scheduled: ['Waiting', 'info'], pending: ['Waiting', 'info'], queued: ['Waiting', 'info'] };
 export const runBadge = (value) => { const [label, tone] = STATES[value] || [value, '']; return badge(t(label), tone); };
@@ -27,7 +27,6 @@ function runDetail(endpoint, run) {
     run.jobs.map((job) => h('div', { key: job.id, class: 'card stack tight' },
       h('div', { class: 'row wrap' }, h('h3', { class: 'grow' }, job.eventName, job.repeatIndex > 0 && h('span', { class: 'muted' }, ` · ${t('time {n}', { n: job.repeatIndex + 1 })}`)), job.responseStatus && status(job.responseStatus), runBadge(job.status)),
       job.lastError && h('p', { class: 'small t-danger break' }, whyNoAnswer(job.lastError, ((job.attempts || [])[0] || {}).requestUrl) || job.lastError),
-      (job.attempts || []).map((attempt) => h('details', { key: attempt.attemptNo }, h('summary', { class: 'small' }, t('Attempt {n}', { n: attempt.attemptNo }), ' · ', attempt.responseStatus ? status(attempt.responseStatus) : attempt.error || '', ' · ', duration(attempt.durationMs)),
-        h('div', { class: 'stack tight', style: 'margin-top:8px' }, h('div', { class: 'mono break' }, `${attempt.requestMethod || ''} ${attempt.requestUrl || ''}`), attempt.error && h('div', { class: 'small t-danger break' }, attempt.error), attempt.responseBody && h('div', { class: 'small strong' }, t('Answer')), attempt.responseBody && code(attempt.responseBody, { short: true, id: `att-${job.id}-${attempt.attemptNo}` })))))),
+      (job.attempts || []).map((attempt) => fold([t('Attempt {n}', { n: attempt.attemptNo }), ' · ', attempt.responseStatus ? status(attempt.responseStatus) : attempt.error || '', ' · ', duration(attempt.durationMs)], h('div', { class: 'stack tight' }, h('div', { class: 'mono break' }, `${attempt.requestMethod || ''} ${attempt.requestUrl || ''}`), attempt.error && h('div', { class: 'small t-danger break' }, attempt.error), attempt.responseBody && h('div', { class: 'small strong' }, t('Answer')), attempt.responseBody && code(attempt.responseBody, { short: true, id: `att-${job.id}-${attempt.attemptNo}` })), { key: attempt.attemptNo, small: true })))),
     h('div', {}, button(t('Close'), () => set({ run: null }), { small: true, kind: 'ghost' })));
 }

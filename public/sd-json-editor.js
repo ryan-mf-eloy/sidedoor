@@ -1,5 +1,6 @@
 import { codeStatus, formatCode, highlightCode } from './code-format.js';
 import { t } from './core/i18n.js';
+import { setWraps, wraps } from './core/wrap.js';
 
 /* <sd-json-editor> — a code body editor with live syntax highlighting and
  * inline validation that marks the error at its exact character position.
@@ -16,8 +17,6 @@ import { t } from './core/i18n.js';
   if (window.customElements && customElements.get('sd-json-editor')) return;
 
   var C = { text: 'var(--text-1)', err: 'var(--danger)', ok: 'var(--success)', muted: 'var(--text-3)' };
-  var FONT = "12.5px/1.6 'IBM Plex Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace";
-  var PAD = '12px 14px';
 
   function esc(s) {
     return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -143,6 +142,8 @@ import { t } from './core/i18n.js';
 
   var ICON_FMT = '<svg width="12.5" height="12.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H7a2 2 0 0 0-2 2v4a2 2 0 0 1-2 2 2 2 0 0 1 2 2v4a2 2 0 0 0 2 2h1M16 3h1a2 2 0 0 1 2 2v4a2 2 0 0 0 2 2 2 2 0 0 0-2 2v4a2 2 0 0 1-2 2h-1"/></svg>';
   var ICON_ERR = '<svg width="12.5" height="12.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v4.5M12 16h.01"/></svg>';
+  var ICON_WRAP = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h14.5a3.2 3.2 0 0 1 0 6.4H13M3 18.4h5"/><path d="m15.4 15.8-2.6 2.6 2.6 2.6"/></svg>';
+  var ICON_TALL = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 3h16M4 21h16M12 7v10M9 9.6 12 7l3 2.6M9 14.4l3 2.6 3-2.6"/></svg>';
   var ICON_OK = '<svg width="12.5" height="12.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>';
 
   function SdJsonEditor() { return Reflect.construct(HTMLElement, [], SdJsonEditor); }
@@ -163,67 +164,63 @@ import { t } from './core/i18n.js';
 
     this.style.display = 'block';
 
+    // What scrolls is the frame; the text and the field over it are as large as the
+    // content, so they can never get out of step. styles.css says how they look.
     var wrap = document.createElement('div');
-    wrap.style.cssText = 'position:relative;border-radius:var(--radius-sm);background:var(--input-bg);' +
-      'box-shadow:inset 0 0 0 1px var(--border-control);transition:box-shadow .12s;overflow:hidden';
-
-    var common = 'margin:0;padding:' + PAD + ';font:' + FONT + ';font-variant-ligatures:none;' +
-      'white-space:pre-wrap;word-break:break-word;overflow-wrap:break-word;tab-size:2;-moz-tab-size:2;';
+    wrap.className = 'editor';
+    var page = document.createElement('div');
+    page.className = 'editor-page';
 
     var hl = document.createElement('pre');       // colored tokens (defines height)
     hl.setAttribute('aria-hidden', 'true');
-    hl.style.cssText = common + 'position:relative;z-index:0;color:' + C.text + ';min-height:' + (rows * 1.6) + 'em;pointer-events:none;';
+    hl.className = 'editor-text';
+    hl.style.minHeight = (rows * 1.6) + 'em';
 
     var errl = document.createElement('pre');     // wavy underline at exact error
     errl.setAttribute('aria-hidden', 'true');
-    errl.style.cssText = common + 'position:absolute;top:0;left:0;right:0;bottom:0;z-index:1;color:transparent;pointer-events:none;';
+    errl.className = 'editor-errors';
 
     var ta = document.createElement('textarea');  // real input, transparent text
     ta.spellcheck = false;
     ta.setAttribute('aria-label', this.getAttribute('label') || t('Code'));
     ta.setAttribute('autocomplete', 'off'); ta.setAttribute('autocapitalize', 'off'); ta.setAttribute('autocorrect', 'off');
-    ta.wrap = 'soft';
     ta.value = initial;
-    ta.style.cssText = common + 'position:absolute;top:0;left:0;width:100%;height:100%;border:0;resize:none;' +
-      'z-index:2;background:transparent;color:transparent;caret-color:var(--text-1);outline:none;display:block;';
 
-    wrap.appendChild(hl); wrap.appendChild(errl); wrap.appendChild(ta);
+    page.appendChild(hl); page.appendChild(errl); page.appendChild(ta);
+    wrap.appendChild(page);
 
     var foot = document.createElement('div');
-    foot.style.cssText = 'display:flex;align-items:center;gap:10px;margin-top:8px;min-height:18px';
+    foot.className = 'editor-foot';
     var status = document.createElement('div');
-    status.style.cssText = 'flex:1;min-width:0;display:flex;align-items:center;gap:6px;font:500 12px/1.4 ' +
-      "'IBM Plex Sans',system-ui,sans-serif;letter-spacing:.005em";
-    var fmt = document.createElement('button');
-    fmt.type = 'button';
-    fmt.innerHTML = ICON_FMT + '<span style="margin-left:5px">' + t('Format') + '</span>';
-    fmt.style.cssText = 'display:inline-flex;align-items:center;background:transparent;color:' + C.muted +
-      ";font:600 12px/1 'IBM Plex Sans',system-ui,sans-serif;padding:3px 4px;border:0;cursor:pointer;transition:color .12s;flex-shrink:0";
-    var templateBtn = document.createElement('button');
-    templateBtn.type = 'button';
-    templateBtn.title = t('Insert template variable');
+    status.className = 'editor-status';
+    var tool = function (name, inner, title) {
+      var el = document.createElement('button');
+      el.type = 'button';
+      el.className = 'editor-tool ' + name;
+      el.innerHTML = inner;
+      if (title) { el.title = title; }
+      el.addEventListener('mousedown', function (e) { e.preventDefault(); }); // keep textarea focus
+      foot.appendChild(el);
+      return el;
+    };
+    foot.appendChild(status);
+    var templateBtn = tool('', '<span class="editor-braces">{ }</span><span>' + t('Variables') + '</span>', t('Insert template variable'));
     templateBtn.setAttribute('aria-label', t('Insert template variable'));
-    templateBtn.innerHTML = '<span style="font-family:IBM Plex Mono,monospace;font-size:11px;font-weight:700;color:var(--code-template)">{ }</span><span style="margin-left:5px">' + t('Variables') + '</span>';
-    templateBtn.style.cssText = 'display:none;align-items:center;background:transparent;color:var(--text-3);' +
-      "font:600 12px/1 'IBM Plex Sans',system-ui,sans-serif;padding:3px 4px;border:0;border-radius:var(--radius-xs);cursor:pointer;transition:color .12s,background .12s;flex-shrink:0";
-    foot.appendChild(status); foot.appendChild(templateBtn); foot.appendChild(fmt);
+    var fmt = tool('', ICON_FMT + '<span>' + t('Format') + '</span>');
+    var wrapBtn = tool('wrap-toggle', ICON_WRAP + '<span>' + t('Wrap') + '</span>', t('Wrap long lines, or scroll sideways'));
+    wrapBtn.setAttribute('aria-pressed', String(wraps()));
+    var tallBtn = tool('', ICON_TALL + '<span>' + t('Full height') + '</span>', t('Show all of it without scrolling inside'));
+    tallBtn.setAttribute('aria-pressed', 'false');
 
     this.appendChild(wrap); this.appendChild(foot);
-    this._ta = ta; this._hl = hl; this._errl = errl; this._status = status; this._wrap = wrap; this._fmt = fmt; this._templateButton = templateBtn;
+    this._ta = ta; this._hl = hl; this._errl = errl; this._status = status; this._wrap = wrap; this._fmt = fmt; this._templateButton = templateBtn; this._tall = tallBtn;
 
     var self = this;
     ta.addEventListener('input', function () { self._externalValidation = null; self._render(); });
-    ta.addEventListener('scroll', function () { hl.scrollTop = ta.scrollTop; errl.scrollTop = ta.scrollTop; });
-    ta.addEventListener('focus', function () { wrap.style.boxShadow = '0 0 0 2px var(--focus)'; });
     // Leaving the field never rewrites it: formatting is an explicit action.
-    ta.addEventListener('blur', function () { wrap.style.boxShadow = 'inset 0 0 0 1px var(--border-control)'; });
-    fmt.addEventListener('mouseenter', function () { if (!fmt.disabled) fmt.style.color = 'var(--text-1)'; });
-    fmt.addEventListener('mouseleave', function () { if (!fmt.disabled) fmt.style.color = C.muted; });
-    fmt.addEventListener('mousedown', function (e) { e.preventDefault(); }); // keep textarea focus
     fmt.addEventListener('click', function () { self._format(); self._ta.focus(); });
-    templateBtn.addEventListener('mouseenter', function () { templateBtn.style.color = 'var(--text-1)'; templateBtn.style.background = 'var(--surface-2)'; });
-    templateBtn.addEventListener('mouseleave', function () { templateBtn.style.color = 'var(--text-3)'; templateBtn.style.background = 'transparent'; });
-    templateBtn.addEventListener('mousedown', function (e) { e.preventDefault(); });
+    wrapBtn.addEventListener('click', function () { setWraps(!wraps()); });
+    tallBtn.addEventListener('click', function () { tallBtn.setAttribute('aria-pressed', String(wrap.classList.toggle('tall'))); });
 
     this._syncTemplateControl();
     this._render();
@@ -280,7 +277,7 @@ import { t } from './core/i18n.js';
 
   PROTO._syncTemplateControl = function () {
     if (!this._templateButton) return;
-    this._templateButton.style.display = this._templateSuggestions && this._templateSuggestions.length ? 'inline-flex' : 'none';
+    this._templateButton.style.display = this._templateSuggestions && this._templateSuggestions.length ? '' : 'none';
   };
 
   PROTO._format = function () {
@@ -323,22 +320,21 @@ import { t } from './core/i18n.js';
         '<span style="flex-shrink:0;font-weight:700">' + t('Line {line}, column {column}', { line: err.line, column: err.col }) + '</span>' +
         '<span style="color:var(--text-3);margin:0 2px">·</span>' +
         '<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(t(err.message)) + '</span>';
-      this._fmt.disabled = true; this._fmt.style.opacity = '.4'; this._fmt.style.cursor = 'default';
+      this._fmt.disabled = true;
     } else {
       this._errl.style.display = 'none'; this._errl.innerHTML = '';
       var empty = !v || !v.trim();
       if (empty) {
         this._status.innerHTML = '';
-        this._fmt.disabled = true; this._fmt.style.opacity = '.4'; this._fmt.style.cursor = 'default';
+        this._fmt.disabled = true;
       } else {
         var statusText = external && external.pending ? 'Checking GraphQL SDL…' : external && external.valid === true ? 'Valid GraphQL SDL' : checked.text;
         this._status.style.color = external && external.pending ? C.muted : C.ok;
         this._status.innerHTML = (!statusText || external && external.pending ? '' : ICON_OK) + '<span>' + esc(statusText && t(statusText)) + '</span>';
-        this._fmt.disabled = !canFormat; this._fmt.style.opacity = canFormat ? '1' : '.4'; this._fmt.style.cursor = canFormat ? 'pointer' : 'default';
+        this._fmt.disabled = !canFormat;
       }
     }
-    // keep overlays aligned with any textarea scroll
-    this._hl.scrollTop = this._ta.scrollTop; this._errl.scrollTop = this._ta.scrollTop;
+    this._tall.style.display = v.length > 700 || v.split('\n', 16).length > 15 ? '' : 'none';
   };
 
   window.SdJsonEditor = SdJsonEditor;
