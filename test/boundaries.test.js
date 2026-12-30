@@ -18,7 +18,7 @@ import { parseFunnelStatus } from '../src/lib/tailscale.js';
 import { matchPath } from '../src/lib/mockPath.js';
 import { problemsWith } from '../src/lib/jsonSchema.js';
 import { planImport } from '../src/lib/importers.js';
-import { install, removeEntry, setEntry, uninstall } from '../src/mcp/clients.js';
+import { clientCatalogue, install, removeEntry, setEntry, uninstall } from '../src/mcp/clients.js';
 
 const boot = async (t, o) => { const app = await bootTestApp(o); t.after(() => app.close()); return app; };
 const ok = async (app, ...args) => { const { status, json } = await api(app, ...args); assert.equal(status, 200, JSON.stringify(json)); return json; };
@@ -280,6 +280,15 @@ test('a tunnel left open by a crash is closed by the next start', { skip: proces
   await start(other.pid);
   assert.equal(other.exitCode, null);
   assert.equal(other.signalCode, null);
+});
+
+test('every agent has its own logo, served by the app', async (t) => {
+  const app = await boot(t);
+  for (const client of clientCatalogue()) {
+    const res = await fetch(app.adminUrl + client.logo);
+    assert.equal(res.status, 200, client.id);
+    assert.match(res.headers.get('content-type'), /^image\//, client.id);
+  }
 });
 
 test('client files keep comments, links and the first backup', { skip: process.platform === 'win32' }, async (t) => {
