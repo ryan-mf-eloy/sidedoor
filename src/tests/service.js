@@ -2,6 +2,7 @@
 // mocks and webhooks of the app, so two at once would disturb each other.
 import { ApiError } from '../api/router.js';
 import { release } from '../ingest/forced.js';
+import { reaches } from '../api/reach.js';
 import { runTest } from './runner.js';
 import { StepError } from './errors.js';
 import { TestStore } from './store.js';
@@ -57,7 +58,7 @@ export class Tests {
   }
 
   // → the run, which goes on in the background. See wait().
-  run({ workspaceId, testIds, names, suites, tags, definition, environmentId, environment, variables = {}, bail = false, trigger = 'manual', label }) {
+  run({ workspaceId, testIds, names, suites, tags, definition, environmentId, environment, variables = {}, bail = false, destinations = null, trigger = 'manual', label }) {
     if (this.stopped) throw new ApiError(503, 'Sidegate is closing');
     const tests = definition ? [definition] : this.select(workspaceId, { testIds, names, suites, tags });
     if (!tests.length) throw new ApiError(400, 'There is no test to run', { tests: 'Nothing matches' });
@@ -68,7 +69,7 @@ export class Tests {
     const run = this.store.createRun({ workspaceId, trigger, label: label || (tests.length === 1 ? tests[0].name : suites ? suites.join(', ') : tags ? tags.map((tag) => `#${tag}`).join(' ') : null), environment: env ? env.name : null, items });
     this.controllers.set(run.id, new AbortController());
     this.announce(run);
-    this.queue.push({ run, items, environment: env ? env.variables : [], variables, bail });
+    this.queue.push({ run, items, environment: env ? env.variables : [], variables, bail, destinations });
     if (!this.running) this.running = this.work().finally(() => { this.running = null; });
     return run;
   }
@@ -79,7 +80,7 @@ export class Tests {
     for (let job = this.queue.shift(); job; job = this.queue.shift()) await this.execute(job);
   }
 
-  async execute({ run, items, environment, variables, bail }) {
+  async execute({ run, items, environment, variables, bail, destinations }) {
     const { signal } = this.controllers.get(run.id);
     const started = Date.now();
     let failed = 0;
@@ -95,7 +96,7 @@ export class Tests {
         do {
           tries++;
           result = await runTest(this.ctx, item.definition, {
-            workspaceId: run.workspaceId, environment, variables, row: item.values, signal, onStep: progress.step,
+            workspaceId: run.workspaceId, environment, variables, row: item.values, signal, onStep: progress.step, mayReach: this.limit(run.workspaceId, destinations),
             resolveTest: (name) => { const found = this.store.get(name) || this.store.byName(run.workspaceId, name); if (!found) throw new StepError(`There is no test called "${name}"`); return { name: found.name, definition: found }; },
           });
         } while (result.status === 'failed' && tries <= (item.definition.retries || 0) && !signal.aborted);
@@ -114,6 +115,13 @@ export class Tests {
     this.announce(done);
     for (const resolve of this.waiting.get(run.id) || []) resolve(done);
     this.waiting.delete(run.id);
+  }
+
+  // Holds a run to the addresses it was allowed, whatever it finds on the way.
+  limit(workspaceId, destinations) {
+    if (!destinations || destinations.includes('*')) return () => {};
+    const api = { ctx: this.ctx, inside: (id) => id === workspaceId };
+    return (url) => { const outside = reaches(url, api).find((place) => !destinations.includes(place)); if (outside) throw new StepError(`This run may not send to ${outside}`); };
   }
 
   // Steps can be many and fast, so watchers get them in small batches.

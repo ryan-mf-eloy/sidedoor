@@ -254,5 +254,7 @@ export const NOT_FOR_AGENTS = {
   'PATCH /storage/retention': 'decides what the person keeps',
   'POST /storage/compact': 'maintenance', 'POST /storage/backup': 'maintenance',
   'PATCH /requests/:id': 'pins are notes of the person',
+  'POST /tests/order': 'only affects the screen', 'GET /tests/examples': 'starting points of the screen', 'POST /tests/examples/:id': 'starting points of the screen',
+  'POST /tests/:id/duplicate': 'save_test does it', 'GET /test-runs/:id/report': 'a file for the person; get_test_run has the same',
   ...Object.fromEntries(Object.keys(ROUTES).filter((key) => / \/(agents|approvals|pairing)\b/.test(key)).map((key) => [key, 'an agent must not manage agents'])),
 };

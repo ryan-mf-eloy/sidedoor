@@ -187,7 +187,7 @@ export async function runSteps(steps, run, at) {
 
 // → { status, message, durationMs, steps, cleanup, variables }
 // environment: [{ name, value, secret }]; overrides come last and win.
-export async function runTest(ctx, definition, { workspaceId, environment = [], variables = {}, row = {}, resolveTest = () => { throw new StepError('There is no such test'); }, signal, onStep = () => {} }) {
+export async function runTest(ctx, definition, { workspaceId, environment = [], variables = {}, row = {}, resolveTest = () => { throw new StepError('There is no such test'); }, signal, onStep = () => {}, mayReach = () => {} }) {
   const started = Date.now();
   const secrets = new Secrets(environment.filter((item) => item.secret).map((item) => item.value));
   for (const [name, value] of Object.entries(variables)) if (SENSITIVE_NAME.test(name) || environment.some((item) => item.secret && item.name === name)) secrets.add(value);
@@ -195,7 +195,7 @@ export async function runTest(ctx, definition, { workspaceId, environment = [], 
   const timeout = new AbortController();
   const timer = setTimeout(() => timeout.abort(new Stopped(`The test took longer than ${definition.timeoutMs} ms`)), definition.timeoutMs);
   const run = {
-    ctx, workspaceId, resolveTest, secrets, variables: scope, jar: new CookieJar(), report: onStep, stack: [definition.name], counter: { steps: 0 }, later: [], touched: new Set(), seen: new Map(),
+    ctx, workspaceId, resolveTest, secrets, variables: scope, jar: new CookieJar(), mayReach, report: onStep, stack: [definition.name], counter: { steps: 0 }, later: [], touched: new Set(), seen: new Map(),
     signal: AbortSignal.any([timeout.signal, ...(signal ? [signal] : [])]),
     // Only what happens from here on counts.
     since: new Map(ctx.store.db.prepare('SELECT id, next_seq FROM endpoints WHERE workspace_id=?').all(workspaceId).map((ep) => [ep.id, ep.next_seq - 1])),

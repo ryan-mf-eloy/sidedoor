@@ -82,6 +82,7 @@ async function event(step, run) {
     ...(step.provider ? { provider: step.provider, type: step.event } : {}), ...(ep ? { endpointId: ep.id, path: step.path ? run.variables.text(step.path) : '' } : { target: to }),
     ...(step.body ? { body: step.body } : {}), headers: run.variables.map(step.headers), ...(secret ? { secret } : {}), sign: step.sign !== false, find: run.variables.find,
   };
+  run.mayReach(ep ? `http://127.0.0.1:${run.ctx.ingestPort}/${ep.slug}` : to);
   const many = (step.copies || 1) > 1 || step.duplicates || step.shuffle || step.retries || step.badSignatures;
   if (many) {
     const { attempts, ...result } = await orStop(simulateDeliveries(run.ctx, { ...options, copies: step.copies || 1, duplicates: step.duplicates || 0, shuffle: !!step.shuffle, concurrency: step.concurrency || 1, retries: step.retries || 0, badSignatures: step.badSignatures || 0 }), run.signal);
@@ -187,6 +188,7 @@ async function websocket(step, run) {
   if (!/^wss?:\/\//i.test(url)) url = `ws://127.0.0.1:${run.ctx.ingestPort}/${endpointOf(run, url).slug}`;
   const problem = targetProblem(url.replace(/^ws/i, 'http'), { adminPort: run.ctx.adminPort });
   if (problem) throw new StepError(problem.replace('http and https', 'ws and wss'));
+  run.mayReach(url.replace(/^ws/i, 'http'));
   const headers = run.variables.map(step.headers);
   const socket = new WebSocket(url, { headers, handshakeTimeout: 10_000, maxPayload: 5 * 1024 * 1024 });
   const received = [];

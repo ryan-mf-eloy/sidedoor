@@ -410,9 +410,9 @@ function httpFile(text) {
   const plan = new Plan('Requests', '');
   const variables = [];
   const steps = [];
-  for (const block of text.replace(/\r\n/g, '\n').split(/^###/m)) {
+  for (const [i, block] of text.replace(/\r\n/g, '\n').split(/^###/m).entries()) {
     const lines = block.split('\n');
-    let name = lines.shift().trim();
+    let name = i ? lines.shift().trim() : ''; // what stands before the first "###" has no title
     const handlers = [];
     while (lines.length && !/^\s*(?:(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s+\S|https?:\/\/|\{\{)/.test(lines[0])) {
       const line = lines.shift().trim();

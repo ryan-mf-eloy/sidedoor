@@ -76,6 +76,7 @@ export async function send(prepared, step, run) {
   const timeoutMs = step.timeoutMs || 30_000;
   const redirects = [];
   for (;;) {
+    run.mayReach(url);
     const cookie = run.jar.header(url);
     const key = lower(headers, 'cookie');
     const sent = await sendRequest({

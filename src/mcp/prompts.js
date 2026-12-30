@@ -13,6 +13,11 @@ export const PROMPTS = [
     text: ({ endpoint, url, events }) => `Test the webhook handler at ${url} using the Sidegate endpoint "${endpoint}"${events ? ` with these events: ${events}` : ''}. If the endpoint does not forward to that address yet, ask me before setting it. Send each event with a valid signature, then the same event twice, then one with a wrong signature. Report what the handler answered, whether duplicates were handled, and whether the bad signature was refused.`,
   },
   {
+    name: 'write_tests', title: 'Write end-to-end tests', description: 'Plans, writes and runs tests of an API or a flow',
+    args: args({ subject: 'What to test: a flow, an endpoint, a description or an OpenAPI document', url: 'Address of the app, for example http://localhost:3000' }, ['subject']),
+    text: ({ subject, url }) => `Write end-to-end tests in Sidegate for the following${url ? `, running at ${url}` : ''}. First look at the existing tests, webhooks and mocks. Then show me a short plan: the main path, the errors that matter, what happens when another service fails (use a mock for it), and repeated or badly signed events where there are webhooks. After I confirm, keep addresses in a test environment, write the tests with save_test, run them with run_tests, and tell me for every failure whether the test or the app is wrong. Do not weaken a check to make it pass.\n\n${subject}`,
+  },
+  {
     name: 'create_mock_from_docs', title: 'Create a mock from documentation', description: 'Plans and creates mocks for an API',
     args: args({ documentation: 'Documentation, an OpenAPI document, or a description' }, ['documentation']),
     text: ({ documentation }) => `Plan Sidegate mocks for the API below. List each route with its success and error scenarios and the rule that selects each one, and show me the plan. After I confirm, create them and check every scenario with send_test_event.\n\n${documentation}`,

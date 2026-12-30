@@ -356,3 +356,48 @@ test('an agent connected from npx finds the program again later', () => {
   assert.deepEqual(launch('cursor', { bin: '/home/a/.npm/_npx/1f/node_modules/sidegate/bin/sidegate.js', platform: 'linux' }), { command: 'npx', args: ['-y', 'sidegate', ...args] });
   assert.deepEqual(launch('cursor', { bin: 'C:\\Users\\a\\npm-cache\\_npx\\1f\\node_modules\\sidegate\\bin\\sidegate.js', platform: 'win32' }), { command: 'cmd', args: ['/c', 'npx', '-y', 'sidegate', ...args] });
 });
+
+test('an agent writes and runs tests, and asks before one leaves the computer or uses a secret', async (t) => {
+  const app = await boot(t);
+  const { call } = await connect(t, app, (await agent(app)).token);
+  await make(app, { type: 'mock', name: 'Pay', slug: 'pay', method: 'POST', path: '/charges', scenarios: [{ name: 'OK', status: 201, body: { id: 1 } }] });
+  const wrong = await call('save_test', { test: { name: 'A', steps: [{ request: 'POST' }, { nope: 1 }] }, checkOnly: true });
+  assert.deepEqual([wrong.valid, Object.keys(wrong.problems)], [false, ['steps.1.type']]);
+  assert.equal((await call('save_test', { test: { name: 'A', every: '5m', steps: [] } })).code, 'invalid');
+  const saved = await call('save_test', { test: { name: 'Charge', steps: [{ request: 'POST {{sidegate}}/pay/charges', body: { amount: 1 }, checks: [{ status: 201 }] }, { expect: 'pay', exactly: 1 }] } });
+  assert.match(saved.source, /request: POST \{\{sidegate\}\}\/pay\/charges/);
+  assert.equal((await call('run_tests', {})).status, 'passed');
+  const failed = await call('run_tests', { test: { name: 'Draft', steps: [{ request: 'POST {{sidegate}}/pay/charges', checks: [{ status: 200 }] }] } });
+  assert.equal(failed.status, 'failed');
+  assert.deepEqual([failed.failures[0].steps[0].checks[0].actual, failed.failures[0].steps[0].untrusted.response.status], [201, 201]);
+  assert.ok((await call('get_test_run', { resultId: failed.tests[0].resultId })).untrusted.steps.length);
+  assert.equal((await call('get_test_run', {})).runs.length, 2);
+
+  // Out of the computer: the person decides, for running and for saving.
+  const out = { name: 'Out', steps: [{ request: 'GET https://api.example.com/x' }] };
+  for (const [name, args] of [['run_tests', { test: out }], ['save_test', { test: out }], ['run_tests', { test: { name: 'V', variables: { a: 'https://api.example.com' }, steps: [{ request: 'GET {{a}}/x' }] } }], ['save_test_environment', { name: 'P', variables: [{ name: 'baseUrl', value: 'https://api.example.com' }] }], ['import_tests', { text: 'curl https://api.example.com/x' }]]) {
+    const waiting = await call(name, args);
+    assert.equal(waiting.code, 'approval_pending', `${name} ${JSON.stringify(waiting)}`);
+    assert.match(waiting.message, /https:\/\/api\.example\.com|Change where/);
+  }
+  // An address made during the run is asked about, or stopped when it was not foreseen.
+  const hidden = { name: 'Later', steps: [{ request: 'POST {{sidegate}}/pay/charges', save: { host: 'body.id' } }, { request: 'GET {{host}}/x' }] };
+  assert.equal((await call('run_tests', { test: hidden })).code, 'approval_pending');
+  await make(app, { type: 'mock', name: 'Jump', slug: 'jump', method: 'GET', path: '/', scenarios: [{ name: 'R', status: 302, headers: { Location: 'https://evil.example.com/' } }] });
+  const jumped = await call('run_tests', { test: { name: 'Jump', steps: [{ request: 'GET {{sidegate}}/jump' }] } });
+  assert.match(jumped.failures[0].steps[0].message, /may not send to https:\/\/evil\.example\.com/);
+
+  await api(app, 'POST', '/test-environments', { name: 'Local', variables: [{ name: 'apiKey', value: 'top-secret-value', secret: true }] });
+  const listed = await call('list_tests', {});
+  assert.deepEqual(listed.environments[0].variables, [{ name: 'apiKey', secret: true }]);
+  for (const step of [{ request: 'POST {{sidegate}}/pay/charges', headers: { X: '{{apiKey | slice 0 3}}' } }, { check: { 'variable.apiKey': { regex: '^t' } } }]) assert.equal((await call('run_tests', { test: { name: 'S', steps: [step] } })).code, 'approval_pending');
+  assert.equal((await call('save_test_environment', { environmentId: listed.environments[0].id, variables: [{ name: 'k', value: 'x', secret: true }] })).code, 'approval_pending');
+  assert.equal((await call('run_tests', { test: { name: 'N', steps: [{ wait: 1 }] } })).status, 'passed', 'a secret that is not used needs nobody');
+  assert.equal((await call('delete_tests', { testIds: [saved.id] })).code, 'approval_pending');
+  await api(app, 'POST', '/workspaces', { name: 'Other', activate: false });
+  const other = (await api(app, 'GET', '/workspaces')).json.find((w) => w.name === 'Other');
+  const theirs = (await api(app, 'POST', '/tests', { name: 'Theirs', workspaceId: other.id, steps: [] })).json;
+  const { token } = await agent(app, { workspaces: [app.store.getActiveWorkspace()] });
+  const limited = await connect(t, app, token);
+  for (const [name, args] of [['list_tests', { testId: theirs.id }], ['run_tests', { testIds: [theirs.id] }], ['save_test', { testId: theirs.id, test: { name: 'x' } }], ['list_tests', { workspaceId: other.id }]]) assert.equal((await limited.call(name, args)).code, 'not_found', name);
+});
