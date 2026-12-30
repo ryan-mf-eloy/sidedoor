@@ -50,6 +50,8 @@ All notable changes are listed here. The format follows
 ### Fixed
 - An agent that was allowed to save or run a test it had written was asked again each time.
 - `sidegate test` that is stopped while your app is still starting begins no test any more.
+- A pattern in a rule or a check has its answer on a busy computer too. It could count as too slow
+  although it had hardly been looked at.
 - A custom signature accepts `{{timestamp}}.{{body}}` as well as `{timestamp}.{body}`. The
   first is what the form showed as an example, and it never matched.
 - Callbacks sent again are filled from the request that caused them. Those with values of the

@@ -2,6 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import { spawn } from 'node:child_process';
 import { createHash, createHmac, generateKeyPairSync, randomBytes, sign } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
 import { bootTestApp, api } from './helpers.js';
@@ -151,6 +152,18 @@ test('a hostile pattern cannot block the process', () => {
   assert.equal(regexTest('^(a+)+$', `${'a'.repeat(40)}!`), false);
   assert.ok(performance.now() - started < 1000);
   assert.equal(regexTest('^a+$', 'aaa'), true);
+});
+
+// What a busy computer does: the process stands still, again and again, while a limit runs.
+test('a harmless pattern has its answer although the computer is busy', { skip: process.platform === 'win32' }, async () => {
+  const lib = new URL('../src/lib/safeRegex.js', import.meta.url).href;
+  const child = spawn(process.execPath, ['--input-type=module', '-e', `import { regexAnswer } from '${lib}'; const until = Date.now() + 1500; let lost = 0; while (Date.now() < until) if (regexAnswer('^form; boundary=', 'form; boundary=x') !== true) lost++; console.log(lost);`], { stdio: ['ignore', 'pipe', 'inherit'] });
+  let said = '';
+  child.stdout.on('data', (data) => { said += data; });
+  const beat = setInterval(() => { child.kill('SIGSTOP'); setTimeout(() => child.kill('SIGCONT'), 70); }, 110);
+  await new Promise((resolve) => { child.on('exit', resolve); });
+  clearInterval(beat);
+  assert.equal(said.trim(), '0');
 });
 
 test('forwarded addresses are only believed from a local proxy, and guessing is limited', async (t) => {
