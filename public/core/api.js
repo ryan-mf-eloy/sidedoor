@@ -1,7 +1,7 @@
 // Admin API client.
 const BASE = '/__sd/api/v1';
 const TIMEOUT_MS = 30_000;
-const TOKEN_KEY = 'sidedoor.token';
+const TOKEN_KEY = 'sidegate.token';
 
 // Identifies this tab in change events, so it can ignore its own.
 export const clientId = crypto.randomUUID ? crypto.randomUUID() : String(Math.random()).slice(2);
@@ -33,12 +33,12 @@ export async function request(method, path, body, { raw = false, keepalive = fal
     response = await fetch(BASE + path, {
       method,
       keepalive,
-      headers: { ...authHeaders(), ...(method === 'GET' ? {} : { 'Content-Type': 'application/json', 'X-Sidedoor-Client': clientId }) },
+      headers: { ...authHeaders(), ...(method === 'GET' ? {} : { 'Content-Type': 'application/json', 'X-Sidegate-Client': clientId }) },
       body: body === undefined ? undefined : JSON.stringify(body),
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
   } catch (cause) {
-    const error = new ApiError('Sidedoor did not answer', { code: 'offline' });
+    const error = new ApiError('Sidegate did not answer', { code: 'offline' });
     error.cause = cause;
     observer(error);
     throw error;

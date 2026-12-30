@@ -11,7 +11,7 @@ export function startRetention(store) {
     try { removed = store.purgeExpired(); }
     catch (error) {
       // eslint-disable-next-line no-console
-      console.error('[sidedoor] clean-up failed:', error && error.message || error);
+      console.error('[sidegate] clean-up failed:', error && error.message || error);
     }
     timer = setTimeout(round, removed ? 25 : INTERVAL_MS);
     timer.unref();

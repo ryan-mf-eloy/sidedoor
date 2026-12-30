@@ -50,7 +50,7 @@ function rawBurstClose(url, payloads, timeoutMs = 3000) {
 
 function socketIoExchange(app, slug, transports) {
   return new Promise((resolve, reject) => {
-    const client = io(`${app.ingestUrl}/${slug}`, { path: '/_sidedoor/socket.io/', transports, reconnection: false });
+    const client = io(`${app.ingestUrl}/${slug}`, { path: '/_sidegate/socket.io/', transports, reconnection: false });
     const timer = setTimeout(() => { client.close(); reject(new Error('Socket.IO test timed out')); }, 3000);
     client.on('connect', () => client.emit('hello', { amount: 42 }, (ack) => {
       assert.deepEqual(ack, { ok: true });
@@ -66,7 +66,7 @@ function socketIoExchange(app, slug, transports) {
 
 function socketIoConnectionError(app, slug, options = {}) {
   return new Promise((resolve, reject) => {
-    const client = io(`${app.ingestUrl}/${slug}`, { path: '/_sidedoor/socket.io/', transports: ['polling'], reconnection: false, ...options });
+    const client = io(`${app.ingestUrl}/${slug}`, { path: '/_sidegate/socket.io/', transports: ['polling'], reconnection: false, ...options });
     const timer = setTimeout(() => { client.close(); reject(new Error('Socket.IO auth test timed out')); }, 3000);
     client.on('connect', () => { clearTimeout(timer); client.close(); reject(new Error('Socket.IO connection should have been rejected')); });
     client.on('connect_error', (error) => { clearTimeout(timer); client.close(); resolve(error.message); });
@@ -172,8 +172,8 @@ test('Socket.IO mock supports WebSocket and long-polling transports with acknowl
 });
 
 test('a restart closes durable realtime sessions without resuming clients', async (t) => {
-  const directory = mkdtempSync(join(tmpdir(), 'sidedoor-realtime-restart-'));
-  const dbPath = join(directory, 'sidedoor.db');
+  const directory = mkdtempSync(join(tmpdir(), 'sidegate-realtime-restart-'));
+  const dbPath = join(directory, 'sidegate.db');
   const apps = [];
   t.after(async () => {
     for (const app of apps) await app.close().catch(() => {});
@@ -248,7 +248,7 @@ test('GraphQL HTTP and graphql-transport-ws use SDL validation, fixtures and pro
   const missing = await fetch(`${app.ingestUrl}/${endpoint.slug}`, {
     method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer graph-secret' }, body: JSON.stringify({ query: '{ noFixture }' }),
   });
-  assert.equal((await missing.json()).errors[0].extensions.code, 'SIDEDOOR_FIXTURE_NOT_FOUND');
+  assert.equal((await missing.json()).errors[0].extensions.code, 'SIDEGATE_FIXTURE_NOT_FOUND');
   const mutationGet = await fetch(`${app.ingestUrl}/${endpoint.slug}?query=${encodeURIComponent('mutation { createOrder }')}`, { headers: { Authorization: 'Bearer graph-secret' } });
   assert.equal(mutationGet.status, 405);
   const introspection = await fetch(`${app.ingestUrl}/${endpoint.slug}?query=${encodeURIComponent('{ __schema { queryType { name } } }')}`, { headers: { Authorization: 'Bearer graph-secret' } });

@@ -19,7 +19,7 @@ export function openApiDocument(version) {
   }
   return {
     openapi: '3.1.0',
-    info: { title: 'Sidedoor admin API', version, description: 'Local administration of webhooks, mocks and captured traffic.' },
+    info: { title: 'Sidegate admin API', version, description: 'Local administration of webhooks, mocks and captured traffic.' },
     servers: [{ url: '/__sd/api/v1' }],
     paths,
     components: { schemas: { Error: { type: 'object', properties: { error: { type: 'string' }, code: { type: 'string' }, fields: { type: 'object', additionalProperties: { type: 'string' } } }, required: ['error', 'code'] } } },

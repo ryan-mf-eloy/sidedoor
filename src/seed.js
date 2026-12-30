@@ -104,14 +104,14 @@ function run() {
   }
 
   // Workspaces
-  let sidedoor = store.listWorkspaces()[0];
-  if (!sidedoor) sidedoor = store.createWorkspace({ name: 'Sidedoor', icon: 'box', color: '#edecec' });
-  else store.updateWorkspace(sidedoor.id, { name: 'Sidedoor', icon: 'box', color: '#edecec' });
+  let sidegate = store.listWorkspaces()[0];
+  if (!sidegate) sidegate = store.createWorkspace({ name: 'Sidegate', icon: 'box', color: '#edecec' });
+  else store.updateWorkspace(sidegate.id, { name: 'Sidegate', icon: 'box', color: '#edecec' });
   store.createWorkspace({ name: 'Acme Payments', icon: 'zap', color: '#238636' });
   store.createWorkspace({ name: 'Staging', icon: 'flask', color: '#d69a3c' });
-  store.setActiveWorkspace(sidedoor.id);
+  store.setActiveWorkspace(sidegate.id);
 
-  const wsId = sidedoor.id;
+  const wsId = sidegate.id;
   const gateway = store.createProject(wsId, 'Payments Gateway');
   const integ = store.createProject(wsId, 'Partner Integrations');
 
@@ -154,7 +154,7 @@ function run() {
     ], [], 9);
 
   console.log('Seeded 3 workspaces, 2 projects, 6 endpoints and captured requests.');
-  console.log('Active workspace: Sidedoor. Run the app with `npm start`.');
+  console.log('Active workspace: Sidegate. Run the app with `npm start`.');
 }
 
 run();

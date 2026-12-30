@@ -1,7 +1,7 @@
-// Sidedoor inside a test: starts in memory on free ports, nothing is installed
+// Sidegate inside a test: starts in memory on free ports, nothing is installed
 // or left behind.
 //
-//   const sd = await startSidedoor();
+//   const sd = await startSidegate();
 //   const api = await sd.mock({ path: '/orders/{id}', body: { id: '{{params.id}}' } });
 //   await myCode(api.url);
 //   await api.verify({ method: 'GET' }, { exactly: 1 });
@@ -41,7 +41,7 @@ function normal({ method, methods, path = '/', status = 200, body, headers, dela
   return { ...rest, methods: methods || [method || 'GET'], path, scenarios: scenarios ? scenarios.map((s, i) => ({ name: `Answer ${i + 1}`, ...s, ...(s.body === undefined ? {} : { body: text(s.body) }) })) : [one] };
 }
 
-class Sidedoor {
+class Sidegate {
   constructor(app) { this.app = app; this.url = `http://127.0.0.1:${app.ctx.ingestPort}`; }
   call(method, path, options) { return callRoute(this.app.ctx, method, path, { ...options, actor: { kind: 'api' } }); }
   async mock(route = {}) {
@@ -65,8 +65,8 @@ class Sidedoor {
   [Symbol.asyncDispose]() { return this.stop(); }
 }
 
-export async function startSidedoor(options = {}) {
+export async function startSidegate(options = {}) {
   const app = createApp({ dbPath: ':memory:', adminPort: 0, ingestPort: 0, adminHost: '127.0.0.1', ingestHost: '127.0.0.1', funnelPollMs: 0, ...options });
   await app.start();
-  return new Sidedoor(app);
+  return new Sidegate(app);
 }

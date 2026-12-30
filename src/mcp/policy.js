@@ -3,7 +3,7 @@ export const SCOPES = [
   { id: 'read', label: 'See endpoints, settings and statistics' },
   { id: 'read:payload', label: 'Read captured bodies and headers' },
   { id: 'build', label: 'Create and edit mocks, rules and scripts' },
-  { id: 'run', label: 'Send tests to Sidedoor itself' },
+  { id: 'run', label: 'Send tests to Sidegate itself' },
   { id: 'external', label: 'Send data to other addresses' },
   { id: 'secrets:write', label: 'Set credentials and signing secrets' },
   { id: 'delete', label: 'Delete endpoints and history' },

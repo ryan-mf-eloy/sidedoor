@@ -74,7 +74,7 @@ for (const mode of ['auto', 'legacy']) {
     assert.equal(failed.passed, false);
     assert.equal(failed.nearest.length, 2);
     assert.ok((await client.listPrompts()).prompts.length >= 5);
-    assert.ok((await client.readResource({ uri: `sidedoor://endpoints/${mock.id}` })).contents[0].text.includes('Pagamentos'));
+    assert.ok((await client.readResource({ uri: `sidegate://endpoints/${mock.id}` })).contents[0].text.includes('Pagamentos'));
     const log = (await api(app, 'GET', '/agents/audit')).json;
     assert.ok(log.some((entry) => entry.tool === 'create_endpoint' && entry.ok));
   });
@@ -102,7 +102,7 @@ test('access needs a valid, active token, and never comes through the public por
   assert.equal(await ping(app.adminUrl), 401);
   assert.equal(await ping(app.adminUrl, auth), 200);
   assert.equal(await ping(app.adminUrl, { ...auth, origin: 'https://evil.example' }), 403);
-  assert.equal(await ping(app.adminUrl, { ...auth, 'x-sidedoor-hop': '1' }), 403);
+  assert.equal(await ping(app.adminUrl, { ...auth, 'x-sidegate-hop': '1' }), 403);
   assert.equal(await ping(app.ingestUrl, auth), 404);
   assert.equal((await fetch(`${app.adminUrl}/mcp`)).status, 405);
   await api(app, 'POST', `/agents/${one.id}/rotate`);
@@ -284,21 +284,21 @@ test('the bridge pairs a new agent and works once the person approves', async (t
   const app = await boot(t);
   const home = mkdtempSync(join(tmpdir(), 'sd-mcp-'));
   t.after(() => rmSync(home, { recursive: true, force: true }));
-  const env = { ...process.env, SIDEDOOR_HOME: home, SIDEDOOR_URL: app.adminUrl };
+  const env = { ...process.env, SIDEGATE_HOME: home, SIDEGATE_URL: app.adminUrl };
   const open = async () => {
     const client = new Client({ name: 'test', version: '1' });
-    await client.connect(new StdioClientTransport({ command: process.execPath, args: ['bin/sidedoor.js', 'mcp', '--client', 'claude-code'], env, stderr: 'ignore' }));
+    await client.connect(new StdioClientTransport({ command: process.execPath, args: ['bin/sidegate.js', 'mcp', '--client', 'claude-code'], env, stderr: 'ignore' }));
     return client;
   };
   const first = await open();
-  assert.deepEqual((await first.listTools()).tools.map((tool) => tool.name), ['connect_sidedoor']);
+  assert.deepEqual((await first.listTools()).tools.map((tool) => tool.name), ['connect_sidegate']);
   const [pending] = (await api(app, 'GET', '/agents')).json.agents;
   assert.equal(pending.status, 'pending');
   assert.equal(pending.name, 'Claude Code');
-  const said = parse(await first.callTool({ name: 'connect_sidedoor', arguments: {} }));
+  const said = parse(await first.callTool({ name: 'connect_sidegate', arguments: {} }));
   assert.match(said.message, new RegExp(pending.pairingCode));
   await api(app, 'PATCH', `/agents/${pending.id}`, { approve: true, preset: 'read' });
-  await first.callTool({ name: 'connect_sidedoor', arguments: {} });
+  await first.callTool({ name: 'connect_sidegate', arguments: {} });
   assert.ok((await first.listTools()).tools.some((tool) => tool.name === 'get_overview'));
   await first.close();
   const second = await open();
@@ -307,32 +307,32 @@ test('the bridge pairs a new agent and works once the person approves', async (t
   assert.equal((await api(app, 'GET', '/agents')).json.agents.length, 1);
 });
 
-test('without Sidedoor the bridge still answers, and says what to do', async (t) => {
+test('without Sidegate the bridge still answers, and says what to do', async (t) => {
   const home = mkdtempSync(join(tmpdir(), 'sd-mcp-'));
   t.after(() => rmSync(home, { recursive: true, force: true }));
   const client = new Client({ name: 'test', version: '1' });
-  await client.connect(new StdioClientTransport({ command: process.execPath, args: ['bin/sidedoor.js', 'mcp', '--client', 'x', '--no-autostart'], env: { ...process.env, SIDEDOOR_HOME: home, SIDEDOOR_URL: 'http://127.0.0.1:9' }, stderr: 'ignore' }));
-  assert.match((await client.listTools()).tools[0].description, /sidedoor start/);
+  await client.connect(new StdioClientTransport({ command: process.execPath, args: ['bin/sidegate.js', 'mcp', '--client', 'x', '--no-autostart'], env: { ...process.env, SIDEGATE_HOME: home, SIDEGATE_URL: 'http://127.0.0.1:9' }, stderr: 'ignore' }));
+  assert.match((await client.listTools()).tools[0].description, /sidegate start/);
   await client.close();
 });
 
 test('installing edits only our entry and can be undone', async (t) => {
   const original = '{\n  // my servers\n  "mcpServers": {\n    "other": { "command": "x" } // keep\n  },\n  "theme": "dark"\n}\n';
   const entry = { command: 'node', args: ['a'] };
-  const once = setEntry(original, ['mcpServers', 'sidedoor'], entry);
+  const once = setEntry(original, ['mcpServers', 'sidegate'], entry);
   assert.match(once, /\/\/ my servers/);
   assert.match(once, /"other": \{ "command": "x" \}/);
-  assert.equal(setEntry(once, ['mcpServers', 'sidedoor'], entry), once);
-  assert.equal(removeEntry(once, ['mcpServers', 'sidedoor']), original);
-  assert.deepEqual(JSON.parse(setEntry('', ['mcpServers', 'sidedoor'], entry)), { mcpServers: { sidedoor: entry } });
-  assert.deepEqual(JSON.parse(setEntry('{"a":[1,{"b":"}"}]}', ['mcpServers', 'sidedoor'], entry)).a, [1, { b: '}' }]);
+  assert.equal(setEntry(once, ['mcpServers', 'sidegate'], entry), once);
+  assert.equal(removeEntry(once, ['mcpServers', 'sidegate']), original);
+  assert.deepEqual(JSON.parse(setEntry('', ['mcpServers', 'sidegate'], entry)), { mcpServers: { sidegate: entry } });
+  assert.deepEqual(JSON.parse(setEntry('{"a":[1,{"b":"}"}]}', ['mcpServers', 'sidegate'], entry)).a, [1, { b: '}' }]);
   assert.throws(() => setEntry('{oops', ['a', 'b'], entry), /not valid JSON/);
-  assert.throws(() => setEntry('{"mcpServers": 3}', ['mcpServers', 'sidedoor'], entry), /not an object/);
+  assert.throws(() => setEntry('{"mcpServers": 3}', ['mcpServers', 'sidegate'], entry), /not an object/);
 
   const home = mkdtempSync(join(tmpdir(), 'sd-home-'));
-  const before = { HOME: process.env.SIDEDOOR_CLIENT_HOME, data: process.env.SIDEDOOR_HOME, path: process.env.PATH };
-  Object.assign(process.env, { SIDEDOOR_CLIENT_HOME: home, SIDEDOOR_HOME: join(home, 'data'), PATH: '' });
-  t.after(() => { for (const [k, v] of [['SIDEDOOR_CLIENT_HOME', before.HOME], ['SIDEDOOR_HOME', before.data], ['PATH', before.path]]) if (v === undefined) delete process.env[k]; else process.env[k] = v; rmSync(home, { recursive: true, force: true }); });
+  const before = { HOME: process.env.SIDEGATE_CLIENT_HOME, data: process.env.SIDEGATE_HOME, path: process.env.PATH };
+  Object.assign(process.env, { SIDEGATE_CLIENT_HOME: home, SIDEGATE_HOME: join(home, 'data'), PATH: '' });
+  t.after(() => { for (const [k, v] of [['SIDEGATE_CLIENT_HOME', before.HOME], ['SIDEGATE_HOME', before.data], ['PATH', before.path]]) if (v === undefined) delete process.env[k]; else process.env[k] = v; rmSync(home, { recursive: true, force: true }); });
   const app = await boot(t);
   const file = join(home, '.cursor', 'mcp.json');
   mkdirSync(dirname(file), { recursive: true });
@@ -346,6 +346,6 @@ test('installing edits only our entry and can be undone', async (t) => {
   const written = readFileSync(file, 'utf8');
   assert.equal(written, plan.after);
   assert.ok(!written.includes('sdmcp_'));
-  assert.equal(readFileSync(`${file}.before-sidedoor`, 'utf8'), original);
+  assert.equal(readFileSync(`${file}.before-sidegate`, 'utf8'), original);
   assert.notEqual(JSON.parse(readFileSync(join(home, 'data', 'agents', 'cursor.json'), 'utf8')).token, token);
 });

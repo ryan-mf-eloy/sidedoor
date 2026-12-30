@@ -102,7 +102,7 @@ export async function handleGraphqlHttp(ctx, ep, rc, respond) {
   const stored = store.getGraphqlSchema(ep.id);
   let operation;
   try { operation = analyzeGraphqlOperation({ sdl: stored.sdl, ...request }); }
-  catch (error) { return reply(500, errorResult(error.message, 'SIDEDOOR_SCHEMA_INVALID')); }
+  catch (error) { return reply(500, errorResult(error.message, 'SIDEGATE_SCHEMA_INVALID')); }
   if (operation.errors.length) return reply(400, invalidOperationResult(operation.errors));
   if (rc.method === 'GET' && operation.operationType !== 'query') {
     return reply(405, errorResult('Only GraphQL queries may use GET', 'METHOD_NOT_ALLOWED'), { Allow: 'POST' });

@@ -1,6 +1,6 @@
 <div align="center">
 
-# Sidedoor
+# Sidegate
 
 **A local-first webhook inspector, API mock server, and realtime protocol test harness.**
 
@@ -14,13 +14,13 @@ you set. Everything runs on your machine and is stored in one SQLite file.
 ![UI](https://img.shields.io/badge/UI-dependency--free-555555)
 [![License: MIT](https://img.shields.io/badge/license-MIT-555555)](LICENSE)
 
-![Sidedoor dashboard](docs/screenshots/dashboard.png)
+![Sidegate dashboard](docs/screenshots/dashboard.png)
 
 </div>
 
 ## Contents
 
-- [Why Sidedoor](#why-sidedoor)
+- [Why Sidegate](#why-sidegate)
 - [Features](#features)
 - [Screenshots](#screenshots)
 - [Quick start](#quick-start)
@@ -38,10 +38,10 @@ you set. Everything runs on your machine and is stored in one SQLite file.
 - [Development](#development)
 - [License](#license)
 
-## Why Sidedoor
+## Why Sidegate
 
 Integrating with payment providers, SaaS webhooks, or realtime APIs usually
-means waiting on a sandbox you do not control. Sidedoor gives you both sides of
+means waiting on a sandbox you do not control. Sidegate gives you both sides of
 the conversation locally:
 
 - **Receive** what a provider sends, verify its signature, and inspect every
@@ -65,7 +65,7 @@ gateway, or durable replacement for a provider's delivery system.
 | **Callbacks** | Templated requests after a mock answers, with durable state, retries and history |
 | **Realtime** | WebSocket, Socket.IO v4 and GraphQL (HTTP and `graphql-transport-ws`) with scripts, fixtures and transcripts |
 | **AI agents** | An MCP server with installers for Claude, ChatGPT/Codex, Gemini, Cursor, VS Code and others; permissions, approvals and an activity record |
-| **Automation** | `sidedoor.yaml` in Git, a command line for CI, an embedded library for tests, and an OpenAPI-described API |
+| **Automation** | `sidegate.yaml` in Git, a command line for CI, an embedded library for tests, and an OpenAPI-described API |
 | **Public access** | Tailscale Funnel, Cloudflare Tunnel or ngrok, for the traffic port only |
 
 Signatures: **Stripe**, **GitHub**, **Shopify**, **Twilio**, **Slack**, **Meta**,
@@ -100,7 +100,7 @@ callbacks. The public address shown is an example.
 
 ## Quick start
 
-**Requirements:** Node.js **24.2 or newer** (Sidedoor uses the built-in
+**Requirements:** Node.js **24.2 or newer** (Sidegate uses the built-in
 `node:sqlite`) and npm. Tailscale is optional and is needed only for public
 exposure.
 
@@ -114,25 +114,25 @@ npm start
 Open <http://127.0.0.1:4600>. The database starts empty; run `npm run seed`
 first if you want demo workspaces, endpoints, and traffic to explore.
 
-To have the `sidedoor` command everywhere, install it from the repository. The
-npm package named `sidedoor` is a different project.
+To have the `sidegate` command everywhere, install it from the repository. It
+is not published on npm yet.
 
 ```bash
 npm install --global git+https://github.com/ryan-mf-eloy/sidedoor.git
 ```
 
 ```bash
-sidedoor start --open
+sidegate start --open
 ```
 
 Or build the container. It prints a sign-in token on first start, because its admin
 port is reachable from outside the container:
 
 ```bash
-docker build -t sidedoor . && docker run -p 127.0.0.1:4600:4600 -p 4601:4601 -v sidedoor:/data sidedoor
+docker build -t sidegate . && docker run -p 127.0.0.1:4600:4600 -p 4601:4601 -v sidegate:/data sidegate
 ```
 
-Sidedoor starts two listeners:
+Sidegate starts two listeners:
 
 | Listener | Default bind | Responsibility |
 | --- | --- | --- |
@@ -204,7 +204,7 @@ returned.
 
 ### Async callbacks
 
-Attach events to a scenario to have Sidedoor call another service after the mock
+Attach events to a scenario to have Sidegate call another service after the mock
 responds, as a provider would. The client response is never held open while
 callbacks run.
 
@@ -225,13 +225,13 @@ Choose a realtime protocol under **Mock Servers → New mock server**.
 - **WebSocket** listens on `ws://localhost:4601/<slug>` and follows an ordered
   script of expected messages and actions.
 - **Socket.IO v4** uses the slug as a namespace and the fixed Engine.IO path
-  `/_sidedoor/socket.io/`:
+  `/_sidegate/socket.io/`:
 
   ```js
   import { io } from 'socket.io-client';
 
   const socket = io('http://localhost:4601/orders', {
-    path: '/_sidedoor/socket.io/',
+    path: '/_sidegate/socket.io/',
     transports: ['websocket', 'polling'],
   });
   ```
@@ -262,7 +262,7 @@ and API (`4600`) stay local.
 2. Make sure your tailnet allows Funnel (MagicDNS, HTTPS certificates, and the
    Funnel node attribute). See the
    [Funnel guide](https://tailscale.com/kb/1223/funnel).
-3. Start Sidedoor and confirm the endpoint answers locally.
+3. Start Sidegate and confirm the endpoint answers locally.
 4. Turn Funnel on from the **Public access** screen, or run:
 
    ```bash
@@ -278,14 +278,14 @@ and API (`4600`) stay local.
    tailscale funnel 4601 off
    ```
 
-Sidedoor runs the same commands through its admin API, polls the status, and
+Sidegate runs the same commands through its admin API, polls the status, and
 records the exposure history. It never runs a global `tailscale funnel reset`,
 so other Funnel configurations on the machine are left alone. To keep an
 endpoint reachable only inside your tailnet, use
 [Tailscale Serve](https://tailscale.com/docs/features/tailscale-serve) instead.
 
 Without Tailscale, choose Cloudflare Tunnel (`cloudflared`) or ngrok (`ngrok`) on the
-same screen. The tool must be installed; the tunnel closes when Sidedoor stops, and a
+same screen. The tool must be installed; the tunnel closes when Sidegate stops, and a
 Cloudflare quick tunnel gets a new address each time.
 
 > [!WARNING]
@@ -298,26 +298,26 @@ Every setting is optional and read from the environment.
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `SIDEDOOR_HOST` | `127.0.0.1` | Admin bind host |
-| `SIDEDOOR_PORT` | `4600` | Admin UI and API port |
-| `SIDEDOOR_INGEST_HOST` | `0.0.0.0` | Ingest bind host |
-| `SIDEDOOR_INGEST_PORT` | `4601` | Ingest and Funnel port |
-| `SIDEDOOR_HOME` | the data folder of your system | Where the database and tokens are kept |
-| `SIDEDOOR_DB` | `sidedoor.db` in that folder | SQLite path; `:memory:` is supported. A `sidedoor.db` next to the source is still used if present |
-| `SIDEDOOR_ADMIN_TOKEN` | none | Sign-in token for the UI and API. Created automatically when the admin listener is not bound to localhost |
-| `SIDEDOOR_TRUST_PROXY` | off | Set to `1` behind a reverse proxy that sets `X-Forwarded-*` |
-| `SIDEDOOR_MAX_BODY` | `5242880` | Maximum captured HTTP body, in bytes |
-| `SIDEDOOR_MAX_INFLIGHT` | `134217728` | Request-body bytes held in memory at once, across all requests |
-| `SIDEDOOR_ALLOWED_HOSTS` | none | Extra host names the admin UI may be opened with, comma separated |
-| `SIDEDOOR_MAX_REALTIME_FRAME` | `16777216` | Process-wide realtime frame limit, in bytes |
-| `SIDEDOOR_TAILSCALE_BIN` | `tailscale` | Path to the Tailscale executable |
-| `SIDEDOOR_FUNNEL_POLL_MS` | `10000` | Funnel status poll interval; `0` disables polling |
+| `SIDEGATE_HOST` | `127.0.0.1` | Admin bind host |
+| `SIDEGATE_PORT` | `4600` | Admin UI and API port |
+| `SIDEGATE_INGEST_HOST` | `0.0.0.0` | Ingest bind host |
+| `SIDEGATE_INGEST_PORT` | `4601` | Ingest and Funnel port |
+| `SIDEGATE_HOME` | the data folder of your system | Where the database and tokens are kept |
+| `SIDEGATE_DB` | `sidegate.db` in that folder | SQLite path; `:memory:` is supported. A database next to the source is still used if present. Files, folders and settings with the former name, Sidedoor, keep working |
+| `SIDEGATE_ADMIN_TOKEN` | none | Sign-in token for the UI and API. Created automatically when the admin listener is not bound to localhost |
+| `SIDEGATE_TRUST_PROXY` | off | Set to `1` behind a reverse proxy that sets `X-Forwarded-*` |
+| `SIDEGATE_MAX_BODY` | `5242880` | Maximum captured HTTP body, in bytes |
+| `SIDEGATE_MAX_INFLIGHT` | `134217728` | Request-body bytes held in memory at once, across all requests |
+| `SIDEGATE_ALLOWED_HOSTS` | none | Extra host names the admin UI may be opened with, comma separated |
+| `SIDEGATE_MAX_REALTIME_FRAME` | `16777216` | Process-wide realtime frame limit, in bytes |
+| `SIDEGATE_TAILSCALE_BIN` | `tailscale` | Path to the Tailscale executable |
+| `SIDEGATE_FUNNEL_POLL_MS` | `10000` | Funnel status poll interval; `0` disables polling |
 
 ```bash
-SIDEDOOR_PORT=4700 SIDEDOOR_INGEST_PORT=4701 SIDEDOOR_DB=/tmp/sidedoor.db npm start
+SIDEGATE_PORT=4700 SIDEGATE_INGEST_PORT=4701 SIDEGATE_DB=/tmp/sidegate.db npm start
 ```
 
-The database file is ignored by Git. Use `SIDEDOOR_DB=:memory:` for a throwaway
+The database file is ignored by Git. Use `SIDEGATE_DB=:memory:` for a throwaway
 instance.
 
 ## Admin API
@@ -340,7 +340,7 @@ curl 'http://127.0.0.1:4600/__sd/api/endpoints?protocol=http'
 Browser ─────────────► Admin   :4600 ──► REST / SSE ───────► SQLite
 Provider or client ──► Ingest  :4601 ──► endpoint runtime ─► SQLite
 Tunnel ──────────────► Ingest  :4601 only
-AI agent ─► sidedoor mcp ─► Admin :4600/mcp (permissions, approvals)
+AI agent ─► sidegate mcp ─► Admin :4600/mcp (permissions, approvals)
 ```
 
 The two listeners share one store but never each other's routes: the admin
@@ -373,7 +373,7 @@ Design decisions are recorded in [`docs/adr`](docs/adr):
 ## Security
 
 - The admin API binds to localhost by default and is never exposed through a tunnel.
-  It refuses cross-origin browser requests and unknown host names, and Sidedoor's
+  It refuses cross-origin browser requests and unknown host names, and Sidegate's
   own forwarding, replay, and callbacks cannot target it.
 - A webhook is stored before it is answered. If it cannot be stored, the sender
   gets `503` so that it retries.
@@ -385,7 +385,7 @@ Design decisions are recorded in [`docs/adr`](docs/adr):
   fields are redacted before delivery and realtime history is stored.
 - The SQLite file holds endpoint configuration and may hold credentials. Keep it
   local and never commit it.
-- Do not run Sidedoor as an internet-facing production service without adding
+- Do not run Sidegate as an internet-facing production service without adding
   authentication, access control, backups, and a data-retention plan.
 
 ## Development
@@ -410,4 +410,4 @@ for a new persistence model, external dependency, or module boundary.
 
 ## License
 
-Sidedoor is released under the [MIT License](LICENSE).
+Sidegate is released under the [MIT License](LICENSE).

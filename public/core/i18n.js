@@ -3,7 +3,7 @@
 import ptBR, { patterns } from './locale-pt-BR.js';
 
 const LOCALES = { en: null, 'pt-BR': ptBR };
-const STORAGE = 'sidedoor.language';
+const STORAGE = 'sidegate.language';
 
 const read = () => { try { return localStorage.getItem(STORAGE) || 'auto'; } catch { return 'auto'; } };
 function detect(choice) {

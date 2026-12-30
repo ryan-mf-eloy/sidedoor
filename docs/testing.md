@@ -3,9 +3,9 @@
 ## In a JavaScript test
 
 ```js
-import { startSidedoor } from 'sidedoor';
+import { startSidegate } from 'sidegate';
 
-const sd = await startSidedoor();              // in memory, on free ports
+const sd = await startSidegate();              // in memory, on free ports
 const api = await sd.mock({ path: '/orders/{id}', body: { id: '{{params.id}}' } });
 const hook = await sd.webhook();
 
@@ -36,8 +36,8 @@ assert.equal(report.badSignaturesAccepted, 0);
 Keep the setup in a file and start with it:
 
 ```yaml
-# sidedoor.yaml
-sidedoor: 1
+# sidegate.yaml
+sidegate: 1
 endpoints:
   - slug: payments
     name: Payments
@@ -57,16 +57,16 @@ endpoints:
 ```
 
 ```bash
-sidedoor start --db :memory: --config sidedoor.yaml
+sidegate start --db :memory: --config sidegate.yaml
 ```
 
-The command prints `Applied sidedoor.yaml` when the file is in place, and ends with
-code 1 if it has a mistake. `sidedoor export sidedoor.yaml` writes the file from what
-you built on screen; credentials become variables. `sidedoor apply --dry-run` shows
+The command prints `Applied sidegate.yaml` when the file is in place, and ends with
+code 1 if it has a mistake. `sidegate export sidegate.yaml` writes the file from what
+you built on screen; credentials become variables. `sidegate apply --dry-run` shows
 what would change.
 
 ```bash
-sidedoor send stripe payment_intent.succeeded --to stripe-events
+sidegate send stripe payment_intent.succeeded --to stripe-events
 ```
 
 To check from your test, use the API:

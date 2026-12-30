@@ -46,7 +46,7 @@ export function diagnose(request, endpoint) {
     case 'rate_limited': return { tone: 'warning', title: t('Refused: rate limit reached'), text: t('The body was not stored.'), fix: settings };
     case 'forward_failed': return { tone: 'danger', title: t('Your app did not answer'), text: unreachable(request), fix: behavior };
     case 'unmatched': return { tone: 'warning', title: request.status === 405 ? t('This mock does not answer {method}', { method: request.method }) : t('This mock has no such path'), text: endpoint && endpoint.path ? t('It answers {method} {path}', { method: endpoint.method, path: endpoint.path }) : '', fix: behavior };
-    case 'too_large': case 'error': case 'interrupted': return { tone: 'danger', title: { too_large: t('Refused: too large'), error: t('Sidedoor could not process this request'), interrupted: t('Sidedoor stopped before answering') }[request.outcome], text: request.note || '' };
+    case 'too_large': case 'error': case 'interrupted': return { tone: 'danger', title: { too_large: t('Refused: too large'), error: t('Sidegate could not process this request'), interrupted: t('Sidegate stopped before answering') }[request.outcome], text: request.note || '' };
     case 'invalid': return { tone: 'danger', title: t('Refused: the body does not fit the schema'), text: String(request.note || '').replace(/^schema: /, ''), fix: behavior };
     default: if (request.signature === 'invalid') return { tone: 'warning', title: t('Accepted with an invalid signature'), text: reason, fix: settings };
   }

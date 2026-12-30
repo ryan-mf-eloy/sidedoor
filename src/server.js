@@ -41,7 +41,7 @@ function sendError(res, e) {
   if (res.writableEnded) return;
   if (e instanceof ApiError) return sendJson(res, e.status, { error: e.message, code: e.code, fields: e.fields });
   // eslint-disable-next-line no-console
-  console.error('[sidedoor] handler error:', e && e.stack || e);
+  console.error('[sidegate] handler error:', e && e.stack || e);
   return sendJson(res, 500, { error: 'Internal error', code: 'internal' });
 }
 
@@ -82,7 +82,7 @@ async function dispatchApi(ctx, req, res, url) {
   const apiPath = url.pathname.replace(/^\/__sd\/api(\/v1)?(?=\/|$)/, '') || '/';
   try {
     const body = ['POST', 'PATCH', 'PUT', 'DELETE'].includes(req.method) ? await readJsonBody(req, ctx.config.maxBodyBytes) : {};
-    const client = String(req.headers['x-sidedoor-client'] || '').slice(0, 64) || undefined;
+    const client = String(req.headers['x-sidegate-client'] || '').slice(0, 64) || undefined;
     const actor = { kind: req.headers['sec-fetch-site'] ? 'ui' : 'api', client };
     const query = Object.fromEntries(url.searchParams.entries());
     const result = await callRoute(ctx, req.method, apiPath, { query, body, actor, req, res });
@@ -158,8 +158,8 @@ export function createApp(overrides = {}) {
 
   async function start() {
     try {
-      ctx.adminPort = await listen(adminServer, config.adminPort, config.adminHost, 'SIDEDOOR_PORT');
-      ctx.ingestPort = await listen(ingestServer, config.ingestPort, config.ingestHost, 'SIDEDOOR_INGEST_PORT');
+      ctx.adminPort = await listen(adminServer, config.adminPort, config.adminHost, 'SIDEGATE_PORT');
+      ctx.ingestPort = await listen(ingestServer, config.ingestPort, config.ingestHost, 'SIDEGATE_INGEST_PORT');
     } catch (error) {
       await close();
       throw error;
@@ -214,14 +214,14 @@ export async function boot(overrides) {
   try { app = createApp({ announce: true, ...overrides }); await app.start(); }
   catch (error) {
     // eslint-disable-next-line no-console
-    console.error(`\n  Sidedoor could not start.\n  ${error.message}\n`);
+    console.error(`\n  Sidegate could not start.\n  ${error.message}\n`);
     process.exit(1);
   }
   app.startFunnelPoll();
   const { adminHost, adminPort } = app.config;
   const shownHost = adminHost === '0.0.0.0' ? 'localhost' : adminHost;
   // eslint-disable-next-line no-console
-  console.log(`\n  Sidedoor\n  ▸ Admin UI   http://${shownHost}:${adminPort}\n  ▸ Ingest     ${localBase(app.config)}  (funnel-exposed)\n  ▸ Database   ${app.config.dbPath}\n${app.tokenFile ? `  ▸ Sign-in    token stored in ${app.tokenFile}\n` : ''}`);
+  console.log(`\n  Sidegate\n  ▸ Admin UI   http://${shownHost}:${adminPort}\n  ▸ Ingest     ${localBase(app.config)}  (funnel-exposed)\n  ▸ Database   ${app.config.dbPath}\n${app.tokenFile ? `  ▸ Sign-in    token stored in ${app.tokenFile}\n` : ''}`);
   let stopping = false;
   const shutdown = async (code) => {
     if (stopping) process.exit(code || 130); // second signal: leave now
@@ -235,7 +235,7 @@ export async function boot(overrides) {
   // stop cleanly instead of continuing or dying mid-write.
   const crash = (error) => {
     // eslint-disable-next-line no-console
-    console.error('[sidedoor] unexpected error, shutting down:', error && error.stack || error);
+    console.error('[sidegate] unexpected error, shutting down:', error && error.stack || error);
     shutdown(1).catch(() => process.exit(1));
   };
   process.on('uncaughtException', crash);
@@ -243,5 +243,5 @@ export async function boot(overrides) {
   return app;
 }
 
-// `node src/server.js` and `npm start`; the installed command is bin/sidedoor.js.
+// `node src/server.js` and `npm start`; the installed command is bin/sidegate.js.
 if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) boot();

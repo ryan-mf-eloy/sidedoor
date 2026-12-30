@@ -1,7 +1,7 @@
 # A payment provider with the Central Bank Pix API (v2), enough to build and test
 # an integration: create a charge, let the customer pay, receive the webhook,
 # read it back and refund it. Pay with: POST /simular/pagar/{txid}
-sidedoor: 1
+sidegate: 1
 endpoints:
   - slug: pix-webhook
     name: Pix webhook
@@ -84,7 +84,7 @@ endpoints:
                 request:
                   # Change this to the address of your own webhook. The address
                   # cannot come from a request: it would let callers pick a host.
-                  url: "${SIDEDOOR_INGEST}/pix-webhook/pix"
+                  url: "${SIDEGATE_INGEST}/pix-webhook/pix"
                   payload: '{"pix":[{{stateOf "pix:" params.txid}}]}'
                 schedule: { delayMs: 300, retryCount: 3 }
           - { name: Já paga, status: 409, body: { title: Cobrança já paga, status: 409 } }

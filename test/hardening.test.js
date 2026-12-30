@@ -94,7 +94,7 @@ test('an upgrade nobody handles is answered, and a reset does not end the proces
   const socket = net.connect(port, hostname);
   const answer = new Promise((resolve) => socket.once('data', (d) => resolve(String(d))));
   socket.on('error', () => {});
-  socket.write('GET /x/../_sidedoor/socket.io/ HTTP/1.1\r\nHost: x\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n');
+  socket.write('GET /x/../_sidegate/socket.io/ HTTP/1.1\r\nHost: x\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n');
   assert.match(await answer, /^HTTP\/1\.1 404/);
   socket.resetAndDestroy();
   await pause(50);
@@ -204,7 +204,7 @@ test('the admin API refuses other sites, unknown names and replayed traffic', as
   assert.equal(await call({ origin: 'null' }), 403);
   assert.equal(await call({ host: `evil.example:${port}` }), 403);
   assert.equal(await call({ 'sec-fetch-site': 'same-site' }), 403);
-  assert.equal(await call({ 'x-sidedoor-hop': '1' }), 403);
+  assert.equal(await call({ 'x-sidegate-hop': '1' }), 403);
   assert.equal(await call({ 'content-type': 'text/plain' }), 415);
   const page = await raw(app.adminUrl);
   assert.match(page.headers['content-security-policy'], /frame-ancestors 'none'/);
@@ -275,13 +275,13 @@ test('a busy port is explained, leaves the running database alone, and shutdown 
   await new Promise((resolve) => ws.on('open', resolve));
   const run = (db) => new Promise((resolve) => {
     let err = '';
-    const child = spawn(process.execPath, ['bin/sidedoor.js'], { env: { ...process.env, SIDEDOOR_DB: db, SIDEDOOR_PORT: String(app.ctx.adminPort), SIDEDOOR_FUNNEL_POLL_MS: '0' } });
+    const child = spawn(process.execPath, ['bin/sidegate.js'], { env: { ...process.env, SIDEGATE_DB: db, SIDEGATE_PORT: String(app.ctx.adminPort), SIDEGATE_FUNNEL_POLL_MS: '0' } });
     child.stderr.on('data', (d) => { err += d; });
     child.on('exit', (code) => resolve({ code, err }));
   });
   const [samePort, sameDb] = await Promise.all([run(':memory:'), run(dbPath)]);
   assert.equal(samePort.code, 1);
-  assert.match(samePort.err, /already in use\. Set SIDEDOOR_PORT/);
+  assert.match(samePort.err, /already in use\. Set SIDEGATE_PORT/);
   assert.equal(sameDb.code, 1);
   assert.match(sameDb.err, /already running with this database/);
   assert.doesNotMatch(samePort.err + sameDb.err, /\n\s+at /);

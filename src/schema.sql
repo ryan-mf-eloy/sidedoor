@@ -1,4 +1,4 @@
--- Sidedoor schema. Applied idempotently on boot.
+-- Sidegate schema. Applied idempotently on boot.
 -- Config for endpoint settings lives in JSON TEXT columns (parsed in the app);
 -- endpoints are always fetched by id, so blobs keep the schema simple and solid.
 
@@ -97,7 +97,7 @@ CREATE TABLE IF NOT EXISTS realtime_messages (
 CREATE INDEX IF NOT EXISTS idx_realtime_messages_session ON realtime_messages(session_id, seq);
 
 -- Stateful mock conversations. A script owns initial actions, and its ordered
--- steps describe what a client may send and what Sidedoor sends in response.
+-- steps describe what a client may send and what Sidegate sends in response.
 CREATE TABLE IF NOT EXISTS realtime_scripts (
   id              TEXT PRIMARY KEY,
   endpoint_id     TEXT NOT NULL REFERENCES endpoints(id) ON DELETE CASCADE,

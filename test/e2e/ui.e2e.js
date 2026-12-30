@@ -402,14 +402,14 @@ test('losing the server is shown, and what was missed arrives afterwards', optio
   await page.getByLabel('Forward to').waitFor();
   down = true;
   for (const socket of sockets) socket.destroy();
-  await page.getByText('No connection to Sidedoor. Trying again').waitFor();
+  await page.getByText('No connection to Sidegate. Trying again').waitFor();
   await page.getByLabel('Forward to').fill('http://127.0.0.1:9/typed-offline');
   await page.getByLabel('Forward to').press('Enter');
   await page.getByText(/Not saved\./).waitFor();
   assert.equal(await page.getByLabel('Forward to').inputValue(), 'http://127.0.0.1:9/typed-offline');
   await fetch(`${own.ingestUrl}/offline`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"type":"missed.event"}' });
   down = false;
-  await page.getByText('No connection to Sidedoor. Trying again').waitFor({ state: 'detached', timeout: 10_000 });
+  await page.getByText('No connection to Sidegate. Trying again').waitFor({ state: 'detached', timeout: 10_000 });
   await page.getByRole('button', { name: 'Save changes' }).click();
   await page.getByText(/^Saved at/).waitFor();
   await page.getByRole('link', { name: 'Traffic', exact: true }).click();
@@ -660,11 +660,11 @@ test('a workspace is exported, compared and applied, with its secrets asked for'
   const other = (await api(app, 'POST', '/workspaces', { name: 'From file', activate: false })).json;
   const page = await open(t, `#/w/${other.id}/settings`);
   await page.getByText('Apply a file').click();
-  const text = field(page, 'Content of sidedoor.yaml');
+  const text = field(page, 'Content of sidegate.yaml');
   await text.fill('nonsense: 1');
   await page.getByRole('button', { name: 'Compare' }).click();
   await page.getByText(/must start with/).waitFor();
-  await text.fill('sidedoor: 1\nendpoints:\n  - { slug: filed, name: Filed, type: inspector, auth: { method: bearer, token: "${FILED_TOKEN}" } }\n  - { slug: wrong, type: mock, routes: [{ methods: [GET], path: /, scenarios: [{ name: a, status: 99999 }] }] }\n');
+  await text.fill('sidegate: 1\nendpoints:\n  - { slug: filed, name: Filed, type: inspector, auth: { method: bearer, token: "${FILED_TOKEN}" } }\n  - { slug: wrong, type: mock, routes: [{ methods: [GET], path: /, scenarios: [{ name: a, status: 99999 }] }] }\n');
   await page.getByRole('button', { name: 'Compare' }).click();
   await page.getByText('filed, wrong').waitFor();
   await page.getByLabel('FILED_TOKEN').fill('from-the-form');
@@ -673,7 +673,7 @@ test('a workspace is exported, compared and applied, with its secrets asked for'
   assert.equal((await fetch(`${app.ingestUrl}/filed`, { method: 'POST', headers: { authorization: 'Bearer from-the-form' } })).status, 200);
   assert.equal((await fetch(`${app.ingestUrl}/filed`, { method: 'POST' })).status, 401);
   const [file] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Download' }).click()]);
-  assert.equal(file.suggestedFilename(), 'sidedoor.yaml');
+  assert.equal(file.suggestedFilename(), 'sidegate.yaml');
 });
 
 test('another tunnel can be chosen, and its problems are explained', { ...options, skip: options.skip || process.platform === 'win32' }, async (t) => {
@@ -709,8 +709,8 @@ test('an agent is installed in a client, asks, and is answered on the screen', o
   const { join } = await import('node:path');
   // Never the configuration of the person running these tests.
   const home = mkdtempSync(join(tmpdir(), 'sd-home-'));
-  const before = { SIDEDOOR_CLIENT_HOME: process.env.SIDEDOOR_CLIENT_HOME, SIDEDOOR_HOME: process.env.SIDEDOOR_HOME };
-  Object.assign(process.env, { SIDEDOOR_CLIENT_HOME: home, SIDEDOOR_HOME: home });
+  const before = { SIDEGATE_CLIENT_HOME: process.env.SIDEGATE_CLIENT_HOME, SIDEGATE_HOME: process.env.SIDEGATE_HOME };
+  Object.assign(process.env, { SIDEGATE_CLIENT_HOME: home, SIDEGATE_HOME: home });
   t.after(() => { for (const [name, value] of Object.entries(before)) if (value === undefined) delete process.env[name]; else process.env[name] = value; rmSync(home, { recursive: true, force: true }); });
   mkdirSync(join(home, '.cursor'));
   const page = await open(t, '#/agents/connect');
@@ -735,7 +735,7 @@ test('an agent is installed in a client, asks, and is answered on the screen', o
   assert.equal(existsSync(join(home, '.cursor', 'mcp.json')), false, 'nothing is written before the person agrees');
   await page.getByRole('button', { name: 'Install', exact: true }).click();
   await page.getByText('Installed in Cursor').waitFor();
-  assert.ok(JSON.parse(readFileSync(join(home, '.cursor', 'mcp.json'), 'utf8')).mcpServers.sidedoor);
+  assert.ok(JSON.parse(readFileSync(join(home, '.cursor', 'mcp.json'), 'utf8')).mcpServers.sidegate);
 
   const { json: { agent } } = await api(app, 'POST', '/agents', { name: 'Asker', client: 'generic', preset: 'ask' });
   const ask = (n) => app.ctx.agents.requestApproval(agent, 'delete_endpoint', { n }, { title: 'Delete Orders', summary: 'Delete Orders <b>and</b> 12 requests', effects: ['Cannot be undone', `note: Use one of: <i>x</i> ${'long '.repeat(400)}end`], destination: null });

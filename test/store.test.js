@@ -14,7 +14,7 @@ function fresh() {
 test('boots with one default workspace + funnel row', () => {
   const s = fresh();
   assert.equal(s.listWorkspaces().length, 1);
-  assert.equal(s.listWorkspaces()[0].name, 'Sidedoor');
+  assert.equal(s.listWorkspaces()[0].name, 'Sidegate');
   assert.ok(s.getActiveWorkspace());
   assert.equal(s.getFunnel().active, 0);
 });
@@ -231,7 +231,7 @@ test('migration v1->v2: existing match_rules rows survive, when_field widened', 
   // real temp file — build a v1-shaped database by hand (the schema in place
   // before this migration existed) with a real pre-existing rule, then open
   // it through the app's own openDb() and confirm the migration ran.
-  const dir = mkdtempSync(join(tmpdir(), 'sidedoor-migration-'));
+  const dir = mkdtempSync(join(tmpdir(), 'sidegate-migration-'));
   const dbPath = join(dir, 'test.db');
   try {
     const setup = new DatabaseSync(dbPath);
@@ -269,7 +269,7 @@ test('migration v1->v2: existing match_rules rows survive, when_field widened', 
 });
 
 test('migration v3->v4: async event tables are added without changing scenario data', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'sidedoor-v3-migration-'));
+  const dir = mkdtempSync(join(tmpdir(), 'sidegate-v3-migration-'));
   const dbPath = join(dir, 'test.db');
   try {
     const setup = new DatabaseSync(dbPath);
@@ -313,7 +313,7 @@ test('migration v3->v4: async event tables are added without changing scenario d
 });
 
 test('migration v4->v5: legacy HTTP endpoints gain realtime defaults and cascades', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'sidedoor-v4-migration-'));
+  const dir = mkdtempSync(join(tmpdir(), 'sidegate-v4-migration-'));
   const dbPath = join(dir, 'test.db');
   try {
     const setup = new DatabaseSync(dbPath);

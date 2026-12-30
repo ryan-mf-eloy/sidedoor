@@ -81,7 +81,7 @@ function topbar() {
 }
 function banners() {
   return [
-    ['reconnecting', 'offline'].includes(state.connection) && h('div', { key: 'offline', class: 'banner danger', role: 'alert' }, icon('warning'), h('span', { class: 'grow' }, t('No connection to Sidedoor. Trying again by itself. What you see may be out of date.')), button(t('Try now'), () => reloadEverything().then(() => set({ connection: 'online' }), () => {}), { small: true })),
+    ['reconnecting', 'offline'].includes(state.connection) && h('div', { key: 'offline', class: 'banner danger', role: 'alert' }, icon('warning'), h('span', { class: 'grow' }, t('No connection to Sidegate. Trying again by itself. What you see may be out of date.')), button(t('Try now'), () => reloadEverything().then(() => set({ connection: 'online' }), () => {}), { small: true })),
     state.captureError && h('div', { key: 'capture', class: 'banner danger', role: 'alert' }, icon('warning'), h('span', { class: 'grow' }, t('A request could not be stored: {reason}', { reason: state.captureError })), linkButton(t('Open Settings'), href('settings'), { small: true }), button(t('Dismiss'), () => set({ captureError: null }), { small: true, kind: 'ghost' })),
     waiting() > 0 && state.route.name !== 'agents' && h('div', { key: 'approvals', class: 'banner', role: 'status' }, icon('mcp'), h('span', { class: 'grow' }, plural(waiting(), '{n} agent request is waiting for your decision.', '{n} agent requests are waiting for your decision.')), linkButton(t('Review'), href('agents', { tab: waitingTab() }), { small: true })),
   ];
@@ -136,13 +136,13 @@ function signIn() {
     await start();
     if (state.signIn) { state.signIn.failed = true; update(); }
   };
-  return h('main', { class: 'page narrow', style: 'padding-top:14vh' }, h('form', { class: 'card stack', onsubmit: send }, h('h1', {}, t('Sign in to Sidedoor')), h('p', { class: 'muted' }, t('This Sidedoor asks for the admin token. It is the value of SIDEDOOR_ADMIN_TOKEN on the computer where it runs.')),
+  return h('main', { class: 'page narrow', style: 'padding-top:14vh' }, h('form', { class: 'card stack', onsubmit: send }, h('h1', {}, t('Sign in to Sidegate')), h('p', { class: 'muted' }, t('This Sidegate asks for the admin token. It is the value of SIDEGATE_ADMIN_TOKEN on the computer where it runs.')),
     h('div', { class: 'field' }, h('label', { for: 'token' }, t('Admin token')), input(state.signIn.value, (v) => { state.signIn.value = v; }, { type: 'password', autocomplete: 'current-password', mount: (el) => el.focus() })({ id: 'token', 'aria-invalid': state.signIn.failed ? 'true' : undefined })), state.signIn.failed && h('div', { class: 'error', role: 'alert' }, t('This token was not accepted.')), h('div', {}, h('button', { type: 'submit', class: 'btn primary', disabled: state.signIn.busy }, t('Sign in')))));
 }
 
 function app() {
   if (state.signIn) return signIn();
-  if (state.bootError) return h('main', { class: 'page narrow', style: 'padding-top:14vh' }, h('div', { class: 'card' }, empty(t('Sidedoor is not answering'), state.bootError, button(t('Try again'), () => start(), { kind: 'primary' }))));
+  if (state.bootError) return h('main', { class: 'page narrow', style: 'padding-top:14vh' }, h('div', { class: 'card' }, empty(t('Sidegate is not answering'), state.bootError, button(t('Try again'), () => start(), { kind: 'primary' }))));
   if (!state.ready) return loading();
   const current = section();
   return h('div', { class: `shell ${state.sidebarCollapsed ? 'collapsed' : ''}` },
@@ -154,7 +154,7 @@ function app() {
 function title() {
   const { endpoint, route } = state;
   const place = { dashboard: t('Dashboard'), webhooks: t('Webhooks'), mocks: t('Mock servers'), new: t('New'), access: t('Public access'), agents: t('AI agents'), settings: t('Settings') }[route.name] || (endpoint && endpoint.name) || '';
-  return `${waiting() ? `(${waiting()}) ` : ''}${place ? `${place} · ` : ''}Sidedoor`;
+  return `${waiting() ? `(${waiting()}) ` : ''}${place ? `${place} · ` : ''}Sidegate`;
 }
 function paint() {
   render([app(), ...state.dialogs.map((dialog) => guardedDialog(dialog)), toasts()], root);

@@ -29,14 +29,15 @@ import {
 } from './lib/graphql.js';
 
 const MAX_REALTIME_FRAME_BYTES = 16 * 1024 * 1024;
-const SOCKET_IO_PATH = '/_sidedoor/socket.io/';
+const SOCKET_IO_PATH = '/_sidegate/socket.io/';
+const OLD_SOCKET_IO_PATH = '/_sidedoor/socket.io/';
 const HEARTBEAT_MS = 30_000;
 const CLOSE_GRACE_MS = 1_000;
 const MAX_QUEUED = 1_000;
 
 function reportError(where, error) {
   // eslint-disable-next-line no-console
-  console.error(`[sidedoor] realtime ${where}:`, error && error.message || error);
+  console.error(`[sidegate] realtime ${where}:`, error && error.message || error);
 }
 
 function requestUrl(req) {
@@ -129,8 +130,8 @@ function graphQLError(message, code) {
 
 function resultError(result) {
   return result && result.errors && result.errors[0]
-    ? graphQLError(result.errors[0].message, result.errors[0].extensions && result.errors[0].extensions.code || 'SIDEDOOR_GRAPHQL_ERROR')
-    : graphQLError('GraphQL fixture not found', 'SIDEDOOR_FIXTURE_NOT_FOUND');
+    ? graphQLError(result.errors[0].message, result.errors[0].extensions && result.errors[0].extensions.code || 'SIDEGATE_GRAPHQL_ERROR')
+    : graphQLError('GraphQL fixture not found', 'SIDEGATE_FIXTURE_NOT_FOUND');
 }
 
 export class RealtimeHub {
@@ -180,8 +181,8 @@ export class RealtimeHub {
     // Socket.IO run their own heartbeats.
     this.heartbeat = setInterval(() => {
       for (const socket of this.rawWss.clients) {
-        if (socket.sidedoorAlive === false) { socket.terminate(); continue; }
-        socket.sidedoorAlive = false;
+        if (socket.sidegateAlive === false) { socket.terminate(); continue; }
+        socket.sidegateAlive = false;
         socket.ping();
       }
     }, HEARTBEAT_MS);
@@ -206,6 +207,11 @@ export class RealtimeHub {
         methods: ['GET', 'POST'],
       },
     });
+    // Clients written when the program was called Sidedoor. Runs before Engine.IO,
+    // which compares the raw request target.
+    const accept = (req) => { if (String(req.url).startsWith(OLD_SOCKET_IO_PATH)) req.url = SOCKET_IO_PATH + req.url.slice(OLD_SOCKET_IO_PATH.length); };
+    server.prependListener('request', accept);
+    server.prependListener('upgrade', accept);
     const namespaces = this.socketIo.of((name, _auth, next) => {
       try {
         const slug = String(name || '').replace(/^\//, '');
@@ -479,9 +485,9 @@ export class RealtimeHub {
     socket.on('error', () => this.closeLive(live, { reason: 'socket_error' }));
     socket.on('close', (code, reason) => this.closeLive(live, { code, reason: live.closeReason || String(reason || 'closed'), state: live.rejected ? 'rejected' : 'closed' }));
     socket.on('ping', () => this.scheduleIdle(live));
-    socket.on('pong', () => { socket.sidedoorAlive = true; });
+    socket.on('pong', () => { socket.sidegateAlive = true; });
     socket.on('message', (data, binary) => this.guard(live, async () => {
-      socket.sidedoorAlive = true;
+      socket.sidegateAlive = true;
       if (live.closed || !this.touch(live)) return;
       const size = Buffer.isBuffer(data) ? data.length : Buffer.byteLength(String(data));
       if (size > live.endpoint.config.realtime.maxMessageBytes) return this.closeLive(live, { code: 1009, reason: 'message_too_large' });
@@ -514,8 +520,8 @@ export class RealtimeHub {
     const step = live.script.steps[live.stepIndex];
     if (!step || !this.scriptInputMatches(step, input)) {
       this.log(live, { direction: 'system', kind: 'script_mismatch', payload: { expected: step && step.match || null, received: input.eventName || input.payload } });
-      if (live.protocol === 'socketio' && live.socket) live.socket.emit('sidedoor:error', { code: 'SIDEDOOR_SCRIPT_MISMATCH' });
-      else if (live.socket && live.socket.readyState === WebSocket.OPEN) live.socket.send(JSON.stringify({ error: 'SIDEDOOR_SCRIPT_MISMATCH' }));
+      if (live.protocol === 'socketio' && live.socket) live.socket.emit('sidegate:error', { code: 'SIDEGATE_SCRIPT_MISMATCH' });
+      else if (live.socket && live.socket.readyState === WebSocket.OPEN) live.socket.send(JSON.stringify({ error: 'SIDEGATE_SCRIPT_MISMATCH' }));
       this.closeLive(live, { code: 1008, reason: 'script_mismatch' });
       return false;
     }
@@ -585,7 +591,7 @@ export class RealtimeHub {
         };
         live.ack = reply;
         const matched = await this.applyScriptInput(live, { kind: 'event', eventName, payload, text: payloadText(payload) });
-        if (live.ack) reply(matched ? { ok: true } : { ok: false, error: 'SIDEDOOR_SCRIPT_MISMATCH' });
+        if (live.ack) reply(matched ? { ok: true } : { ok: false, error: 'SIDEGATE_SCRIPT_MISMATCH' });
       });
     }));
     this.enqueue(live, () => this.runConnectActions(live));
@@ -635,13 +641,13 @@ export class RealtimeHub {
 
   async onGraphqlSubscribe(gqlContext, payload) {
     const live = this.liveForGraphql(gqlContext);
-    if (!live) return [graphQLError('Connection is unavailable', 'SIDEDOOR_CONNECTION_CLOSED')];
+    if (!live) return [graphQLError('Connection is unavailable', 'SIDEGATE_CONNECTION_CLOSED')];
     const stored = this.ctx.store.getGraphqlSchema(live.endpoint.id);
     let operation;
     try {
       operation = analyzeGraphqlOperation({ sdl: stored.sdl, query: payload.query, variables: payload.variables || {}, operationName: payload.operationName });
     } catch (error) {
-      return [graphQLError(error.message, 'SIDEDOOR_SCHEMA_INVALID')];
+      return [graphQLError(error.message, 'SIDEGATE_SCHEMA_INVALID')];
     }
     this.log(live, { direction: 'in', kind: 'graphql_operation', operationName: payload.operationName || '', payload });
     if (operation.errors.length) return operation.errors;
@@ -723,7 +729,7 @@ export class RealtimeHub {
         } else { await sleep(fixture.delayMs); result = await fixtureResult(operation, fixture); }
       }
     } catch (error) {
-      result = { errors: [{ message: error.message, extensions: { code: 'SIDEDOOR_SCHEMA_INVALID' } }] };
+      result = { errors: [{ message: error.message, extensions: { code: 'SIDEGATE_SCHEMA_INVALID' } }] };
     }
     this.log(live, { direction: 'out', kind: 'graphql_next', operationName: body.operationName || '', payload: result });
     this.closeLive(live, { reason: 'test_completed' });

@@ -61,7 +61,7 @@ function ownAddress(url, api) {
   return { endpoint: /%01/.test(slug) ? null : api.ctx.store.getEndpointBySlug(slug) };
 }
 
-// Where a request to this endpoint may end up besides Sidedoor itself, followed
+// Where a request to this endpoint may end up besides Sidegate itself, followed
 // through other endpoints of ours that pass it on.
 function destinationsOf(ep, api, seen = new Set()) {
   if (seen.has(ep.id)) return [];
@@ -77,7 +77,7 @@ function reaches(url, api, seen) {
   if (!isLocal(url)) return [originOf(url) || url.slice(0, 200)];
   const own = ownAddress(url, api);
   if (!own) return [];
-  if (!own.endpoint) return ['an unknown endpoint of Sidedoor'];
+  if (!own.endpoint) return ['an unknown endpoint of Sidegate'];
   if (!api.inside(own.endpoint.workspace_id)) return ['an endpoint in another workspace'];
   return destinationsOf(api.ctx.store.getEndpoint(own.endpoint.id), api, seen);
 }
@@ -362,7 +362,7 @@ export const TOOLS = [
   },
   {
     name: 'set_endpoint_security', scopes: ['secrets:write'], annotations: WRITE, title: 'Authentication and signatures',
-    description: 'Turn authentication or signature checks on or off, choose the method or provider, and set secrets. Never ask the person for a secret in the conversation: use generateSecret, or ask them to type it in Sidedoor on the page returned as settingsUrl. For a callback of a mock, also give asyncEventId.',
+    description: 'Turn authentication or signature checks on or off, choose the method or provider, and set secrets. Never ask the person for a secret in the conversation: use generateSecret, or ask them to type it in Sidegate on the page returned as settingsUrl. For a callback of a mock, also give asyncEventId.',
     routes: ['PATCH /endpoints/:id', 'PATCH /scenario-events/:id'],
     input: obj({
       endpointId, asyncEventId: str(), auth: obj({ enabled: bool(), method: authSchema.properties.method, header: str(), apiKeyName: str(), apiKeyLoc: oneOf(['header', 'query']), user: str() }),
@@ -391,7 +391,7 @@ export const TOOLS = [
         api.assertChild('scenario-event', asyncEventId, ep);
         await api.call('PATCH', `/scenario-events/${asyncEventId}`, { body: { request: patch } });
       } else await api.call('PATCH', `/endpoints/${ep}`, { body: patch });
-      return { ...endpointView(await api.call('GET', `/endpoints/${ep}`)), settingsUrl: `${api.uiUrl}/#/settings?ep=${ep}&tab=${generateSecret === 'signature' || signature ? 'hmac' : 'auth'}`, note: generateSecret ? 'A secret was generated. The person can see it in Sidedoor.' : 'If a secret is still missing, ask the person to enter it at settingsUrl.' };
+      return { ...endpointView(await api.call('GET', `/endpoints/${ep}`)), settingsUrl: `${api.uiUrl}/#/settings?ep=${ep}&tab=${generateSecret === 'signature' || signature ? 'hmac' : 'auth'}`, note: generateSecret ? 'A secret was generated. The person can see it in Sidegate.' : 'If a secret is still missing, ask the person to enter it at settingsUrl.' };
     },
   },
   {
@@ -472,7 +472,7 @@ export const TOOLS = [
   },
   {
     name: 'export_config', scopes: ['read'], annotations: READ, title: 'Configuration as a file',
-    description: 'All webhooks and mocks of a workspace as a document to keep in Git. Credentials appear as ${VARIABLES}. Applying a file is done by a person: sidedoor apply sidedoor.yaml.',
+    description: 'All webhooks and mocks of a workspace as a document to keep in Git. Credentials appear as ${VARIABLES}. Applying a file is done by a person: sidegate apply sidegate.yaml.',
     routes: ['GET /config'], input: obj({ workspaceId: str() }),
     run: ({ workspaceId }, api) => api.call('GET', '/config', { query: { workspace: api.workspace(workspaceId), format: 'json' } }),
   },

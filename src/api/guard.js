@@ -51,7 +51,7 @@ function hostAllowed(header, config) {
 export function adminRequestProblem(req, config, { api, open = false }) {
   const host = req.headers.host;
   if (!host || !hostAllowed(host, config)) {
-    return { status: 403, error: 'Host not allowed. Add it to SIDEDOOR_ALLOWED_HOSTS to use this name.' };
+    return { status: 403, error: 'Host not allowed. Add it to SIDEGATE_ALLOWED_HOSTS to use this name.' };
   }
   if (req.headers[HOP_HEADER]) return { status: 403, error: 'Forwarded and replayed traffic cannot reach the admin API' };
   if (!api) return null;

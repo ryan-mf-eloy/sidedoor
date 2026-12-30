@@ -6,7 +6,7 @@ routes below it.
 ## Start from something you have
 
 ```bash
-sidedoor import openapi.yaml
+sidegate import openapi.yaml
 ```
 
 OpenAPI 3, Swagger 2, Postman collections, HAR files and curl commands are

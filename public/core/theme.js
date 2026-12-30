@@ -1,4 +1,4 @@
-const KEY = 'sidedoor.theme';
+const KEY = 'sidegate.theme';
 export function theme() { return document.documentElement.dataset.theme || 'system'; }
 export function setTheme(value) {
   if (value === 'system') delete document.documentElement.dataset.theme;

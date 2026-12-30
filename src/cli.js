@@ -1,21 +1,21 @@
-// `sidedoor` command. Each command loads only what it needs.
+// `sidegate` command. Each command loads only what it needs.
 import './lib/quiet.js';
 import { parseArgs } from 'node:util';
 import { readFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 
-const HELP = `Usage: sidedoor [command] [options]
+const HELP = `Usage: sidegate [command] [options]
 
 Commands:
-  start            Start Sidedoor (default)
+  start            Start Sidegate (default)
   seed             Load demo data into an empty database
   backup           Copy the database next to itself
-  apply [file]     Create or update endpoints from sidedoor.yaml
+  apply [file]     Create or update endpoints from sidegate.yaml
   export [file]    Write the endpoints as a configuration file
   import <file>    Create a mock from OpenAPI, Postman, HAR or curl
   send <provider> [event] --to <slug or address>   Send a provider event
   mcp              Connect an AI agent over stdin/stdout (started by the agent)
-  mcp install --client <id>    Add Sidedoor to an agent, for example claude-code
+  mcp install --client <id>    Add Sidegate to an agent, for example claude-code
   mcp uninstall --client <id>  Remove it again
   mcp clients      List supported agents
   mcp list         List connected agents
@@ -31,7 +31,7 @@ Options:
   --client <id>      Agent, for mcp commands
   --dry-run          Show the change without making it
   --prune            With apply: delete endpoints the file does not have
-  --no-autostart     Do not start Sidedoor from mcp
+  --no-autostart     Do not start Sidegate from mcp
   -v, --version      Show the version
   -h, --help         Show this help
 `;
@@ -83,9 +83,9 @@ export async function main(argv) {
   const { values, positionals } = parsed;
   if (values.version) return print(version());
   if (values.help) return print(HELP);
-  if (values.db) process.env.SIDEDOOR_DB = values.db;
-  if (values.port != null) process.env.SIDEDOOR_PORT = String(port(values.port, '--port'));
-  if (values['ingest-port'] != null) process.env.SIDEDOOR_INGEST_PORT = String(port(values['ingest-port'], '--ingest-port'));
+  if (values.db) process.env.SIDEGATE_DB = values.db;
+  if (values.port != null) process.env.SIDEGATE_PORT = String(port(values.port, '--port'));
+  if (values['ingest-port'] != null) process.env.SIDEGATE_INGEST_PORT = String(port(values['ingest-port'], '--ingest-port'));
 
   const command = positionals[0] || 'start';
   if (command === 'start') {

@@ -12,7 +12,7 @@ import { findRoute, handleMock } from './mock.js';
 import { handleGraphqlHttp } from './graphql.js';
 
 // X-Forwarded-For is only believed from a proxy on this machine (Tailscale
-// Funnel) or when SIDEDOOR_TRUST_PROXY says one is in front; anyone else could
+// Funnel) or when SIDEGATE_TRUST_PROXY says one is in front; anyone else could
 // use it to dodge per-IP limits.
 export function clientAddress(req, config) {
   const plain = (value) => String(value || '').replace(/^::ffff:/, '').replace(/^::1$/, '127.0.0.1');
@@ -66,7 +66,7 @@ export function createIngestHandler(ctx) {
       });
     }
 
-    // Set by Sidedoor itself, to know which request came of a test it sent.
+    // Set by Sidegate itself, to know which request came of a test it sent.
     const tag = req.headers[TAG_HEADER];
     if (tag && ctx.tags.has(tag)) {
       delete req.headers[TAG_HEADER];
@@ -75,7 +75,7 @@ export function createIngestHandler(ctx) {
     }
     const segments = url.pathname.split('/').filter(Boolean);
     if (segments.length === 0) {
-      return respond(200, { 'Content-Type': 'application/json' }, JSON.stringify({ service: 'sidedoor-ingest', hint: 'POST to /<slug>' }));
+      return respond(200, { 'Content-Type': 'application/json' }, JSON.stringify({ service: 'sidegate-ingest', hint: 'POST to /<slug>' }));
     }
 
     const slug = slugOf(url.pathname);
@@ -153,7 +153,7 @@ export function createIngestHandler(ctx) {
       else await handleWebhook(ctx, ep, rc, respond);
     } catch (e) {
       // eslint-disable-next-line no-console
-      console.error('[sidedoor] ingest error:', e && e.stack || e);
+      console.error('[sidegate] ingest error:', e && e.stack || e);
       recordOnly(500, 'error', String(e && e.message || e).slice(0, 500));
       respond(500, { 'Content-Type': 'application/json' }, JSON.stringify({ error: 'ingest error' }));
     }

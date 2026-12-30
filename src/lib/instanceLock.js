@@ -31,7 +31,7 @@ export function acquireLock(dbPath) {
       let pid = 0;
       try { pid = Number(readFileSync(file, 'utf8')); } catch { /* released meanwhile */ }
       if (running(pid)) {
-        throw Object.assign(new Error(`Sidedoor is already running with this database (process ${pid}). Open it in the browser, or set SIDEDOOR_DB to use another file. If no Sidedoor is running, delete ${file}.`), { code: 'EINSTANCE' });
+        throw Object.assign(new Error(`Sidegate is already running with this database (process ${pid}). Open it in the browser, or set SIDEGATE_DB to use another file. If no Sidegate is running, delete ${file}.`), { code: 'EINSTANCE' });
       }
       try { unlinkSync(file); } catch { /* another process cleaned it up */ }
     }

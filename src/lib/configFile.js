@@ -18,7 +18,7 @@ const changed = (value, base) => Object.fromEntries(Object.entries(value || {}).
 const compact = (value) => Object.fromEntries(Object.entries(value).filter(([, v]) => v !== undefined && v !== null && v !== '' && !(Array.isArray(v) && !v.length) && !(typeof v === 'object' && !Array.isArray(v) && !Object.keys(v).length)));
 // Marks a reference until the text around it has been escaped.
 const REF = '\u0001';
-const variableFor = (slug, ...parts) => `${REF}{SIDEDOOR_${[slug, ...parts].join('_').replace(/[^a-z0-9]+/gi, '_').toUpperCase()}}`;
+const variableFor = (slug, ...parts) => `${REF}{SIDEGATE_${[slug, ...parts].join('_').replace(/[^a-z0-9]+/gi, '_').toUpperCase()}}`;
 
 function hideSecrets(values, section, slug, extra = '') {
   const out = { ...values };
@@ -73,7 +73,7 @@ export function exportConfig(store, workspaceId, only = null) {
     }
     return compact(out);
   });
-  return { sidedoor: FORMAT, endpoints: escapeReferences(endpoints) };
+  return { sidegate: FORMAT, endpoints: escapeReferences(endpoints) };
 }
 
 // "${NAME}" in a body is text, not a reference: it is written as "$${NAME}".
@@ -88,8 +88,9 @@ export const toYaml = (doc) => YAML.stringify(doc, { lineWidth: 0 });
 
 export function readConfig(text) {
   const doc = typeof text === 'string' ? parseDocument(text) : text;
-  if (!doc || doc.sidedoor === undefined) throw new ImportError('Not a Sidedoor file: it must start with "sidedoor: 1"');
-  if (doc.sidedoor !== FORMAT) throw new ImportError(`This file uses format ${doc.sidedoor}; this version reads format ${FORMAT}`);
+  const format = doc && (doc.sidegate ?? doc.sidedoor);   // files written under the old name
+  if (format == null) throw new ImportError('Not a Sidegate file: it must start with "sidegate: 1"');
+  if (format !== FORMAT) throw new ImportError(`This file uses format ${format}; this version reads format ${FORMAT}`);
   if (!Array.isArray(doc.endpoints)) throw new ImportError('"endpoints" must be a list');
   const seen = new Set();
   for (const [i, ep] of doc.endpoints.entries()) {

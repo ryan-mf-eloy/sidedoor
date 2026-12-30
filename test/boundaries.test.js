@@ -146,7 +146,7 @@ test('reading takes permission and marks the agent, and secrets cannot be guesse
   assert.equal((await call('configure_graphql', { endpointId: gql.id, sdl: 'type Query { b: Int }' })).code, 'approval_pending');
 });
 
-const two = (a, b, extra = '') => `sidedoor: 1\nendpoints:\n  - slug: m\n    name: M\n    type: mock\n    routes:\n      - { methods: [GET], path: /a, scenarios: [{ name: s, body: "${a}", contentType: text/plain }]${extra} }\n      - { methods: [GET], path: /b, scenarios: [{ name: s, body: "${b}", contentType: text/plain }] }\n`;
+const two = (a, b, extra = '') => `sidegate: 1\nendpoints:\n  - slug: m\n    name: M\n    type: mock\n    routes:\n      - { methods: [GET], path: /a, scenarios: [{ name: s, body: "${a}", contentType: text/plain }]${extra} }\n      - { methods: [GET], path: /b, scenarios: [{ name: s, body: "${b}", contentType: text/plain }] }\n`;
 test('a file updates mocks with several routes, all or nothing', async (t) => {
   const app = await boot(t);
   const apply = (text, more = {}) => ok(app, 'POST', '/config/apply', { text, ...more });
@@ -217,7 +217,7 @@ test('streamed values cannot add fields, and tests are matched to their own requ
   assert.equal(await (await post(`${app.ingestUrl}/s`, { v: 'a\revent: admin' })).text(), 'data: a\ndata: event: admin\n\n');
   const report = await ok(app, 'POST', '/events/simulate', { endpointId: mock.id, copies: 40, concurrency: 20 });
   assert.equal(new Set(report.attempts.map((a) => a.requestId)).size, 40);
-  assert.ok(!JSON.stringify(app.store.listRequests({ endpointId: mock.id })).includes('x-sidedoor-tag'));
+  assert.ok(!JSON.stringify(app.store.listRequests({ endpointId: mock.id })).includes('x-sidegate-tag'));
 });
 
 test('recordings answer what was asked, and cannot be turned into patterns', async (t) => {
@@ -292,13 +292,13 @@ test('every agent has its own logo, served by the app', async (t) => {
 });
 
 test('client files keep comments, links and the first backup', { skip: process.platform === 'win32' }, async (t) => {
-  const at = ['mcpServers', 'sidedoor'];
+  const at = ['mcpServers', 'sidegate'];
   const commented = '{\n  "mcpServers": {\n    // none yet\n  }\n}\n';
-  assert.match(setEntry(commented, at, { command: 'x' }), /\/\/ none yet\n\s+"sidedoor"/);
-  assert.equal(removeEntry('{"mcpServers":{"sidedoor":{},}}', at), '{"mcpServers":{}}');
+  assert.match(setEntry(commented, at, { command: 'x' }), /\/\/ none yet\n\s+"sidegate"/);
+  assert.equal(removeEntry('{"mcpServers":{"sidegate":{},}}', at), '{"mcpServers":{}}');
   const home = mkdtempSync(join(tmpdir(), 'sd-cl-'));
-  const before = { SIDEDOOR_CLIENT_HOME: process.env.SIDEDOOR_CLIENT_HOME, PATH: process.env.PATH };
-  Object.assign(process.env, { SIDEDOOR_CLIENT_HOME: home, PATH: '' });
+  const before = { SIDEGATE_CLIENT_HOME: process.env.SIDEGATE_CLIENT_HOME, PATH: process.env.PATH };
+  Object.assign(process.env, { SIDEGATE_CLIENT_HOME: home, PATH: '' });
   t.after(() => { for (const [k, v] of Object.entries(before)) if (v === undefined) delete process.env[k]; else process.env[k] = v; rmSync(home, { recursive: true, force: true }); });
   await install('cursor', { dryRun: false });
   const link = join(home, '.cursor', 'mcp.json');
@@ -309,10 +309,10 @@ test('client files keep comments, links and the first backup', { skip: process.p
   await install('cursor', { dryRun: false });
   await install('cursor', { dryRun: false });
   assert.ok(lstatSync(link).isSymbolicLink());
-  assert.match(readFileSync(kept, 'utf8'), /sidedoor/);
+  assert.match(readFileSync(kept, 'utf8'), /sidegate/);
   await uninstall('cursor');
-  assert.doesNotMatch(readFileSync(kept, 'utf8'), /"sidedoor"/);
-  assert.equal(readFileSync(`${link}.before-sidedoor`, 'utf8'), commented);
+  assert.doesNotMatch(readFileSync(kept, 'utf8'), /"sidegate"/);
+  assert.equal(readFileSync(`${link}.before-sidegate`, 'utf8'), commented);
 });
 
 test('OPTIONS is traffic unless it is a preflight nobody answers', async (t) => {
@@ -367,7 +367,7 @@ test('what the interface needs to explain is reported', async (t) => {
   assert.equal((await ok(app, 'POST', `/endpoints/${hook.id}/requests/delete`, { ids: [ids[0], ids[1], request.id] })).deleted, 2);
   assert.equal(app.store.countRequests(hook.id), 1);
   assert.equal(app.store.countRequests(gql.id), 1);
-  const diff = await ok(app, 'POST', '/config/diff', { text: 'sidedoor: 1\nendpoints:\n  - { slug: a, type: inspector, auth: { token: "${NOT_SET_X}" } }\n' });
+  const diff = await ok(app, 'POST', '/config/diff', { text: 'sidegate: 1\nendpoints:\n  - { slug: a, type: inspector, auth: { token: "${NOT_SET_X}" } }\n' });
   assert.deepEqual(diff.missingVariables, ['NOT_SET_X']);
 });
 

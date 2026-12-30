@@ -41,7 +41,7 @@ function onboarding() {
   const first = endpoints[0];
   const step = (done, title, ...content) => h('li', { class: done ? 'done' : '' }, h('div', { class: 'stack tight grow' }, h('h3', {}, title), content));
   return h('section', { class: 'card stack' },
-    h('div', {}, h('h2', {}, t('Start in three steps')), h('p', { class: 'muted small' }, t('Sidedoor receives webhooks and imitates APIs, so that you can build an integration before the real service is ready. Everything stays on this computer. '), !first && h('button', { type: 'button', class: 'link', disabled: state.busy.sample, onclick: loadSample }, state.busy.sample ? t('Adding…') : t('Load sample data')))),
+    h('div', {}, h('h2', {}, t('Start in three steps')), h('p', { class: 'muted small' }, t('Sidegate receives webhooks and imitates APIs, so that you can build an integration before the real service is ready. Everything stays on this computer. '), !first && h('button', { type: 'button', class: 'link', disabled: state.busy.sample, onclick: loadSample }, state.busy.sample ? t('Adding…') : t('Load sample data')))),
     h('ol', { class: 'steps' },
       step(!!first, t('Create an endpoint'), !first && h('div', { class: 'grid2' },
         h('a', { class: 'choice', href: href('new', { kind: 'webhook' }) }, icon('webhook', { w: 20 }), h('span', {}, h('span', { class: 'strong' }, t('Receive webhooks')), h('br', {}), h('span', { class: 'muted small' }, t('See what a provider sends you, and forward it to your app.')))),

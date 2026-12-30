@@ -150,7 +150,7 @@ export function openDb(dbPath) {
   const from = currentVersion(db);
   if (from > SCHEMA_VERSION) {
     db.close();
-    throw new Error(`The database ${dbPath} was written by a newer version (schema ${from}, this one supports ${SCHEMA_VERSION}). Update Sidedoor, or restore a backup from the same folder.`);
+    throw new Error(`The database ${dbPath} was written by a newer version (schema ${from}, this one supports ${SCHEMA_VERSION}). Update Sidegate, or restore a backup from the same folder.`);
   }
   if (from === 0) db.exec('PRAGMA auto_vacuum = INCREMENTAL');
   db.exec('PRAGMA journal_mode = WAL');
@@ -270,7 +270,7 @@ function ensureDefaults(db) {
     const id = newId('ws');
     db.prepare(
       'INSERT INTO workspaces(id,name,icon,color,position,created_at) VALUES(?,?,?,?,?,?)'
-    ).run(id, 'Sidedoor', 'box', '#edecec', 0, now);
+    ).run(id, 'Sidegate', 'box', '#edecec', 0, now);
     setAppState(db, 'active_workspace', id);
   }
 

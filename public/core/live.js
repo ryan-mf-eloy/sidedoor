@@ -3,7 +3,7 @@
 import { authHeaders } from './api.js';
 
 const URL = '/__sd/api/events';
-const CHANNEL = 'sidedoor-live';
+const CHANNEL = 'sidegate-live';
 const SILENCE_MS = 60_000; // the server pings every 25 s
 
 export function parseFrame(frame) {

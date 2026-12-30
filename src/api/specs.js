@@ -220,7 +220,7 @@ export const ROUTES = {
   'POST /agents/:id/rotate': { summary: 'Replace the token of an agent', body: none },
   'DELETE /agents/:id': { summary: 'Revoke an agent', body: none },
   'POST /agents/stop': { summary: 'Pause or resume all agents', body: obj({ stopped: bool() }, ['stopped']) },
-  'POST /agents/install': { summary: 'Add Sidedoor to the configuration of a client', body: obj({ client: str(), agentId: str(), dryRun: bool() }, ['client']) },
+  'POST /agents/install': { summary: 'Add Sidegate to the configuration of a client', body: obj({ client: str(), agentId: str(), dryRun: bool() }, ['client']) },
   'GET /approvals': read('Requests waiting for a decision'),
   'POST /approvals/:id/decision': { summary: 'Approve or deny a request', body: obj({ decision: oneOf(['approve', 'approve_type', 'deny']) }, ['decision']) },
   'POST /pairing': { summary: 'Ask for access on behalf of a new agent', body: obj({ name: name(), client: str() }, ['name']) },

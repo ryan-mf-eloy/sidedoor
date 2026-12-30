@@ -1,5 +1,6 @@
-// Commands that talk to a running Sidedoor: configuration files, imports and
+// Commands that talk to a running Sidegate: configuration files, imports and
 // events. Made for scripts and CI: plain output, and exit code 1 on a problem.
+import { newOrOld } from './mcp/paths.js';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { findApp } from './mcp/bridge.js';
 
@@ -10,7 +11,7 @@ export const variablesIn = (text) => Object.fromEntries([...text.matchAll(/(?<!\
 export async function appRequest(base, method, path, body) {
   const res = await fetch(`${base}/__sd/api${path}`, {
     method, body: body && JSON.stringify(body),
-    headers: { ...(body ? { 'content-type': 'application/json' } : {}), ...(process.env.SIDEDOOR_ADMIN_TOKEN ? { authorization: `Bearer ${process.env.SIDEDOOR_ADMIN_TOKEN}` } : {}) },
+    headers: { ...(body ? { 'content-type': 'application/json' } : {}), ...(process.env.SIDEGATE_ADMIN_TOKEN ? { authorization: `Bearer ${process.env.SIDEGATE_ADMIN_TOKEN}` } : {}) },
   });
   const text = await res.text();
   if (!res.ok) {
@@ -29,11 +30,11 @@ export function describePlan(plan, print) {
 }
 
 export async function run(command, args, values, { print, fail }) {
-  const base = (await findApp({ autostart: false })) || fail('Sidedoor is not running. Start it with: sidedoor start');
+  const base = (await findApp({ autostart: false })) || fail('Sidegate is not running. Start it with: sidegate start');
   const [first, second] = args;
   try {
     if (command === 'apply') {
-      const text = read(first || 'sidedoor.yaml', fail);
+      const text = read(first || newOrOld('.', 'sidegate.yaml', 'sidedoor.yaml'), fail);
       if (values['dry-run']) return describePlan(await appRequest(base, 'POST', '/config/diff', { text, prune: !!values.prune, variables: variablesIn(text) }), print);
       const done = await appRequest(base, 'POST', '/config/apply', { text, prune: !!values.prune, variables: variablesIn(text) });
       describePlan(done, print);
@@ -48,7 +49,7 @@ export async function run(command, args, values, { print, fail }) {
       return print(`Written to ${first}`);
     }
     if (command === 'import') {
-      const text = read(first || fail('Say which file: sidedoor import <file>'), fail);
+      const text = read(first || fail('Say which file: sidegate import <file>'), fail);
       if (values['dry-run']) { const plan = await appRequest(base, 'POST', '/import/preview', { text }); return plan.routes.forEach((r) => print(`${r.methods.join('|').padEnd(7)} ${r.path}`)); }
       const made = await appRequest(base, 'POST', '/import', { text, ...(values.name ? { name: values.name } : {}) });
       print(`${made.name}: ${made.imported} routes at ${made.urls.local}`);
@@ -61,7 +62,7 @@ export async function run(command, args, values, { print, fail }) {
       }
       const url = /^https?:/.test(values.to);
       const ep = url ? null : (await appRequest(base, 'GET', '/endpoints')).find((e) => e.slug === values.to) || fail(`No endpoint has the slug ${values.to}`);
-      const sent = await appRequest(base, 'POST', '/events/send', { provider: first, ...(second ? { type: second } : {}), ...(url ? { target: values.to } : { endpointId: ep.id }), ...(process.env.SIDEDOOR_SIGNING_SECRET ? { secret: process.env.SIDEDOOR_SIGNING_SECRET } : {}) });
+      const sent = await appRequest(base, 'POST', '/events/send', { provider: first, ...(second ? { type: second } : {}), ...(url ? { target: values.to } : { endpointId: ep.id }), ...(process.env.SIDEGATE_SIGNING_SECRET ? { secret: process.env.SIDEGATE_SIGNING_SECRET } : {}) });
       print(sent.ok ? `${sent.status} in ${sent.durationMs} ms${sent.signed ? ', signed' : ''}` : sent.error);
       if (!sent.ok || sent.status >= 400) process.exitCode = 1;
       return;
