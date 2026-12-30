@@ -89,6 +89,8 @@ export function stepForApi(draft, at = 'step') {
   if (type === 'set') return { ...out, values: fromPairs(draft.values, `${at}.values`) };
   if (type === 'websocket') return { ...out, ...headers, url: draft.url, messages: draft.messages.filter((m) => m.send || m.expect).map((m) => ({ ...given({ send: m.send, expect: m.expect }), ...(m.expect ? { withinMs: m.withinMs } : {}) })) };
   if (type === 'test') return { ...out, test: draft.test, values: fromPairs(draft.values, `${at}.values`) };
+  if (type === 'group' && draft.repeat === 'times' && !(draft.times > 1)) throw new DraftError(`${at}.times`, t('At least 2. To run once, choose “In order”.'));
+  if (type === 'group' && draft.repeat === 'each' && !String(draft.each).trim()) throw new DraftError(`${at}.each`, t('What should it go through?'));
   if (type === 'group') return { ...out, steps: draft.steps.map((step, i) => stepForApi(step, `${at}.steps.${i}`)), ...(draft.parallel ? { parallel: true, ...(draft.passes !== 'all' ? { passes: draft.passes } : {}), ...(draft.until !== 'all' ? { until: draft.until } : {}), ...(draft.concurrency ? { concurrency: draft.concurrency } : {}), ...(draft.staggerMs ? { staggerMs: draft.staggerMs } : {}) } : {}), ...(draft.repeat === 'times' ? { times: draft.times } : draft.repeat === 'each' ? { each: draft.each, ...given({ as: draft.as.trim() }) } : {}) };
   return out;
 }

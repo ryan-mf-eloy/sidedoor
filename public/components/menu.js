@@ -6,7 +6,8 @@ import { button } from './controls.js';
 import { forgetTyped, isTyping, typeahead } from './select.js';
 
 // Also for things that are not buttons of a menu, such as a value in a tree.
-// tiles: as a grid of signs with a word each; what they explain is shown when asked for.
+// tiles: as a grid of signs with a word each; what they explain is shown when asked for,
+// and below the word where nothing can be pointed at.
 export function openMenu(anchor, items, { tiles = false } = {}) {
   forgetTyped();
   const panel = document.createElement('div');
@@ -29,7 +30,7 @@ export function openMenu(anchor, items, { tiles = false } = {}) {
     role: item.checked === undefined ? 'menuitem' : 'menuitemradio', 'aria-checked': item.checked === undefined ? undefined : String(item.checked),
     // Closed first: a dialog that opens now gives the focus back to the button.
     onclick: () => { closePopup(true); if (item.run) item.run(); },
-  }, item.icon && icon(item.icon), item.node, h('span', { class: 'grow' }, item.label, item.hint && !tiles && h('span', { class: 'hint' }, item.hint)), item.checked && icon('check')))), panel);
+  }, item.icon && icon(item.icon), item.node, h('span', { class: 'grow' }, item.label, item.hint && h('span', { class: 'hint' }, item.hint)), item.checked && icon('check')))), panel);
   // Items that explain themselves take two lines each.
   if (tiles) panel.classList.add('tiles');
   openPopup(anchor, panel, { align: tiles ? 'start' : 'end', maxHeight: items.some((item) => item && item.hint) ? 580 : 420 });

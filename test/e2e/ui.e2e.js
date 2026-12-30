@@ -1306,7 +1306,9 @@ test('whatever opens over the page is on top of it, whole and on screen', option
         const control = controls.nth(i);
         if (await control.evaluate((el) => el.tagName) === 'INPUT') { await control.focus(); await page.keyboard.press('ArrowDown'); }
         // On a canvas it may stand where the tools are, until it has the focus.
-        else if (await control.evaluate((el) => !!el.dataset.handle)) { await control.focus(); await page.keyboard.press('Enter'); } else await control.click();
+        else if (await control.evaluate((el) => !!el.dataset.handle)) { await control.focus(); await page.keyboard.press('Enter'); }
+        // The “+” at the side of a step is there while the pointer is on its card.
+        else { if (await control.evaluate((el) => el.classList.contains('step-beside'))) await control.locator('..').hover(); await control.click(); }
         const problem = await page.evaluate(() => {
           const popup = document.querySelector('.popup');
           if (!popup) return 'did not open';

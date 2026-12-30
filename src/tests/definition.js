@@ -165,6 +165,7 @@ function checkStep(step, at, problems, depth) {
   if (value.type === 'group') {
     if (depth >= MAX_DEPTH) return fail('steps', 'Groups are nested too deeply');
     const own = ['passes', 'until', 'concurrency', 'staggerMs'].filter((key) => value[key] !== undefined && value[key] !== 'all');
+    if (value.each !== undefined && !String(value.each).trim()) fail('each', 'Give a list, or a variable that has one');
     if (!value.parallel) for (const key of own) fail(key, 'Only for what runs at the same time');
     else if (value.passes !== undefined && value.passes !== 'all' && (value.until === 'failure' || (value.until === 'first' && value.passes !== 'any'))) fail('until', value.until === 'failure' ? 'Only when all of them have to pass' : 'To know how many pass, all of them have to end');
     const most = value.each ? Infinity : value.times > 1 ? value.times : value.steps.length;

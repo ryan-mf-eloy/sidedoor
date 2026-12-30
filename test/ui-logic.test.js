@@ -205,7 +205,7 @@ test('a test survives the editor: what is loaded and saved unchanged stays the s
 });
 
 test('steps are put after, beside and into each other, and no empty lane is left', async () => {
-  const { clashes, nudge, placeStep, putStep, removeStep, sendTo, ungroup } = await import('../public/core/step-tree.js');
+  const { clashes, moveTo, nudge, placeStep, putStep, relane, removeStep, sendTo, ungroup, unlane } = await import('../public/core/step-tree.js');
   const { findStep, freshStep, testDraft, testForApi, walkSteps } = await import('../public/core/test-drafts.js');
   const { normalize, shortTest } = await import('../src/tests/definition.js');
   const make = (steps) => testDraft(normalize({ name: 'x', steps }).value);
@@ -246,8 +246,61 @@ test('steps are put after, beside and into each other, and no empty lane is left
   both.name = 'Race';
   does('b () d', () => { removeStep(draft, both.steps[0].id); removeStep(draft, both.steps[0].id); });
 
+  // A block with a rule of its own stays whole beside another step, and keeps the rule
+  // when it is down to one lane for a moment. One without is taken apart.
+  const rules = make([w('a'), { together: [w('b'), w('c')], passes: 1, stagger: 40 }, { together: [w('d'), w('e')] }]);
+  const shows = (expected, work) => { const said = work(); assert.equal(draw(rules.steps), expected); assert.equal(normalize(testForApi(rules)).problems, null); return said; };
+  const own = rules.steps[1];
+  shows('(a (b c)) (d e)', () => placeStep(rules, own.id, id(rules, 'a'), 'right'));
+  shows('a (b c) (d e)', () => placeStep(rules, own.id, rules.steps[0].id, 'after'));
+  own.passes = 'any';
+  shows('a (c) (d e) b', () => sendTo(rules, id(rules, 'b'), 'steps'));
+  shows('a (b c) (d e)', () => placeStep(rules, id(rules, 'b'), id(rules, 'c'), 'left'));
+  assert.deepEqual([own.passes, own.staggerMs], ['any', 40]);
+  shows('(a d e) (b c)', () => { placeStep(rules, rules.steps[2].id, id(rules, 'a'), 'right'); });
+
+  // Removed, the next card is looked at, never a lane that has none.
+  const next = make([{ together: [w('b'), w('x'), [w('c'), w('d')]] }, { name: 'L', group: [w('f')], times: 2 }]);
+  const nameOf = (one) => findStep(next, one).step.name;
+  assert.equal(nameOf(removeStep(next, id(next, 'x'))), 'c');
+  assert.equal(nameOf(removeStep(next, id(next, 'b'))), 'c');
+  assert.equal(draw(next.steps), 'c d {f}');
+  assert.equal(nameOf(removeStep(next, id(next, 'f'))), 'L');
+  // One step goes into a loop on its way and out of it at the end; a loop goes past one.
+  const way = make([w('a'), { name: 'L', group: [w('f')], times: 2 }, w('z')]);
+  const goes = (expected, name, key) => { nudge(way, id(way, name), key); assert.equal(draw(way.steps), expected); };
+  goes('{a f} z', 'a', 'down'); goes('{f a} z', 'a', 'down'); goes('{f} a z', 'a', 'down'); goes('{f a} z', 'a', 'up'); goes('z {f a}', 'L', 'down'); goes('{z f a}', 'z', 'down');
+
+  // To any place that takes a new step; what it is part of is no such place.
+  const move = make([w('a'), w('b'), { name: 'L', group: [w('f')], times: 2 }]);
+  const moves = (expected, name, put, done = true) => { assert.equal(moveTo(move, id(move, name), put), done); assert.equal(draw(move.steps), expected); };
+  moves('b {f a}', 'a', (f, step) => putStep(f, step, id(f, 'f'), 'after'));
+  moves('(f b) {a}', 'f', (f, step) => putStep(f, step, id(f, 'b'), 'left'));
+  moves('b {a} f', 'f', (f, step) => f.steps.push(step));
+  moves('b {a} f', 'L', (f, step) => putStep(f, step, id(f, 'a'), 'after'), false);
+  moves('b {a} f', 'b', (f, step) => putStep(f, step, id(f, 'b'), 'right'));
+
+  // Other ways to run a block can be looked at without losing its lanes.
+  const look = make([{ together: [w('a'), [w('b'), w('c')], w('d')] }]);
+  const [group] = look.steps;
+  unlane(group);
+  assert.equal(draw(group.steps), 'a b c d');
+  relane(group);
+  assert.equal(draw(group.steps), 'a [b c] d');
+  assert.equal('lanes' in group, false);
+
+  // Nothing to go through, or a single round, is no loop.
+  const loops = make([{ group: [w('a')], times: 3, parallel: true }]);
+  loops.steps[0].times = 1;
+  assert.throws(() => testForApi(loops), (error) => /At least 2/.test(error.fields['steps.0.times']));
+  Object.assign(loops.steps[0], { repeat: 'each', each: ' ' });
+  assert.throws(() => testForApi(loops), (error) => /go through/.test(error.fields['steps.0.each']));
+  assert.match(normalize({ name: 'x', steps: [{ group: [w('a')], each: '' }] }).problems['steps.0.each'], /Give a list/);
+
   // What another one saves at the same time may not be there yet.
   const race = make([{ request: 'GET http://x.test/', save: { known: 'body.a' } }, { together: [{ name: 'saves', request: 'GET http://x.test/', save: { id: 'body.id', known: 'body.b' } }, [{ name: 'uses', request: 'GET http://x.test/{{id}}/{{known}}' }, { name: 'own', set: { n: 1 } }, { name: 'fine', wait: 1, when: { 'variable.n': 1 } }]] }, { name: 'later', request: 'GET http://x.test/{{id}}' }]);
   assert.deepEqual([...clashes(race)].map(([step, { name, by }]) => [findStep(race, step).step.name, name, by.name]), [['uses', 'id', 'saves']]);
   assert.equal(clashes(race, ['id']).size, 0);
+  const looks = make([{ together: [{ name: 'saves', request: 'GET http://x.test/', save: { id: 'body.id' } }, { name: 'checks', check: [{ 'variable.id': 1 }] }, { name: 'only if', wait: 1, when: { 'variable.id': 1 } }] }]);
+  assert.deepEqual([...clashes(looks).keys()].map((one) => findStep(looks, one).step.name), ['checks', 'only if']);
 });

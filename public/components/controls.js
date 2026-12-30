@@ -17,6 +17,8 @@ export function linkButton(text, href, { kind = '', small = false, icon: name } 
 }
 
 // Explains something in passing: a small sign whose words come on demand.
+// The name stays short, so that it is not taken for the field itself; what it says is its
+// description, in the title and in the box that opens (see tooltip.js).
 export const tip = (text) => (text ? h('button', { type: 'button', class: 'tip', title: text, 'aria-label': t('Help') }, icon('help', { w: 14 })) : null);
 // The head of a part of a page: what it is, what it is for on demand, and what can be done.
 export const headed = (tag, title, text, ...more) => h('div', { class: 'row headed' }, h(tag, {}, title), tip(text), h('span', { class: 'grow' }), more);

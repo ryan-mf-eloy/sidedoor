@@ -8,13 +8,13 @@ import { href } from '../core/data.js';
 import { environmentOf, finished, isStale, loadTests, openTest, runDraft, showRow, stepOutcome, stopRun } from '../core/tests.js';
 import { numeric } from '../core/drafts.js';
 import { ADDABLE, NO_VALUE, STEP_TYPES, at, copyOf, findStep, freshStep, pathsOf, rowsFromCsv, stepForApi, stepTitle, tableOf, testDraft, testForApi, textFromTable, upTo, variablesBefore, walkSteps } from '../core/test-drafts.js';
-import { around, isLane, isTogether, nudge, putStep, removeStep, ungroup } from '../core/step-tree.js';
+import { around, isLane, isTogether, placeStep, putStep, relane, removeStep, ungroup, unlane } from '../core/step-tree.js';
 import { badge, button, codeEditor, field, fold, headed, icon, input, loading, METHODS, miniToggle, moreMenu, note, saveBar, segmented, select, suggest, templateInput, templateSuggestions, textarea, tip, toggle } from '../components/base.js';
 import { condition, routesOf } from './mock.js';
 import { fileInput } from './import.js';
 import { agentNote, deleteTest, duplicateTest, environmentSelect, runRows, viewSource } from './tests.js';
 import { gotText, statusBadge, statusSign, stepDetail } from './test-result.js';
-import { addStep, anyFailed, choose, iconOf, kindOf, stepFlow } from './step-flow.js';
+import { addStep, anyFailed, choose, iconOf, keepFocus, kindOf, reveal, startMove, stepFlow } from './step-flow.js';
 import { createWorkflow, freeWorkflowName } from '../core/workflows.js';
 import { usedIn } from './used.js';
 
@@ -128,7 +128,7 @@ document.addEventListener('keydown', (event) => {
   if (action) { event.preventDefault(); action(); }
 });
 // "steps.1.checks.0.value" in the words of the screen.
-const FIELDS = () => ({ url: t('Address'), to: t('Send it to'), endpoint: t('Mock or webhook'), response: t('Response'), test: t('Test'), ms: t('Time'), checks: t('Check'), save: t('Saved value'), when: t('Condition'), headers: t('Headers'), query: t('Query'), body: t('Body'), values: t('Values'), variables: t('Variables'), data: t('Data'), each: t('List'), where: t('Condition'), messages: t('Message'), name: t('Name'), timeoutMs: t('Time limit') });
+const FIELDS = () => ({ url: t('Address'), to: t('Send it to'), endpoint: t('Mock or webhook'), response: t('Response'), test: t('Test'), ms: t('Time'), checks: t('Check'), save: t('Saved value'), when: t('Condition'), headers: t('Headers'), query: t('Query'), body: t('Body'), values: t('Values'), variables: t('Variables'), data: t('Data'), each: t('List'), as: t('Call the item'), times: t('Times'), steps: t('Steps'), passes: t('Must pass'), until: t('Ends when'), concurrency: t('Most at once'), staggerMs: t('Start apart'), delayMs: t('Wait first'), retry: t('Try again'), where: t('Condition'), messages: t('Message'), name: t('Name'), timeoutMs: t('Time limit') });
 function placeOf(draft, path) {
   const words = [];
   const found = /^(steps|cleanup)\.\d+(?:\.steps\.\d+)*/.exec(path);
@@ -211,7 +211,7 @@ function stepsPart(test, entry, view, run) {
       rows.length > 0 && field(t('Result of the row'), select(view.result ? view.result.id : '', rows.map((item) => ({ id: item.id, label: `${item.row || item.name}`, hint: item.status === 'failed' ? t('Failed') : item.status === 'passed' ? t('Passed') : t('Not run') })), (id) => showRow(id)), { id: 'row' }),
       stepFlow(entry, 'steps', chosen, { add: t('Add step') }),
       h('div', { class: 'stack tight cleanup' }, headed('h3', t('Clean-up'), t('Always runs at the end, also after a failure.')), stepFlow(entry, 'cleanup', chosen, { add: t('Add clean-up step') }))),
-    h('div', { class: 'stack', id: 'step-panel', key: chosen ? chosen.step.id : 'none' }, chosen && stepPanel(test, entry, chosen, run)));
+    h('div', { class: 'stack', id: 'step-panel', key: chosen ? chosen.step.id : 'none', mount: () => { if (chosen) reveal(chosen.step.id); } }, chosen && stepPanel(test, entry, chosen, run)));
 }
 // A new test: what can happen in it, to choose from.
 const begin = (entry) => h('section', { class: 'begin' }, h('h2', {}, t('What happens first?')), h('div', { class: 'begin-tiles' }, Object.entries(ADDABLE).map(([type, { label, hint, icon: name }]) => h('button', { key: type, type: 'button', class: 'begin-tile', onclick: () => { const step = freshStep(type); edit(entry, (draft) => { draft.steps.push(step); }); choose(type === 'together' ? step.steps[0].id : step.id); } }, h('span', { class: 'flow-icon' }, icon(name, { w: 18 })), h('span', {}, h('strong', {}, t(label)), h('span', { class: 'hint' }, t(hint)))))));
@@ -227,11 +227,12 @@ function stepPanel(test, entry, { step, path, list, index }, run) {
   const ctx = { entry, step, path, change, put, E, suggestions, id: `st-${step.id}`, text: (value, oninput, props) => templateInput(value, oninput, suggestions, props) };
   const outcome = stepOutcome(step.id);
   const stale = outcome && (() => { try { return isStale(stepForApi(step, path)); } catch { return true; } })();
-  const remove = () => { const next = at(entry.value, list)[index + 1] || at(entry.value, list)[index - 1]; edit(entry, (f) => { removeStep(f, step.id); }); choose(next ? next.id : undefined); };
+  const goTo = (id) => { choose(id); if (id) keepFocus(id); };
+  const remove = () => { let next; edit(entry, (f) => { next = removeStep(f, step.id); }); goTo(next); };
   const add = (side) => () => addStep(document.querySelector('#step-panel .step-more [aria-haspopup=menu]'), entry, (draft, next) => putStep(draft, next, step.id, side));
-  const move = (key) => () => edit(entry, (f) => { nudge(f, step.id, key); });
-  const groups = around(entry.value, path);
-  const beside = groups.some((item) => isTogether(item.step) && (item === groups.at(-1) || isLane(groups.at(-1).step)));
+  // A lane of its own: a copy stands beside it, and it runs together with others already.
+  const holder = around(entry.value, path).at(-1);
+  const lane = !!holder && isTogether(holder.step);
   const actions = {
     onStep: choose,
     onCheck: (from, op, on = 'body') => {
@@ -251,10 +252,10 @@ function stepPanel(test, entry, { step, path, list, index }, run) {
         h('span', { class: 'step-more' }, moreMenu(t('More for this step'), [
           { label: t('Run up to here'), icon: 'play', run: () => run(step.id) }, null,
           { label: t('Add before…'), icon: 'plus', run: add('before') }, { label: t('Add after…'), icon: 'plus', run: add('after') }, { label: t('Add at the same time…'), icon: 'together', run: add('right') }, null,
-          !beside && index > 0 && { label: t('Run together with the one above'), icon: 'together', run: move('right') }, beside && { label: t('Run after the others'), icon: 'inorder', run: move('down') },
-          (index > 0 || beside) && { label: beside ? t('Run before the others') : t('Move up'), icon: 'up', run: move('up') }, !beside && index < at(entry.value, list).length - 1 && { label: t('Move down'), icon: 'down', run: move('down') },
-          step.type === 'group' && step.steps.length > 0 && { label: t('Take the steps out'), icon: 'layers', run: () => { const [first] = step.steps; edit(entry, (f) => { ungroup(f, step.id); }); choose(first.id); } },
-          { label: t('Duplicate'), icon: 'copy', run: () => { const copy = copyOf(step); edit(entry, (f) => { putStep(f, copy, step.id, beside ? 'right' : 'after'); }); choose(copy.id); } }, null,
+          !lane && index > 0 && { label: t('Run together with the one above'), icon: 'together', run: () => { edit(entry, (f) => { placeStep(f, step.id, at(f, list)[index - 1].id, 'right'); }); keepFocus(step.id); } },
+          { label: t('Move…'), icon: 'move', run: () => startMove(step.id) },
+          step.type === 'group' && step.steps.length > 0 && { label: t('Take the steps out'), icon: 'layers', run: () => { const [first] = step.steps; edit(entry, (f) => { ungroup(f, step.id); }); goTo((isLane(first) ? first.steps[0] : first).id); } },
+          { label: t('Duplicate'), icon: 'copy', run: () => { const copy = copyOf(step); edit(entry, (f) => { putStep(f, copy, step.id, lane ? 'right' : 'after'); }); goTo(copy.id); } }, null,
           { label: t('Remove'), icon: 'trash', danger: true, run: remove },
         ].filter((item) => item !== false)))),
       E('name') && h('div', { class: 'error', role: 'alert' }, t(E('name'))),
@@ -262,7 +263,7 @@ function stepPanel(test, entry, { step, path, list, index }, run) {
       EDITORS[step.type](ctx, test),
       options(ctx)),
     kind.sources.length > 0 && checksCard(ctx, stale ? null : outcome, outcome),
-    outcome && !['queued', 'running'].includes(outcome.status) && outcome.status !== 'not_run' && h('section', { class: 'card stack', key: 'outcome', id: 'outcome' }, h('div', { class: 'row' }, h('h2', { class: 'grow' }, t('What happened')), stale && badge(t('Changed since'), 'warning'), statusBadge(outcome.status), outcome.tries > 1 && badge(t('{n} tries', { n: outcome.tries }))), stepDetail(stale ? outcome : { ...outcome, checks: elsewhere(step, outcome).length ? elsewhere(step, outcome) : null, saved: null }, `now-${step.id}`, actions)),
+    outcome && !['queued', 'running'].includes(outcome.status) && outcome.status !== 'not_run' && h('section', { class: 'card stack', key: 'outcome', id: 'outcome' }, h('div', { class: 'row' }, h('h2', { class: 'grow' }, t('What happened')), stale && badge(t('Changed since'), 'warning'), statusBadge(outcome.excused ? 'excused' : outcome.status), outcome.tries > 1 && badge(t('{n} tries', { n: outcome.tries }))), stepDetail(stale ? outcome : { ...outcome, checks: elsewhere(step, outcome).length ? elsewhere(step, outcome) : null, saved: null }, `now-${step.id}`, actions)),
   ];
 }
 // The results of the checks written here come after those a step has of its own, such
@@ -367,6 +368,8 @@ function options(ctx) {
       canRetry && option('replay', t('Try again'), t('Until it passes: for what takes a moment to be ready, such as a job in the background'), !!step.retry, () => change((s) => { s.retry = s.retry ? null : { withinMs: 5000, everyMs: 500 }; })),
       option('branch', t('Only if'), t('Runs only under a condition'), !!step.when, () => change((s) => { s.when = s.when ? null : { on: 'variable', path: '', op: 'equals', value: '' }; })),
       option('skip', t('Go on if it fails'), t('The test still fails, but the next steps run too'), step.continueOnFailure, () => put('continueOnFailure')(!step.continueOnFailure))),
+    // The others show fields when they are on; this one only has what it means.
+    step.continueOnFailure && h('p', { class: 'hint' }, t('The test still fails, but the next steps run too.')),
     (waiting || step.retry) && h('div', { class: 'grid3' }, waiting && seconds(t('Wait first, for'), step.delayMs, put('delayMs'), { id: `${id}-delay`, error: E('delayMs') }),
       step.retry && [seconds(t('Try again for'), step.retry.withinMs, (v) => change((s) => { s.retry.withinMs = v; }), { id: `${id}-within`, error: E('retry.withinMs') }), seconds(t('Pause between tries'), step.retry.everyMs, (v) => change((s) => { s.retry.everyMs = v; }), { id: `${id}-every`, error: E('retry.everyMs') })]),
     step.when && checkRow(step.when, 'when', { ...ctx, E: null }, { sources: ['variable'], change: (key, v) => change((s) => { s.when[key] = v; }), label: t('What the condition is about') }), (E('when.path') || E('when.value')) && h('div', { class: 'error', role: 'alert' }, t(E('when.path') || E('when.value'))));
@@ -468,20 +471,28 @@ const EDITORS = {
   // In order, side by side, or in rounds; and what decides when several run together.
   group({ step, change, put, E, text, id }) {
     const mode = isTogether(step) ? 'together' : step.repeat;
-    const turn = (next) => change((s) => { if (isTogether(s) && next !== 'together') s.steps = s.steps.flatMap((lane) => (isLane(lane) ? lane.steps : [lane])); s.parallel = next === 'together'; s.repeat = next === 'together' ? 'once' : next; if (next === 'times' && s.times < 2) s.times = 2; });
+    // Only looked at, another way takes nothing away: the lanes come back as they were.
+    const turn = (next) => next !== mode && change((s) => {
+      const rounds = s.repeat !== 'once';
+      if (mode === 'together') unlane(s); else if (next === 'together') relane(s);
+      s.repeat = next === 'together' ? 'once' : next;
+      s.parallel = next === 'together' || (rounds && next !== 'once' && s.parallel);
+      if (next === 'times' && !(s.times > 1)) s.times = 2;
+    });
     const way = (name, label) => [icon(name, { w: 15 }), label];
     const exact = typeof step.passes === 'number' || step.passes === '';
     const choice = (label, hint, control) => h('div', { class: 'field' }, h('div', { class: 'label-row' }, h('span', { class: 'label' }, label), tip(hint)), control);
     return h('div', { class: 'stack' },
       segmented(t('How its steps run'), mode, [['once', way('inorder', t('In order'))], ['together', way('together', t('At the same time'))], ['times', way('loop', t('Repeat'))], ['each', way('rows', t('For each'))]], turn),
-      step.repeat === 'times' && field(t('Times'), input(step.times, put('times', numeric), { type: 'number', min: 1, max: 1000 }), { id: `${id}-times`, error: E('times') }),
+      E('steps') && h('div', { class: 'error', role: 'alert' }, t(E('steps'))),
+      step.repeat === 'times' && field(t('Times'), input(step.times, put('times', numeric), { type: 'number', min: 2, max: 1000 }), { id: `${id}-times`, error: E('times') }),
       step.repeat === 'each' && h('div', { class: 'grid2' }, field(t('List'), text(step.each, put('each'), { placeholder: 'red, green or {{items}}' }), { id: `${id}-each`, hint: t('Separated by commas, a JSON list, or a variable with one.'), error: E('each') }), field(t('Call the item'), input(step.as, put('as'), { mono: true, placeholder: 'item' }), { id: `${id}-as`, error: E('as'), hint: t('Used as {{item}} inside, with {{index}} for its position.') })),
       step.repeat !== 'once' && toggle(t('All rounds at the same time'), step.parallel, () => put('parallel')(!step.parallel)),
       step.parallel && [
         h('div', { class: 'row wrap top decide' },
           choice(t('Must pass'), t('For a race, such as two people who want the last item, say how many may win.'), h('div', { class: 'row' }, segmented(t('Must pass'), exact ? 'exact' : step.passes, [['all', t('All')], ['any', t('Any')], ['exact', t('Exactly')]], (v) => change((s) => { s.passes = v === 'exact' ? 1 : v; if (v === 'exact' || (v === 'any' && s.until === 'failure')) s.until = 'all'; })), exact && h('div', { style: 'width:86px' }, input(step.passes, put('passes', numeric), { type: 'number', min: 0, max: 1000, 'aria-label': t('How many must pass'), 'aria-invalid': E('passes') ? 'true' : undefined })({ id: `${id}-passes` })))),
           !exact && choice(t('Ends when'), t('The others are stopped then. That is no failure of theirs.'), segmented(t('Ends when'), step.until, [['all', t('All are done')], ['first', step.passes === 'any' ? t('One passes') : t('One is done')], ...(step.passes === 'all' ? [['failure', t('One fails')]] : [])], put('until')))),
-        E('passes') && h('div', { class: 'error', role: 'alert' }, t(E('passes'))),
+        (E('passes') || E('until')) && h('div', { class: 'error', role: 'alert' }, t(E('passes') || E('until'))),
         h('div', { class: 'grid2' }, field(t('Most at once'), input(step.concurrency, put('concurrency', (v) => (v === '' ? '' : numeric(v))), { type: 'number', min: 1, max: 50, placeholder: t('all') }), { id: `${id}-concurrency`, error: E('concurrency') }), seconds(t('Start apart'), step.staggerMs, put('staggerMs'), { id: `${id}-stagger`, error: E('staggerMs'), hint: t('Each one begins this much after the one before.') }))]);
   },
 };

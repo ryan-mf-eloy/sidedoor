@@ -92,7 +92,7 @@ export function stepDetail(step, id, actions) {
   const links = (step.requestIds || []).slice(0, 5);
   return h('div', { class: 'stack' },
     // Of a group the step that failed says why, unless it is the number of them that is wrong.
-    step.message && !failing && !(step.children || []).some((child) => child.status === 'failed' && !child.excused) && note(step.status === 'failed' ? 'danger' : '', h('span', { class: 'break' }, step.message)),
+    step.message && !failing && !(step.children || []).some((child) => child.status === 'failed' && !child.excused) && note(step.status === 'failed' && !step.excused ? 'danger' : '', h('span', { class: 'break' }, step.message)),
     step.checks && step.checks.length > 0 && checksView(step.checks),
     step.hint && note('warning', h('span', { class: 'break' }, step.hint)),
     step.near && step.near.length > 0 && note('', h('div', { class: 'stack tight' }, h('strong', {}, t('Closest calls')), step.near.map((item, i) => h('div', { key: i, class: 'small' }, h('code', {}, item.request), ` — ${item.differences.join('; ')}`)))),
@@ -114,7 +114,7 @@ function stepRow(step, id, whole) {
   const parent = !!step.children;
   const isOpen = state.busy[key] ?? (parent ? step.status === 'failed' || step.type !== 'round' : step.status === 'failed' && !step.excused);
   const more = parent || hasMore(step);
-  const head = [statusSign(lookOf(step)), h('span', { class: 'grow break' }, step.name, step.status === 'skipped' && step.message && h('span', { class: 'small muted' }, ` — ${step.message}`), step.status === 'failed' && !isOpen && step.message && h('span', { class: 'small t-danger' }, ` — ${step.message}`)), step.tries > 1 && badge(t('{n} tries', { n: step.tries })), timeBar(step, whole, 'track'), h('span', { class: 'took' }, step.durationMs == null ? '' : duration(step.durationMs))];
+  const head = [statusSign(lookOf(step)), h('span', { class: 'grow break' }, step.name, step.status === 'skipped' && step.message && h('span', { class: 'small muted' }, ` — ${step.message}`), step.status === 'failed' && !isOpen && step.message && h('span', { class: `small ${step.excused ? 'muted' : 't-danger'}` }, ` — ${step.message}`)), step.tries > 1 && badge(t('{n} tries', { n: step.tries })), timeBar(step, whole, 'track'), h('span', { class: 'took' }, step.durationMs == null ? '' : duration(step.durationMs))];
   return h('li', { key: id }, more ? h('button', { type: 'button', class: 'result-row', 'aria-expanded': String(!!isOpen), onclick: () => { state.busy[key] = !isOpen; update(); } }, icon(isOpen ? 'down' : 'chevRight', { w: 14 }), step.type !== 'round' && STEP_TYPES[step.type] && h('span', { class: 'sign muted' }, icon(signOf(step), { w: 15 })), head) : h('div', { class: 'result-row' }, h('span', { style: 'width:14px' }), STEP_TYPES[step.type] && h('span', { class: 'sign muted' }, icon(signOf(step), { w: 15 })), head),
     isOpen && more && h('div', { class: 'result-body' }, !parent || step.summary || step.checks ? stepDetail(step, id) : null, parent && h('ol', { class: 'results' }, step.children.map((child, i) => stepRow(child, `${id}.${i}`, whole)))));
 }

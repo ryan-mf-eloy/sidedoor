@@ -423,3 +423,21 @@ test('the list of workflows shows, copies and deletes them, and has an example t
   await page.waitForURL(/workflows$/);
   await page.waitForFunction(() => document.querySelectorAll('.flow-card').length === 1);
 });
+
+test('a step is moved beside the canvas: its list comes back with the places it can go to', options, async (t) => {
+  const here = await place();
+  const made = await ok('POST', '/tests', { name: 'Places', workspaceId: here.workspaceId, steps: [{ name: 'One', wait: 1 }, { name: 'Two', wait: 1 }, { name: 'Three', wait: 1 }] });
+  const flow = await here.workflow({ testIds: [made.id] });
+  const [node] = (await ok('GET', `/workflows/${flow.id}`)).nodes;
+  const page = await open(t, `#/w/${here.workspaceId}/workflows/${flow.id}?card=${node.id}&step=${made.steps[2].id}`);
+  await page.getByLabel('Name of the step').waitFor();
+  await page.getByRole('button', { name: 'More for this step' }).click();
+  await page.getByRole('menuitem', { name: 'Move…' }).click();
+  await page.getByText('Where should “Three” go?').waitFor();
+  await page.locator('.step-card', { hasText: 'One' }).getByRole('button', { name: 'Run it at the same time' }).click();
+  await page.waitForFunction(() => [...document.querySelectorAll('#canvas-side .lane')].map((lane) => lane.querySelector('.step-name').textContent).join() === 'One,Three');
+  assert.equal(await page.evaluate(() => document.activeElement.querySelector('.step-name').textContent), 'Three');
+  await page.getByRole('button', { name: 'Save changes' }).click();
+  await page.getByText('Saved at').waitFor();
+  assert.deepEqual((await ok('GET', `/tests/${made.id}`)).steps.map((step) => (step.steps || [step]).map((one) => one.name)), [['One', 'Three'], ['Two']]);
+});

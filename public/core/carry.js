@@ -54,6 +54,16 @@ export function carry(event, { label, picture = null, root, sideOf, drop }) {
       if (by) box.scrollTop += by;
       if (box.scrollTop !== before) { look(); break; }
     }
+    // Sideways what lies under the pointer, for lanes that are out of sight.
+    const under = document.elementFromPoint(at.x, at.y);
+    for (let box = under; box && box !== document.body; box = box.parentElement) {
+      if (box.scrollWidth <= box.clientWidth || !/auto|scroll/.test(getComputedStyle(box).overflowX)) continue;
+      const { left, right } = box.getBoundingClientRect();
+      const by = at.x < left + 40 ? -8 : at.x > right - 40 ? 8 : 0;
+      const before = box.scrollLeft;
+      if (by) box.scrollLeft += by;
+      if (box.scrollLeft !== before) { look(); break; }
+    }
     frame = requestAnimationFrame(scroll);
   }
   const timer = touch ? setTimeout(begin, HOLD) : null;

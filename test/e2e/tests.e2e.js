@@ -237,13 +237,106 @@ test('steps run at the same time: put side by side, with a rule for who may win'
   await page.locator('button.waterfall-row').first().click();
   await becomes(() => page.getByLabel('Name of the step').inputValue(), 'Ana');
 
-  // Out again, also from the menu.
+  // Out again, also from the menu. With no rule left, one lane is no block.
+  await page.locator('.fork .pill').click();
+  await page.getByRole('group', { name: 'Must pass' }).getByRole('button', { name: 'All' }).click();
+  await steps(page).nth(1).click();
   await page.getByRole('button', { name: 'More for this step' }).click();
-  await menuItem(page, 'Run before the others').click();
+  await menuItem(page, 'Move…').click();
+  await page.getByText('Where should “Ana” go?').waitFor();
+  await page.getByRole('button', { name: 'Put it here' }).first().click();
   await becomes(lanes, []);
   await page.getByRole('button', { name: 'Save changes' }).click();
   await page.getByText('Saved at').waitFor();
   assert.deepEqual((await ok('GET', `/tests/${made.id}`)).steps.map((step) => step.name || step.type), ['Ana', 'Bo', 'Pause', 'wait']);
+});
+
+test('steps go into loops and lanes, by hand, from the menu and with the keyboard', options, async (t) => {
+  const ws = await place('Places');
+  const w = (name) => ({ name, wait: 1 });
+  const made = await ok('POST', '/tests', { workspaceId: ws, name: 'Places', steps: [w('A'), { name: 'Loop', group: [w('F'), w('G')], times: 7 }, { name: 'Race', together: [w('X'), [w('C'), w('D')]], passes: 'any', until: 'first' }, w('Z')] });
+  const page = await open(t, `#/w/${ws}/tests/${made.id}`, { height: 1500 });
+  const row = (name) => page.locator('.step-row', { has: page.locator('.step-name', { hasText: new RegExp(`^${name}$`) }) });
+  const names = () => page.locator('.step-name').allTextContents();
+  const inLoop = () => page.locator('.loop-body .step-name').allTextContents();
+  const lanes = () => page.locator('.lane').evaluateAll((all) => all.map((lane) => [...lane.querySelectorAll('.step-name')].map((el) => el.textContent)));
+  const focused = () => page.evaluate(() => { const name = document.activeElement.querySelector('.step-name'); return name && name.textContent; });
+  await row('Z').waitFor();
+  // Below the head of a loop is inside it, and the line between two cards is a place too.
+  await carry(page, row('A'), row('Loop'), 0.5, 0.8);
+  await becomes(inLoop, ['A', 'F', 'G']);
+  await carry(page, row('A'), page.locator('.step-list > .flow-steps > li > .gap').last(), 0.2, 0.5);
+  await becomes(names, ['Loop', 'F', 'G', 'Race', 'X', 'C', 'D', 'A', 'Z']);
+  // How often a loop runs is seen although it has a name.
+  await row('Loop').locator('.facts').getByText('7×').waitFor();
+
+  // From the menu: each place shows itself; Escape gives up.
+  await row('Z').click();
+  await page.getByRole('button', { name: 'More for this step' }).click();
+  await menuItem(page, 'Move…').click();
+  await page.getByText('Where should “Z” go?').waitFor();
+  await page.keyboard.press('Escape');
+  await becomes(() => page.locator('.goes-here').count(), 0);
+  await becomes(focused, 'Z');
+  await page.getByRole('button', { name: 'More for this step' }).click();
+  await menuItem(page, 'Move…').click();
+  await page.locator('.lane').nth(1).getByRole('button', { name: 'Put it here' }).last().click();
+  await becomes(lanes, [['X'], ['C', 'D', 'Z']]);
+  await becomes(focused, 'Z');
+  // With the keyboard, into the loop on the way.
+  await row('A').focus();
+  await page.keyboard.press('Alt+ArrowUp');
+  await page.keyboard.press('Alt+ArrowUp');
+  await becomes(inLoop, ['F', 'G', 'A']);
+  await becomes(focused, 'A');
+
+  // A block with a rule stays whole beside another step.
+  await page.keyboard.press('Alt+ArrowDown');
+  await becomes(names, ['Loop', 'F', 'G', 'A', 'Race', 'X', 'C', 'D', 'Z']);
+  await carry(page, row('Race'), row('A'), 0.92, 0.5);
+  await becomes(async () => (await lanes())[0], ['A']);
+  await row('Race').locator('.facts').getByText('any').waitFor();
+  // The other ways to run it can be looked at: its lanes are still there afterwards.
+  await row('Race').click();
+  const way = page.getByRole('group', { name: 'How its steps run' });
+  const race = () => page.locator('.fork .fork .lane').evaluateAll((all) => all.map((lane) => [...lane.querySelectorAll('.step-name')].map((el) => el.textContent)));
+  await becomes(race, [['X'], ['C', 'D', 'Z']]);
+  await way.getByRole('button', { name: 'In order' }).click();
+  await becomes(race, []);
+  await way.getByRole('button', { name: 'At the same time' }).click();
+  await becomes(race, [['X'], ['C', 'D', 'Z']]);
+  // Removed: the next card is chosen and has the focus.
+  await row('X').click();
+  await page.getByRole('button', { name: 'More for this step' }).click();
+  await menuItem(page, 'Remove').click();
+  await becomes(() => page.getByLabel('Name of the step').inputValue(), 'C');
+  await becomes(focused, 'C');
+
+  // More than there are cannot pass, and a list with nothing in it is no loop.
+  await row('Race').click();
+  await page.getByRole('group', { name: 'Must pass' }).getByRole('button', { name: 'Exactly' }).click();
+  await page.getByLabel('How many must pass').fill('5');
+  await page.getByRole('button', { name: 'Save changes' }).click();
+  await page.locator('#step-panel').getByText('Only 1 run here').waitFor();
+  await page.getByText('Race › Must pass').waitFor();
+  await way.getByRole('button', { name: 'For each' }).click();
+  await page.getByRole('button', { name: 'Save changes' }).click();
+  await page.locator('#step-panel').getByText('What should it go through?').waitFor();
+});
+
+test('a finger chooses a card, and a lane that may fail is no failure', options, async (t) => {
+  const ws = await place('Fingers');
+  const made = await ok('POST', '/tests', { workspaceId: ws, name: 'Fingers', steps: [{ together: [{ name: 'Good', request: `POST ${base}/orders`, body: { total: 1 }, checks: [{ status: 201 }] }, { name: 'Bad', request: `POST ${base}/orders`, body: { total: 1 }, checks: [{ status: 409 }] }], passes: 1 }] });
+  await ok('POST', '/test-runs', { workspaceId: ws, testIds: [made.id], wait: true });
+  const page = await open(t, `#/w/${ws}/tests/${made.id}`, { hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
+  const card = page.locator('.step-row', { hasText: 'Bad' });
+  await card.scrollIntoViewIfNeeded();
+  const box = await card.boundingBox();
+  await page.touchscreen.tap(box.x + box.width - 9, box.y + box.height / 2);
+  await becomes(() => page.getByLabel('Name of the step').inputValue(), 'Bad');
+  assert.equal(await page.getByRole('menu').count(), 0);
+  await page.locator('#outcome .badge', { hasText: 'Did not pass, which is allowed here' }).waitFor();
+  assert.equal(await page.locator('#outcome .badge.danger').count(), 0);
 });
 
 test('a step that uses what another one saves at the same time is marked', options, async (t) => {

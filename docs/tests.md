@@ -31,14 +31,14 @@ run it by hand, on a schedule, or in CI.
    to save it for a later step.
 4. Add the next step with **Add step**, or with the **+** between two of them. Drag a step
    above or below another to change the order, or to its side to run both
-   [at the same time](#at-the-same-time). **Run up to here** in the menu of a step tries only
-   the part before it.
+   [at the same time](#at-the-same-time). Without dragging, **Move…** in the menu of a step
+   shows every place it can go to. **Run up to here** tries only the part before it.
 
 ![A test with its steps as a picture on the left, two of them side by side, and what one of them does on the right](screenshots/test-editor.webp)
 
 <kbd>Ctrl</kbd> <kbd>Enter</kbd> runs the test and <kbd>Ctrl</kbd> <kbd>S</kbd> saves it. The arrow keys go
-from step to step; with <kbd>Alt</kbd> they move the chosen one: up, down, among the lanes, and with
-<kbd>Alt</kbd> <kbd>→</kbd> beside the one above it. A run of
+from step to step; with <kbd>Alt</kbd> they move the chosen one: up and down, into a loop and out of
+it, among the lanes, and with <kbd>Alt</kbd> <kbd>→</kbd> beside the one above it. A run of
 changes that are not saved says nothing about the stored test, so it does not change its
 state in the list.
 

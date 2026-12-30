@@ -12,8 +12,8 @@ All notable changes are listed here. The format follows
   races, for what arrives while a request is still running, and to save time. In a file it is
   `together`; branches of a workflow can run at the same time as well.
 - The steps of a test are a picture: cards on a line, side by side where they run together, in
-  a frame where they repeat. Add one between two others, drag them with a mouse or a finger, or
-  move them with the keyboard. After a run, bars show when each one ran.
+  a frame where they repeat. Add one between two others, and move them by dragging, by choosing
+  a place, or with the keyboard. After a run, bars show when each one ran.
 - An example for it that works without an app of your own.
 - [Workflows](docs/workflows.md): a canvas with your tests in the order they run, the
   webhooks, mocks and servers they call, and what happened in each run. Drag from one test to
