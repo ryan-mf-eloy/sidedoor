@@ -4,7 +4,7 @@ import { beforeAction, h, render } from './core/vdom.js';
 import * as api from './core/api.js';
 import { connect } from './core/live.js';
 import { parseHash } from './core/router.js';
-import { language, number, t } from './core/i18n.js';
+import { language, number, plural, t } from './core/i18n.js';
 import { anyDirty, closeDialog, copyText, describe, flushDeletes, forgetForms, isDirty, onUpdate, openDialog, set, settle, state, update } from './core/store.js';
 import { enter, go, href, loadAgents, loadApprovals, loadEndpoints, loadState, onLive, reloadEverything } from './core/data.js';
 import { button, closeMenu, confirm, dialogView, empty, icon, input, linkButton, loading, menu, note, protocolName, toasts } from './components/base.js';
@@ -56,7 +56,7 @@ function sidebar(current) {
     h('div', { class: 'nav-title' }, t('System')), h('nav', { 'aria-label': t('System') }, items.slice(at + 1).map((item) => navLink(item, current))),
     h('div', { class: 'grow' }),
     h('button', { type: 'button', class: 'nav-link', onclick: openPalette, title: t('Search') }, icon('search', { w: 18 }), h('span', { class: 'text grow' }, t('Search')), h('kbd', { class: 'text muted small' }, /Mac/.test(navigator.platform) ? '⌘K' : 'Ctrl K')),
-    h('button', { type: 'button', class: 'nav-link', onclick: openHelp, title: t('Shortcuts') }, icon('circleInfo', { w: 18 }), h('span', { class: 'text' }, t('Shortcuts'))),
+    h('button', { type: 'button', class: 'nav-link', onclick: openHelp, title: t('Shortcuts') }, icon('keyboard', { w: 18 }), h('span', { class: 'text' }, t('Shortcuts'))),
     h('button', { type: 'button', class: 'nav-link collapse', 'aria-expanded': String(!state.sidebarCollapsed), title: state.sidebarCollapsed ? t('Expand') : t('Collapse'), onclick: () => { state.sidebarCollapsed = !state.sidebarCollapsed; update(); api.post('/prefs/sidebar', { collapsed: state.sidebarCollapsed }).catch(() => {}); } }, icon(state.sidebarCollapsed ? 'chevRight' : 'chevLeft', { w: 18 }), h('span', { class: 'text' }, t('Collapse'))));
 }
 function crumbs() {
@@ -83,7 +83,7 @@ function banners() {
   return [
     ['reconnecting', 'offline'].includes(state.connection) && h('div', { key: 'offline', class: 'banner danger', role: 'alert' }, icon('warning'), h('span', { class: 'grow' }, t('No connection to Sidedoor. Trying again by itself. What you see may be out of date.')), button(t('Try now'), () => reloadEverything().then(() => set({ connection: 'online' }), () => {}), { small: true })),
     state.captureError && h('div', { key: 'capture', class: 'banner danger', role: 'alert' }, icon('warning'), h('span', { class: 'grow' }, t('A request could not be stored: {reason}', { reason: state.captureError })), linkButton(t('Open Settings'), href('settings'), { small: true }), button(t('Dismiss'), () => set({ captureError: null }), { small: true, kind: 'ghost' })),
-    waiting() > 0 && state.route.name !== 'agents' && h('div', { key: 'approvals', class: 'banner', role: 'status' }, icon('mcp'), h('span', { class: 'grow' }, t('An agent is waiting for your decision.')), linkButton(t('Review'), href('agents', { tab: waitingTab() }), { small: true })),
+    waiting() > 0 && state.route.name !== 'agents' && h('div', { key: 'approvals', class: 'banner', role: 'status' }, icon('mcp'), h('span', { class: 'grow' }, plural(waiting(), '{n} agent request is waiting for your decision.', '{n} agent requests are waiting for your decision.')), linkButton(t('Review'), href('agents', { tab: waitingTab() }), { small: true })),
   ];
 }
 function bottomNav(current) {
@@ -179,16 +179,16 @@ function openPalette() {
       ...view.endpoints.map((item) => ({ key: item.id, icon: item.type === 'mock' ? 'mock' : 'webhook', label: item.name, detail: [protocolName(item), `/${item.slug}`, ...(view.text ? (item.routes || []).map((route) => route.path).filter((path) => path.includes(view.text.trim())).slice(0, 1) : []), workspace(item)].filter(Boolean).join(' · '), run: leave(() => { location.hash = `#/w/${encodeURIComponent(item.workspaceId)}/endpoints/${encodeURIComponent(item.id)}`; }) })),
       ...NAV().filter(Boolean).map(([key, label, name, to]) => ({ key, icon: name, label, detail: t('Go to'), run: leave(() => { location.hash = to; }) })),
       { key: 'nw', icon: 'plus', label: t('New webhook'), detail: t('Create'), run: leave(() => go('new', { kind: 'webhook' })) }, { key: 'nm', icon: 'plus', label: t('New mock'), detail: t('Create'), run: leave(() => go('new', { kind: 'mock' })) }, { key: 'na', icon: 'mcp', label: t('Connect an agent'), detail: t('Create'), run: leave(() => go('agents', { tab: 'connect' })) },
-      { key: 'help', icon: 'circleInfo', label: t('Shortcuts'), detail: t('Help'), run: leave(openHelp) },
+      { key: 'help', icon: 'keyboard', label: t('Shortcuts'), detail: t('Help'), run: leave(openHelp) },
     ];
-    const hits = view.requests.map((item) => ({ key: item.id, icon: 'arrowRight', label: item.annotation || item.event || item.path, detail: `${item.method} ${item.status} · ${item.endpointName}${item.excerpt ? ` · …${item.excerpt.replace(/\s+/g, ' ').slice(0, 70)}…` : ''}`, run: leave(() => go('request', { id: item.endpointId, request: item.id })) }));
+    const hits = view.requests.map((item) => ({ key: item.id, icon: 'arrowRight', label: item.annotation || item.event || item.path, detail: `${item.method} ${item.status} · ${item.endpointName}`, run: leave(() => go('request', { id: item.endpointId, request: item.id })) }));
     const words = view.text.trim().toLowerCase().split(/\s+/);
     const found = all.filter((item) => words.every((word) => `${item.label} ${item.detail}`.toLowerCase().includes(word))).slice(0, 12).concat(hits);
     view.at = Math.max(0, Math.min(view.at, found.length - 1));
     const keys = (event) => { const step = { ArrowDown: 1, ArrowUp: -1 }[event.key]; if (step) { event.preventDefault(); view.at = (view.at + step + found.length) % (found.length || 1); update(); } else if (event.key === 'Enter' && found[view.at]) { event.preventDefault(); found[view.at].run(); } };
     return dialogView({ id, title: t('Search'), className: 'palette', body: [
       h('input', { type: 'text', class: 'input', role: 'combobox', 'aria-expanded': 'true', 'aria-controls': 'palette', 'aria-activedescendant': found[view.at] && `p-${found[view.at].key}`, 'aria-label': t('Search'), placeholder: t('Endpoint, page, action or text in a request'), value: view.text, oninput: (event) => { view.text = event.target.value; view.at = 0; search(); update(); }, onkeydown: keys }),
-      h('div', { id: 'palette', role: 'listbox', 'aria-label': t('Results') }, found.map((item, i) => h('div', { key: item.key, id: `p-${item.key}`, role: 'option', class: 'list-row palette-item', style: 'cursor:pointer', 'aria-selected': String(i === view.at), onclick: item.run }, icon(item.icon), h('span', { class: 'grow ellipsis' }, item.label), h('span', { class: 'small muted ellipsis' }, item.detail)))), !found.length && h('p', { class: 'muted small', role: 'status' }, t('Nothing found'))] });
+      h('div', { id: 'palette', role: 'listbox', 'aria-label': t('Results') }, found.map((item, i) => h('div', { key: item.key, id: `p-${item.key}`, role: 'option', class: 'list-row palette-item', style: 'cursor:pointer', 'aria-selected': String(i === view.at), onclick: item.run }, icon(item.icon), h('span', { class: 'name grow ellipsis' }, item.label), h('span', { class: 'detail small muted ellipsis' }, item.detail)))), !found.length && h('p', { class: 'muted small', role: 'status' }, t('Nothing found'))] });
   } });
 }
 function openHelp() {

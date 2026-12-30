@@ -107,6 +107,7 @@ const MIGRATIONS = {
     // Finds the scenarios of one route without reading every stored body.
     db.exec('CREATE INDEX IF NOT EXISTS idx_scenarios_route ON scenarios(endpoint_id, route_id, position)');
   },
+  11: (db) => addColumns(db, 'agent_approvals', { arguments: 'TEXT', repeatable: 'INTEGER NOT NULL DEFAULT 0' }),
 };
 const SCHEMA_VERSION = Math.max(...Object.keys(MIGRATIONS).map(Number));
 const KEPT_BACKUPS = 3;

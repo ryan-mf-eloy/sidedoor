@@ -7,11 +7,11 @@ import { go, href, loadEndpoints, loadState } from '../core/data.js';
 import { button, field, icon, input, loading, method, note, textarea } from '../components/base.js';
 
 export function mockStart(kind) {
-  return h('nav', { class: 'tabs', 'aria-label': t('How to start') }, [['mock', t('From scratch')], ['import', t('From a description')], ['pack', t('Ready-made')]].map(([id, label]) => h('a', { key: id, href: href('new', { kind: id }), 'aria-current': id === kind ? 'page' : undefined }, label)));
+  return h('nav', { class: 'tabs', 'aria-label': t('How to start') }, [['mock', t('From scratch')], ['import', t('Import a file')], ['pack', t('Ready-made servers')]].map(([id, label]) => h('a', { key: id, href: href('new', { kind: id }), 'aria-current': id === kind ? 'page' : undefined }, label)));
 }
 // A file or a pasted text ends up in the same field.
 export function fileInput(onread, accept) {
-  return h('label', { class: 'btn sm', style: 'position:relative' }, icon('download', { w: 14 }), t('Choose a file'), h('input', { type: 'file', class: 'sr-only', accept, onchange: async (event) => { const [file] = event.target.files; event.target.value = ''; if (file) onread(await file.text(), file.name); } }));
+  return h('label', { class: 'btn sm', style: 'position:relative' }, icon('upload', { w: 14 }), t('Choose a file'), h('input', { type: 'file', class: 'sr-only', accept, onchange: async (event) => { const [file] = event.target.files; event.target.value = ''; if (file) onread(await file.text(), file.name); } }));
 }
 const names = (route) => route.methods.map((name) => `${name} ${route.path}`);
 const KINDS = { openapi: 'OpenAPI', postman: 'Postman', har: 'HAR', curl: 'curl' };
@@ -36,7 +36,7 @@ export function importScreen() {
   return h('div', { class: 'page narrow' }, h('h1', {}, t('New mock')), mockStart('import'),
     h('form', { class: 'stack', onsubmit: (event) => { event.preventDefault(); if (plan) create(); else read(); } },
       field(t('Paste OpenAPI, Postman, HAR or a curl command'), textarea(value.text, (v) => { entry.plan = null; edit(entry, (f) => { f.text = v; }); }, { mono: true, rows: plan ? 5 : 14, placeholder: 'openapi: 3.0.0\npaths: …' }), { id: 'im-text', error: errors.text }),
-      h('div', { class: 'row wrap' }, fileInput(load, '.json,.yaml,.yml,.har,.txt'), !plan && h('button', { type: 'submit', class: 'btn primary', disabled: entry.saving || !value.text.trim() }, entry.saving ? t('Reading…') : t('Read')), entry.failed && !errors.text && h('span', { class: 'error', role: 'alert' }, entry.failed)),
+      h('div', { class: 'row wrap' }, fileInput(load, '.json,.yaml,.yml,.har,.txt'), !plan && h('button', { type: 'submit', class: 'btn primary', disabled: entry.saving || !value.text.trim() }, entry.saving ? t('Reading…') : t('Continue')), entry.failed && !errors.text && h('span', { class: 'error', role: 'alert' }, entry.failed)),
       plan && [
         plan.warnings.length > 0 && note('warning', h('ul', {}, plan.warnings.map((text, i) => h('li', { key: i }, t(text))))),
         h('div', { class: 'grid2' }, field(t('Name'), input(value.name, (v) => edit(entry, (f) => { f.name = v; }), { mount: (el) => el.focus() }), { id: 'im-name', error: errors.name }), field(t('Address'), input(value.slug, (v) => edit(entry, (f) => { f.slug = v; }), { mono: true }), { id: 'im-slug', error: errors.slug, hint: `${state.baseUrls.local}/${value.slug}` })),

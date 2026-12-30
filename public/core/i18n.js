@@ -28,7 +28,14 @@ export function t(text, values) {
   if (table && Object.hasOwn(table, text)) found = table[text];
   // Messages the server builds with values inside.
   else if (table) for (const [pattern, translated] of patterns) if (pattern.test(text)) { found = text.replace(pattern, translated); break; }
-  return values ? found.replace(/\{(\w+)\}/g, (all, name) => (name in values ? String(values[name]) : all)) : found;
+  if (values) found = found.replace(/\{(\w+)\}/g, (all, name) => (name in values ? String(values[name]) : all));
+  return table ? agree(found) : found;
+}
+// "1 requisição(ões) capturada(s)" becomes "1 requisição capturada", and with
+// another number "3 requisições capturadas".
+function agree(text) {
+  if (!/\((?:s|ões)\)/.test(text)) return text;
+  return text.replace(/(\d[\d.]*)((?: \p{L}+\((?:s|ões)\))+)/gu, (_all, n, words) => n + words.replace(/(\p{L}+)\((s|ões)\)/gu, (_word, stem, end) => (n === '1' ? stem : end === 's' ? `${stem}s` : `${stem.slice(0, -2)}ões`)));
 }
 
 // plural(3, '{n} request', '{n} requests')

@@ -475,11 +475,11 @@ test('an agent can be connected, decided on and stopped', options, async (t) => 
   const card = page.locator('section', { has: page.getByRole('heading', { name: 'Newcomer' }) });
   await card.getByRole('button', { name: 'The code matches, accept' }).click();
   await card.getByText('Active', { exact: true }).waitFor();
-  await page.getByRole('button', { name: 'Stop agents' }).click();
+  await page.getByRole('button', { name: 'Pause agents' }).click();
   await page.getByText('Agents are stopped.').waitFor();
   assert.equal((await api(app, 'GET', '/agents')).json.stopped, true);
   await page.getByRole('button', { name: 'Let agents work again' }).click();
-  await page.getByRole('button', { name: 'Stop agents' }).waitFor();
+  await page.getByRole('button', { name: 'Pause agents' }).waitFor();
 });
 
 const field = (page, label) => page.getByLabel(label, { exact: true });
@@ -547,9 +547,9 @@ test('a mock grows routes, conditions, failures and memory in the browser', opti
 
 test('an API description becomes a mock, and packs are one click away', options, async (t) => {
   const page = await open(t, '#/new/mock');
-  await page.getByRole('link', { name: 'From a description' }).click();
+  await page.getByRole('link', { name: 'Import a file' }).click();
   await field(page, 'Paste OpenAPI, Postman, HAR or a curl command').fill('{"a":1}');
-  await page.getByRole('button', { name: 'Read', exact: true }).click();
+  await page.getByRole('button', { name: 'Continue', exact: true }).click();
   await page.locator('[role=alert]').first().waitFor();
   const spec = JSON.stringify({ openapi: '3.0.0', info: { title: 'Library' }, paths: { '/books': { get: { responses: { 200: { description: 'ok' } } }, post: { responses: { 201: { description: 'made' } } } }, '/books/{id}': { get: { responses: { 200: { description: 'ok' } } } } } });
   await page.locator('input[type=file]').setInputFiles({ name: 'library.json', mimeType: 'application/json', buffer: Buffer.from(spec) });
@@ -577,7 +577,7 @@ test('events are sent as the provider would, once or as on a bad day', options, 
   await page.waitForFunction(() => document.getElementById('se-provider') && document.getElementById('se-provider').value === 'stripe');
   await dialog.getByRole('button', { name: 'Send', exact: true }).click();
   await dialog.getByText('Valid signature').waitFor();
-  await dialog.getByText('Many, as on a bad day').click();
+  await dialog.getByText('Simulate real deliveries').click();
   await dialog.getByRole('button', { name: 'Send', exact: true }).click();
   await dialog.getByText(/5 of 5 events were accepted/).waitFor();
   await dialog.getByText('Every wrong signature was refused').waitFor();
@@ -630,6 +630,7 @@ test('search reaches request bodies, notes are kept and searches are saved', opt
   await page.keyboard.type('ORD-77812');
   await page.getByRole('option', { name: /odd\.one/ }).click();
   await page.getByRole('heading', { name: 'odd.one', level: 1 }).waitFor();
+  await page.getByRole('button', { name: 'Add a note' }).click();
   await field(page, 'Your note').fill('Refund that arrived twice');
   await page.getByRole('button', { name: 'Save note' }).click();
   await page.getByText(/^Saved at/).waitFor();
@@ -881,6 +882,22 @@ async function tabTo(page, name) {
   }
   assert.fail(`Tab never reached ${name}`);
 }
+test('a menu covers the card it belongs to, and pages start at the same edge', options, async (t) => {
+  const hook = await webhook('covered');
+  const page = await open(t, '#/webhooks');
+  await page.locator('.endpoint-card', { hasText: '/covered' }).getByRole('button', { name: /^More actions/ }).click();
+  const item = page.getByRole('menuitem', { name: 'Edit name and address' });
+  assert.ok(await item.evaluate((el) => { const box = el.getBoundingClientRect(); return [0.2, 0.5, 0.9].every((x) => el.contains(document.elementFromPoint(box.left + box.width * x, box.top + box.height / 2))); }));
+  await page.keyboard.press('Escape');
+  const edges = [];
+  for (const hash of ['#/', '#/webhooks', '#/new/mock', '#/settings', '#/agents', `#/endpoints/${hook.id}/traffic`, `#/endpoints/${hook.id}/settings`]) {
+    await page.evaluate((to) => { location.hash = to; }, hash);
+    await page.waitForTimeout(150);
+    edges.push(Math.round((await page.locator('main h1').first().boundingBox()).x));
+  }
+  assert.equal(new Set(edges).size, 1, String(edges));
+});
+
 test('approving an agent works with the keyboard alone', options, async (t) => {
   const { json: { agent } } = await api(app, 'POST', '/agents', { name: 'Keys', client: 'zed', preset: 'ask' });
   const request = app.ctx.agents.requestApproval(agent, 'delete_endpoint', { n: 'keys' }, { title: 'Delete Orders', summary: 'x', effects: [], destination: null });
@@ -910,7 +927,7 @@ test('importing a document works with the keyboard alone', options, async (t) =>
   const page = await open(t, '#/new/import');
   await tabTo(page, 'Paste OpenAPI, Postman, HAR or a curl command');
   await page.keyboard.insertText('openapi: 3.0.0\ninfo: { title: Typed API }\npaths:\n  /one: { get: { responses: { 200: { description: ok } } } }\n  /two: { get: { responses: { 200: { description: ok } } } }\n');
-  await tabTo(page, 'Read');
+  await tabTo(page, 'Continue');
   await page.keyboard.press('Enter');
   await page.getByText('OpenAPI: 2 routes').waitFor();
   await tabTo(page, /\/two/);
@@ -990,7 +1007,7 @@ test('dialogs can be read and named as well, in both themes and on a phone', opt
   const dialogs = [
     [at('/traffic'), async (page) => { await more(page); await page.getByRole('menuitem', { name: 'Edit name and address' }).click(); }],
     [at('/traffic'), async (page) => { await more(page); await page.getByRole('menuitem', { name: 'Clear history…' }).click(); }],
-    [at('/traffic'), async (page) => { await page.getByRole('button', { name: 'Send an event' }).click(); await page.locator('#se-provider').waitFor(); await page.getByText('Many, as on a bad day').click(); await page.locator('dialog .btn.primary').click(); await page.getByText('Every send, in order').click(); }],
+    [at('/traffic'), async (page) => { await page.getByRole('button', { name: 'Send an event' }).click(); await page.locator('#se-provider').waitFor(); await page.getByText('Simulate real deliveries').click(); await page.locator('dialog .btn.primary').click(); await page.getByText('Every send, in order').click(); }],
     [at('behavior?route='), async (page) => { await page.getByRole('button', { name: 'Add route' }).click(); }],
     [at('behavior?route='), async (page) => { await page.getByRole('button', { name: 'Remembered values' }).click(); }],
     [at('behavior?route='), async (page) => { await page.getByRole('button', { name: 'Add callback' }).click(); await page.getByRole('switch', { name: 'Send credentials' }).click(); await page.getByRole('switch', { name: 'Sign the body' }).click(); await page.getByText('Preview with sample values').click(); }],

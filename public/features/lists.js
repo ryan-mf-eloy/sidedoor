@@ -68,13 +68,14 @@ export function dashboard() {
   const { counts, overview, activity, endpoints } = state;
   const stat = (label, value, to) => h('a', { class: 'card card-link', href: to }, h('div', { class: 'muted small' }, label), h('div', { class: 'stat' }, number(value || 0)));
   return h('div', { class: 'page' },
-    h('div', { class: 'page-head' }, h('h1', { class: 'grow' }, t('Dashboard')), linkButton(t('New webhook'), href('new', { kind: 'webhook' }), { icon: 'plus' }), linkButton(t('New mock'), href('new', { kind: 'mock' }), { kind: 'primary', icon: 'plus' })),
+    h('div', { class: 'page-head' }, h('h1', { class: 'grow' }, t('Dashboard')), endpoints.length > 0 && [linkButton(t('New webhook'), href('new', { kind: 'webhook' }), { icon: 'plus' }), linkButton(t('New mock'), href('new', { kind: 'mock' }), { icon: 'plus' })]),
     (!endpoints.length || !activity.length) && onboarding(),
-    h('div', { class: 'grid3' }, stat(t('Webhooks'), counts.webhooks, href('webhooks')), stat(t('Mock servers'), counts.mocks, href('mocks')), stat(t('Requests stored'), counts.totalRequests, href('settings'))),
-    overview && h('section', { class: 'card stack' },
+    endpoints.length > 0 && h('div', { class: 'grid3' }, stat(t('Webhooks'), counts.webhooks, href('webhooks')), stat(t('Mock servers'), counts.mocks, href('mocks')), stat(t('Requests stored'), counts.totalRequests, href('settings'))),
+    overview && (overview.total > 0 || activity.length > 0) && h('section', { class: 'card stack' },
       h('div', { class: 'row wrap' }, h('h2', { class: 'grow' }, t('Traffic')), segmented(t('Period'), state.overviewPeriod, [['24h', '24h'], ['7d', t('7 days')], ['30d', t('30 days')]], (period) => { state.overviewPeriod = period; loadDashboard(); update(); })),
       chart(overview.series, overview.period),
-      h('div', { class: 'row wrap small' }, h('span', { class: 'strong' }, plural(overview.total, '{n} request', '{n} requests')), badge(`2xx ${number(overview.statusBreakdown.ok)}`, 'success'), badge(`4xx ${number(overview.statusBreakdown.clientError)}`, 'warning'), badge(`5xx ${number(overview.statusBreakdown.serverError)}`, 'danger'))),
+      h('div', { class: 'chart-axis small muted', 'aria-hidden': 'true' }, h('span', {}, { '24h': t('24 hours ago'), '7d': t('7 days ago'), '30d': t('30 days ago') }[overview.period]), h('span', {}, t('now'))),
+      h('div', { class: 'row wrap small' }, h('span', { class: 'strong' }, plural(overview.total, '{n} request', '{n} requests')), badge(`2xx ${number(overview.statusBreakdown.ok)}`, 'success'), badge(`4xx ${number(overview.statusBreakdown.clientError)}`, overview.statusBreakdown.clientError ? 'warning' : ''), badge(`5xx ${number(overview.statusBreakdown.serverError)}`, overview.statusBreakdown.serverError ? 'danger' : ''))),
     activity.length > 0 && h('section', { class: 'stack tight' }, h('h2', {}, t('Latest requests')),
       h('div', { class: 'card flush' }, activity.map((item) => h('a', { key: item.id, class: 'list-row', href: href('request', { id: item.endpointId, request: item.id }, { from: 'dashboard' }) },
         method(item.method), h('span', { class: 'grow ellipsis' }, item.event || item.path), h('span', { class: 'muted small ellipsis wide-only', style: 'max-width:28%' }, item.epName), outcome(item), status(item.status), h('span', { class: 'muted small nowrap wide-only' }, relative(item.receivedAt)))))));
@@ -128,7 +129,7 @@ function endpointCard(endpoint) {
     h('div', { class: 'row wrap' },
       endpoint.type === 'mock' && badge(protocolName(endpoint)),
       endpoint.type === 'mock' && endpoint.protocol === 'http' && badge(endpoint.routes && endpoint.routes.length ? plural(endpoint.routes.length + 1, '{n} route', '{n} routes') : `${endpoint.method} ${endpoint.path}`),
-      endpoint.config.auth.enabled && badge(t('Authentication'), 'success'), endpoint.signed && badge(t('Signed · {provider}', { provider: (PROVIDERS.find(([id]) => id === endpoint.provider) || [0, endpoint.provider])[1] }), 'success'),
+      endpoint.config.auth.enabled && badge(t('Authentication'), 'success'), endpoint.signed && badge(t('Signed · {provider}', { provider: t((PROVIDERS.find(([id]) => id === endpoint.provider) || [0, endpoint.provider])[1]) }), 'success'),
       endpoint.forwardTarget && badge(t('Forwards'), 'info')),
     h('div', { class: 'small muted' }, endpoint.requestCount ? `${plural(endpoint.requestCount, '{n} request', '{n} requests')} · ${relative(endpoint.lastActivity)}` : endpoint.lastActivity ? relative(endpoint.lastActivity) : t('No traffic yet')));
 }
@@ -201,11 +202,13 @@ export function createScreen() {
       field(t('Address'), input(value.touched ? value.slug : slug, (v) => edit(entry, (f) => { f.slug = v; f.touched = true; }), { mono: true, onblur: () => edit(entry, (f) => { if (f.touched) f.slug = slugify(f.slug); }) }), { error: errors.slug, hint: address }),
       mock && http && [
         h('div', { class: 'grid2' }, field(t('Method'), select(value.method, ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS', 'QUERY'], change('method'))), field(t('Path'), input(value.path, change('path'), { mono: true }), { error: errors.path, hint: t('Use :name for a part that changes. It is available as params.name.') })),
-        field(t('Path matches'), select(value.pathMode, [['exact', t('Exactly this path')], ['prefix', t('This path and everything below it')]], change('pathMode'))),
-        h('div', { class: 'grid2' }, field(t('Status'), input(value.status, change('status'), { type: 'number', min: 200, max: 599 }), { error: errors.status }), field(t('Authentication'), select(value.auth, [['none', t('None')], ['bearer', 'Bearer'], ['apikey', 'API key'], ['basic', 'Basic']], change('auth')))),
-        ['bearer', 'apikey'].includes(value.auth) && field(t('Token callers must send'), input(value.authToken, change('authToken'), { mono: true })),
-        value.auth === 'basic' && h('div', { class: 'grid2' }, field(t('User'), input(value.authUser, change('authUser'))), field(t('Password'), input(value.authPass, change('authPass')))),
+        field(t('Status'), input(value.status, change('status'), { type: 'number', min: 200, max: 599 }), { error: errors.status }),
         h('div', { class: 'field' }, h('span', { class: 'label' }, t('Response body')), codeEditor(value.body, change('body'), { label: t('Response body') }), errors.body && h('div', { class: 'error', role: 'alert' }, t(errors.body))),
+        h('details', { open: value.auth !== 'none' || value.pathMode !== 'exact' }, h('summary', {}, t('Authentication and path options')), h('div', { class: 'stack', style: 'margin-top:12px' },
+          h('div', { class: 'grid2' }, field(t('Authentication'), select(value.auth, [['none', t('None')], ['bearer', 'Bearer'], ['apikey', 'API key'], ['basic', 'Basic']], change('auth'))),
+            field(t('Path matches'), select(value.pathMode, [['exact', t('Exactly this path')], ['prefix', t('This path and everything below it')]], change('pathMode')))),
+          ['bearer', 'apikey'].includes(value.auth) && field(t('Token callers must send'), input(value.authToken, change('authToken'), { mono: true })),
+          value.auth === 'basic' && h('div', { class: 'grid2' }, field(t('User'), input(value.authUser, change('authUser'))), field(t('Password'), input(value.authPass, change('authPass')))))),
       ],
       mock && value.protocol === 'graphql' && h('div', { class: 'field' }, h('span', { class: 'label' }, t('Schema')), codeEditor(value.sdl, (v, editor) => { change('sdl')(v); sdlCheck(v, editor); }, { language: 'graphql', rows: 9, label: t('Schema'), onready: (editor) => sdlCheck(editor.value, editor) }), errors.sdl && h('div', { class: 'error', role: 'alert' }, errors.sdl)),
       !mock && [

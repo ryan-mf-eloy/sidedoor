@@ -109,6 +109,14 @@ test('copying as code keeps the body and leaves secrets out', () => {
   }
 });
 
+test('words in Portuguese agree with their number', (t_) => {
+  setLanguage('pt-BR');
+  t_.after(() => setLanguage('en'));
+  assert.equal(t('Delete Hook and 1 captured request'), 'Excluir Hook e 1 requisição capturada');
+  assert.equal(t('Delete Hook and 3 captured requests'), 'Excluir Hook e 3 requisições capturadas');
+  assert.equal(t('Applied: {created} new, {updated} changed', { created: 1, updated: 2 }), 'Aplicado: 1 novo, 2 alterados');
+});
+
 test('names become the same address as on the server', () => {
   assert.equal(slugify('Pagar.me Produção'), 'pagar-me-producao');
 });
@@ -178,7 +186,7 @@ test('template variables and approvals are explained in Portuguese too', () => {
   for (const context of ['event', 'mockResponse']) for (const item of templateSuggestions(context)) for (const text of [item.label, item.description, item.group, item.dynamicLabel, item.dynamicKind]) if (text) assert.ok(Object.hasOwn(ptBR, text), text);
   setLanguage('pt-BR');
   assert.equal(t('Turn off authentication and signature checks on Loja'), 'Desligar a autenticação e a verificação de assinaturas em Loja');
-  assert.equal(t('Delete Orders and 12 captured requests'), 'Excluir Orders e 12 requisição(ões) capturada(s)');
+  assert.equal(t('Delete Orders and 12 captured requests'), 'Excluir Orders e 12 requisições capturadas');
   assert.equal(t('something nobody translated'), 'something nobody translated');
   setLanguage('en');
 });

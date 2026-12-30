@@ -31,7 +31,7 @@ export function endpointTabs(endpoint) {
     ['overview', t('Overview')],
     !(isWebhook(endpoint) && endpoint.protocol !== 'http') && ['behavior', t('Behavior')],
     ['traffic', t('Traffic')],
-    isHttpMock(endpoint) && ['deliveries', t('Deliveries')],
+    isHttpMock(endpoint) && ['deliveries', t('Callbacks')],
     ['settings', t('Settings')],
   ].filter(Boolean);
 }
@@ -50,7 +50,7 @@ export function endpointScreen(endpoint) {
   const head = [
     h('div', { class: 'page-head', key: 'head' },
       h('div', { class: 'grow row wrap' }, h('h1', {}, endpoint.name), badge(protocolName(endpoint)), endpoint.signed && badge(t('Signed'), 'success'), endpoint.config.auth.enabled && badge(t('Authentication'), 'success')),
-      testable && button(endpoint.protocol === 'http' ? (isWebhook(endpoint) ? t('Send an event') : t('Call it')) : t('Test'), () => runTest(endpoint), { kind: 'primary', icon: 'play' }),
+      testable && button(endpoint.protocol === 'http' ? (isWebhook(endpoint) ? t('Send an event') : t('Call it')) : t('Try it'), () => runTest(endpoint), { kind: 'primary', icon: 'play' }),
       endpointMenu(endpoint, http ? [
         !isHttpMock(endpoint) && endpoint.protocol === 'http' && { label: endpoint.failNext ? t('Cancel the ordered failures') : t('Make the next call fail'), icon: 'warning', run: () => mutate(() => patchOpen(endpoint, { failNext: endpoint.failNext ? 0 : 1 })) },
         { label: t('Download history'), icon: 'download', run: () => mutate(() => api.download(`${base(endpoint)}/requests/export`, `${endpoint.slug}.json`)) },
@@ -79,7 +79,7 @@ export function authReady(auth) {
 }
 function routeSummary(endpoint) {
   const routes = routesOf(endpoint).filter((route) => route.enabled);
-  return h('div', { class: 'card inset flush' }, routes.slice(0, 8).map((route) => h('a', { key: route.id || 'first', class: 'list-row', href: href('endpoint', { id: endpoint.id, tab: 'behavior' }, { route: route.id }) }, h('span', { class: 'mono strong', style: 'min-width:70px' }, route.methods.join(' ')), h('code', { class: 'grow break' }, `/${endpoint.slug}${route.path === '/' ? '' : route.path}`), h('span', { class: 'small muted ellipsis' }, (route.scenarios.find((item) => item.active) || route.scenarios[0] || {}).name || ''))), routes.length > 8 && h('a', { class: 'list-row link', href: href('endpoint', { id: endpoint.id, tab: 'behavior' }) }, t('And {n} more', { n: routes.length - 8 })));
+  return h('div', { class: 'card inset flush' }, routes.slice(0, 8).map((route) => h('a', { key: route.id || 'first', class: 'list-row', href: href('endpoint', { id: endpoint.id, tab: 'behavior' }, { route: route.id }) }, h('span', { class: 'mono strong', style: 'min-width:70px' }, route.methods.join(' ')), h('code', { class: 'grow break' }, `/${endpoint.slug}${route.path === '/' ? '' : route.path}`), h('span', { class: 'small muted ellipsis' }, route.name || plural(route.scenarios.length, '{n} response', '{n} responses')))), routes.length > 8 && h('a', { class: 'list-row link', href: href('endpoint', { id: endpoint.id, tab: 'behavior' }) }, t('And {n} more', { n: routes.length - 8 })));
 }
 function overview(endpoint) {
   const { urls, config } = endpoint;
@@ -101,7 +101,7 @@ function overview(endpoint) {
       fact(t('Traffic'), endpoint.requestCount ? `${plural(endpoint.requestCount, '{n} request', '{n} requests')} · ${relative(endpoint.lastActivity)}` : t('No traffic yet'), href('endpoint', { id: endpoint.id, tab: 'traffic' })),
       isWebhook(endpoint) && endpoint.protocol === 'http' && fact(t('Forward to'), endpoint.forwardTarget || t('Nowhere, only captured'), href('endpoint', { id: endpoint.id, tab: 'behavior' })),
       fact(t('Authentication'), config.auth.enabled ? { bearer: 'Bearer', apikey: 'API key', basic: 'Basic', none: t('None') }[config.auth.method] : t('None'), settingsLink),
-      (isWebhook(endpoint) || endpoint.protocol === 'graphql' || config.hmac.enabled) && fact(t('Signature'), config.hmac.enabled ? (PROVIDERS.find(([id]) => id === config.hmac.provider) || [0, 'Custom'])[1] : t('Not verified'), settingsLink),
+      (isWebhook(endpoint) || endpoint.protocol === 'graphql' || config.hmac.enabled) && fact(t('Signature'), config.hmac.enabled ? t((PROVIDERS.find(([id]) => id === config.hmac.provider) || [0, 'Custom'])[1]) : t('Not verified'), settingsLink),
       fact(t('Rate limit'), config.rate.enabled ? t('{n} per {window}', { n: number(config.rate.limit), window: t(config.rate.window) }) : t('None'), settingsLink)),
   ];
 }

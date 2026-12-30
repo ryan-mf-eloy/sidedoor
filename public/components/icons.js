@@ -32,6 +32,8 @@ export const icons = {
   compare: (o = {}) => svg('<path d="M9 3v18M4 8h5M4 14h5M20 8h-5M20 14h-5M15 3v18"/>', { sw: 1.8, ...o }),
   download: (o = {}) => svg('<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/>', { sw: 1.8, ...o }),
   x: (o = {}) => svg('<path d="M18 6 6 18M6 6l12 12"/>', { sw: 1.9, ...o }),
+  keyboard: (o = {}) => svg('<rect x="2" y="5" width="20" height="14" rx="2"/><path d="M6 9h.01M10 9h.01M14 9h.01M18 9h.01M6 13h.01M18 13h.01M9 15.5h6"/>', { sw: 1.8, ...o }),
+  upload: (o = {}) => svg('<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 8l5-5 5 5M12 3v12"/>', { sw: 1.8, ...o }),
   circleInfo: (o = {}) => svg('<circle cx="12" cy="12" r="10"/><path d="M12 8v4M12 16h.01"/>', { sw: 2, ...o }),
   collapse: (o = {}) => svg('<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/>', o),
   arrowRight: (o = {}) => svg('<path d="M5 12h14M13 6l6 6-6 6"/>', { sw: 1.8, ...o }),

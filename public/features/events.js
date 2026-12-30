@@ -44,7 +44,7 @@ export function openSendEvent(endpoint) {
     return dialogView({
       id, size: 'wide', title: mock ? t('Call {name}', { name: endpoint.name }) : t('Send an event to {name}', { name: endpoint.name }),
       body: h('form', { class: 'stack', onsubmit: (event) => { event.preventDefault(); send(); } },
-        !mock && segmented(t('How'), value.mode, [['one', t('One event')], ['many', t('Many, as on a bad day')]], change('mode')),
+        !mock && segmented(t('How'), value.mode, [['one', t('One event')], ['many', t('Simulate real deliveries')]], change('mode')),
         mock ? h('div', { class: 'row top wrap' }, h('div', { style: 'width:130px' }, field(t('Method'), select(value.method, ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS', 'QUERY'], change('method')), { id: 'se-method' })), h('div', { style: 'flex:1 1 220px' }, field(t('Path'), input(value.path, change('path'), { mono: true, list: 'mock-paths' }), { id: 'se-path', error: errors.path })), h('datalist', { id: 'mock-paths' }, routesOf(endpoint).map((route) => h('option', { key: route.id || 'first', value: route.path }))))
           : h('div', { class: 'grid2' }, field(t('Provider'), select(value.provider, [['', t('Plain test')], ...catalog.map((item) => [item.id, item.name])], (v) => { entry.touched = true; edit(entry, () => choose(entry, v)); }), { id: 'se-provider' }),
             provider && field(t('Event'), select(value.type, provider.events.map((item) => item.type), (type) => edit(entry, (f) => { f.type = type; f.body = provider.events.find((item) => item.type === type).body; })), { id: 'se-type', hint: h('a', { class: 'link', href: provider.docs, target: '_blank', rel: 'noreferrer' }, t('Documentation')) })),
@@ -60,13 +60,13 @@ export function openSendEvent(endpoint) {
   } });
 }
 function sentView(result) {
-  return h('div', { class: 'stack tight', role: 'status' },
+  return h('div', { class: 'stack tight', role: 'status', key: `sent-${result.requestId || result.durationMs}`, mount: (el) => el.scrollIntoView({ block: 'nearest' }) },
     result.ok ? h('div', { class: 'row wrap' }, t('Answered'), status(result.status), h('span', { class: 'muted' }, duration(result.durationMs)), result.outcome && outcome(result), result.signature === 'valid' && badge(t('Valid signature'), 'success')) : note('danger', result.error || t('No answer')),
     result.body && code(result.body, { short: true, id: 'sent' }));
 }
 function reportView(report) {
   const line = (good, text) => h('li', { class: 'row' }, badge(good ? '✓' : '!', good ? 'success' : 'warning'), text);
-  return h('div', { class: 'card inset stack', role: 'status' },
+  return h('div', { class: 'card inset stack', role: 'status', key: `report-${report.sends}-${report.slowestMs}`, mount: (el) => el.scrollIntoView({ block: 'nearest' }) },
     h('ul', { class: 'stack tight' },
       line(report.delivered === report.events, t('{delivered} of {events} events were accepted, in {sends} sends', { delivered: number(report.delivered), events: number(report.events), sends: number(report.sends) })),
       report.retried > 0 && line(true, plural(report.retried, '{n} send was a retry', '{n} sends were retries')),

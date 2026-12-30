@@ -164,6 +164,8 @@ test('sensitive actions wait for the person, once, for exactly what was shown', 
   assert.equal((await call('set_public_exposure', { enabled: false })).active, false);
 
   const removal = await call('delete_endpoint', { endpointId: extra.id });
+  // A standing permission is not offered where it would not apply.
+  assert.equal((await api(app, 'GET', '/approvals?status=pending')).json[0].repeatable, false);
   await decideAs(app, removal.approvalId, 'deny');
   assert.equal((await call('delete_endpoint', { endpointId: extra.id })).code, 'denied_by_user');
   assert.equal((await api(app, 'GET', `/endpoints/${hook.id}`)).status, 200);

@@ -5,7 +5,7 @@ import { number, plural, t } from '../core/i18n.js';
 import { edit, form, isDirty, mutate, openDialog, removeWithUndo, state, submit, toast, update, visible } from '../core/store.js';
 import { go, loadEndpoint, loadRuns, openRun, replaceQuery } from '../core/data.js';
 import { behaviorDraft, behaviorForApi, eventDraft, eventForApi, headersFromText, headersToText, numeric, previewTemplate } from '../core/drafts.js';
-import { badge, button, code, codeEditor, confirm, dialogView, field, input, method, miniToggle, moreMenu, note, saveBar, select, templateInput, templateSuggestions, textarea, toggle } from '../components/base.js';
+import { badge, button, code, codeEditor, confirm, dialogView, field, input, method, miniToggle, moreMenu, note, saveBar, select, templateInput, templateSuggestions, textarea, toggle, status as statusMark } from '../components/base.js';
 import { PROVIDERS } from './lists.js';
 import { credentials } from './endpoint.js';
 
@@ -126,8 +126,8 @@ function responses(endpoint, route) {
   return h('section', { class: 'card stack' },
     h('div', { class: 'row wrap' }, h('div', { class: 'grow' }, h('h3', {}, t('Responses')), h('p', { class: 'small muted' }, sequence ? t('Each call gets the next response.') : random ? t('Each call gets one of them, more often the heavier ones.') : t('The active response answers unless a rule below picks another.'))), button(t('Add response'), () => add(), { small: true, icon: 'plus' })),
     list.length > 0 && h('div', { class: 'card inset flush' }, list.map((item) => h('button', { key: item.id, type: 'button', class: 'list-row', 'aria-current': chosen && item.id === chosen.id ? 'true' : undefined, onclick: () => choose(item.id) },
-      h('span', { class: `mono strong ${item.status < 400 ? 't-success' : 't-danger'}` }, item.status), h('span', { class: 'grow ellipsis' }, item.name),
-      item.behavior && item.behavior.fault && badge(t(FAULTS[item.behavior.fault]), 'warning'), item.behavior && item.behavior.stream && badge(t('Stream'), 'info'), item.delay > 0 && h('span', { class: 'small muted' }, `${number(item.delay)} ms`), !sequence && !random && item.active && badge(t('Active'), 'success'), isDirty(state.forms[formKey(endpoint, route, `scenario-${item.id}`)]) && badge(t('Unsaved'), 'warning')))),
+      statusMark(item.status), h('span', { class: 'grow ellipsis' }, item.name),
+      item.behavior && item.behavior.fault && badge(t(FAULTS[item.behavior.fault]), 'warning'), item.behavior && item.behavior.stream && badge(t('Stream'), 'info'), item.delay > 0 && h('span', { class: 'small muted' }, `${number(item.delay)} ms`), !sequence && !random && item.active && badge(t('Active response'), 'success'), isDirty(state.forms[formKey(endpoint, route, `scenario-${item.id}`)]) && badge(t('Unsaved'), 'warning')))),
     chosen ? h('div', { key: chosen.id, class: 'stack' }, scenarioEditor(endpoint, route, chosen, list, add), callbacks(endpoint, chosen)) : h('p', { class: 'small muted' }, t('No responses')));
 }
 const FAULTS = { close: 'Close without answering', reset: 'Reset the connection', truncate: 'Cut the answer in half', hang: 'Never answer', slow: 'Send very slowly', 'invalid-json': 'Send broken JSON' };

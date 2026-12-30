@@ -14,7 +14,7 @@ export function sessions(endpoint) {
   const list = state.sessions;
   const chosen = state.session;
   const live = list.filter((item) => item.state === 'connected').length;
-  if (!list.length) return empty(t('Waiting for the first connection'), endpoint.type === 'mock' ? t('Connect a client to the address in Overview, or press Test.') : t('Connect a client to the address in Overview.'));
+  if (!list.length) return empty(t('Waiting for the first connection'), endpoint.type === 'mock' ? t('Connect a client to the address in Overview, or press Try it.') : t('Connect a client to the address in Overview.'));
   const ended = list.length - live;
   const clear = (disconnect) => confirm({
     title: disconnect ? t('Disconnect everyone and clear?') : t('Clear the ended sessions?'), danger: true, action: disconnect ? t('Disconnect and clear') : t('Clear {n}', { n: number(ended) }),
@@ -79,6 +79,7 @@ function scriptCard(endpoint, script, index, total) {
       h('div', { class: 'stack tight' }, h('h3', {}, t('When a client connects')), actionList(entry, entry.value.connectActions, endpoint.protocol, `sc-${script.id}`)),
       saveBar(entry, save)),
     steps.map((step, i) => stepCard(endpoint, script, step, i, steps.length)),
+    !script.steps.length && h('p', { class: 'small muted' }, t('A step is a message you expect from the client and what the mock answers to it.')),
     h('div', {}, button(t('Add step'), addStep, { icon: 'plus' })));
 }
 function stepCard(endpoint, script, step, index, total) {

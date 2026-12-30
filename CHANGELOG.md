@@ -36,6 +36,8 @@ All notable changes are listed here. The format follows
 - Socket.IO acknowledgement payloads and abrupt disconnects in scripts.
 
 ### Changed
+- Approvals show what would happen apart from what the agent sent, and offer a
+  15-minute permission only where one applies.
 - Requests are stored before they are answered.
 - Forwarding appends the path and query of the original request.
 - Credentials are write-only in API responses; `GET /endpoints/:id/secrets`

@@ -2,7 +2,7 @@
 import { h, memo } from '../core/vdom.js';
 import * as api from '../core/api.js';
 import { bytes, clock, day, duration, language, number, plural, relative, stamp, t } from '../core/i18n.js';
-import { closeDialog, copyText, edit, form, mutate, openDialog, set, state, submit, throttle, toast, update } from '../core/store.js';
+import { isDirty, closeDialog, copyText, edit, form, mutate, openDialog, set, state, submit, throttle, toast, update } from '../core/store.js';
 import { go, href, loadFeed, openRequest, openSession, replaceQuery, showPreview } from '../core/data.js';
 import { button, code, confirm, copyButton, copyIcon, dialogView, empty, field, icon, input, linkButton, loading, menu, method, moreMenu, note, outcome, OUTCOME_LIST, saveBar, select, status, textarea } from '../components/base.js';
 import { sampleCurl } from './lists.js';
@@ -329,6 +329,8 @@ function responseView(request) {
 function annotation(request) {
   const key = `note-${request.id}`;
   const entry = form(key, { annotation: request.annotation || '' });
+  // The content matters more than an empty box, so the note opens on demand.
+  if (!request.annotation && !isDirty(entry) && state.busy.note !== request.id) return h('div', {}, button(t('Add a note'), () => { state.busy.note = request.id; update(); requestAnimationFrame(() => { const el = document.getElementById('rq-note'); if (el) el.focus(); }); }, { small: true, icon: 'edit' }));
   const save = () => submit(entry, async (value) => { const fresh = await api.patch(`/requests/${request.id}`, value); state.request = fresh; return { annotation: fresh.annotation || '' }; });
   return h('form', { class: 'stack tight', onsubmit: (event) => { event.preventDefault(); save(); } }, field(t('Your note'), textarea(entry.value.annotation, (v) => edit(entry, (f) => { f.annotation = v; }), { rows: 2, style: 'min-height:58px', placeholder: t('What is special about this request?') }), { id: 'rq-note' }), saveBar(entry, save, { label: t('Save note') }));
 }

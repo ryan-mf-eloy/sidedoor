@@ -236,7 +236,7 @@ function withArguments(details, args) {
     const text = visible(typeof value === 'string' ? value : JSON.stringify(value));
     return `${name}: ${text.length > 600 ? `${text.slice(0, 600)}… (${text.length} characters)` : text}`;
   });
-  return { ...details, effects: [...(details.effects || []), ...lines] };
+  return { ...details, arguments: lines };
 }
 
 function describe(tool, args) {

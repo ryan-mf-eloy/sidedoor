@@ -121,7 +121,7 @@ test('protection is not weakened under another name, and every argument is shown
   const forward = await call('update_endpoint', { endpointId: hook.id, forwardTarget: 'https://partner.example/', slug: 'renamed', rate: { enabled: false } });
   const list = await ok(app, 'GET', '/approvals?status=pending');
   assert.ok(list.some((a) => /authentication and signature checks/.test(a.summary)));
-  const shown = list.find((a) => a.id === forward.approvalId).effects.join('\n');
+  const shown = list.find((a) => a.id === forward.approvalId).arguments.join('\n');
   assert.match(shown, /slug: renamed/);
   assert.match(shown, /rate: \{"enabled":false\}/);
 });

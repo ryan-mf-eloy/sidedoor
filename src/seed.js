@@ -77,12 +77,12 @@ function seedMock(wsId, projectId, def, scenarios, rules, reqCount) {
     store.addMatchRule(id, { when: r.when, key: r.key, op: r.op, value: r.value, then: thenSc ? thenSc.id : null });
   }
   const now = Date.now();
-  for (let i = 0; i < reqCount; i++) {
+  for (let i = reqCount - 1; i >= 0; i--) { // oldest first, like real traffic
     const sc = scObjs[i % 5 === 0 && scObjs.length > 1 ? 1 : 0];
     const body = def.method === 'GET' ? null : JSON.stringify({ amount: [1990, 4990, 12900, 25000, 8990][i % 5], currency: 'brl', source: 'tok_' + rid(8), description: 'Order #' + (10230 + i) });
     store.insertRequest({
       endpointId: id, method: def.method, path: def.path, status: sc.status, ip: '191.' + (180 + (i * 7) % 40) + '.' + (10 + (i * 13) % 200) + '.' + (20 + (i * 3) % 180),
-      size: (body ? body.length : 0) + 412, receivedAt: now - i * 260000, eventLabel: sc.name, scenarioId: sc.id, contentType: 'application/json',
+      size: (body ? body.length : 0) + 412, receivedAt: now - 1800000 - i * 260000, eventLabel: sc.name, scenarioId: sc.id, contentType: 'application/json',
       headers: def.method === 'GET' ? { Authorization: 'Bearer usr_tok_' + rid(8), Accept: 'application/json' } : { 'Content-Type': 'application/json', Authorization: 'Bearer sk_live_' + rid(6) + '...', 'Idempotency-Key': 'idem_' + rid(10) },
       query: {}, body, responseStatus: sc.status, responseHeaders: sc.headers || { 'Content-Type': 'application/json' },
       responseBody: typeof sc.body === 'string' ? sc.body : JSON.stringify(sc.body, null, 2), outcome: 'mock',

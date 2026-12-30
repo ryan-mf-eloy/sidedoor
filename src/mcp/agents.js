@@ -130,7 +130,7 @@ export class Agents {
     const open = row.status === 'pending' || row.status === 'approved';
     return {
       id: row.id, agentId: row.agent_id, agentName: row.agent_name, tool: row.tool, title: row.title, summary: row.summary,
-      effects: safeParse(row.effects, []), destination: row.destination, readRequests: safeParse(row.read_requests, []),
+      effects: safeParse(row.effects, []), arguments: safeParse(row.arguments, []) || [], repeatable: !!row.repeatable, destination: row.destination, readRequests: safeParse(row.read_requests, []),
       createdAt: row.created_at, expiresAt: row.expires_at, status: open && row.expires_at < Date.now() ? 'expired' : row.status,
     };
   }
@@ -150,8 +150,8 @@ export class Agents {
     const found = this.db.prepare("SELECT id, status, decided_at, expires_at FROM agent_approvals WHERE key=? AND status IN ('pending','approved','denied') ORDER BY created_at DESC LIMIT 1").get(key);
     if (found && (found.status === 'denied' ? now - found.decided_at < DENIAL_TTL : found.expires_at >= now)) return this.getApproval(found.id);
     const approvalId = id('ap');
-    this.db.prepare('INSERT INTO agent_approvals(id,agent_id,tool,key,title,summary,effects,destination,read_requests,status,created_at,expires_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)')
-      .run(approvalId, agent.id, tool, key, details.title, details.summary, JSON.stringify(details.effects || []), details.destination || null, JSON.stringify(this.recentReads(agent.id)), 'pending', now, now + APPROVAL_TTL);
+    this.db.prepare('INSERT INTO agent_approvals(id,agent_id,tool,key,title,summary,effects,destination,read_requests,status,created_at,expires_at,arguments,repeatable) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
+      .run(approvalId, agent.id, tool, key, details.title, details.summary, JSON.stringify(details.effects || []), details.destination || null, JSON.stringify(this.recentReads(agent.id)), 'pending', now, now + APPROVAL_TTL, JSON.stringify(details.arguments || []), details.always ? 0 : 1);
     this.announce('approval', 'created', approvalId);
     return this.getApproval(approvalId);
   }
@@ -161,7 +161,7 @@ export class Agents {
     const changed = this.db.prepare("UPDATE agent_approvals SET status=?, decided_at=? WHERE id=? AND status='pending' AND expires_at>=?").run(status, Date.now(), approvalId, Date.now()).changes;
     if (!changed) return null;
     const approval = this.getApproval(approvalId);
-    if (decision === 'approve_type') this.grants.set(`${approval.agentId}|${approval.tool}`, Date.now() + GRANT_TTL);
+    if (decision === 'approve_type' && approval.repeatable) this.grants.set(`${approval.agentId}|${approval.tool}`, Date.now() + GRANT_TTL);
     this.announce('approval', 'updated', approvalId);
     return approval;
   }
