@@ -1,7 +1,7 @@
 {
   "name": "sidegate",
-  "version": "1.0.0",
-  "description": "Webhook inspector, API mock server and realtime test harness on your own computer, with an MCP server for AI agents.",
+  "version": "1.1.0",
+  "description": "Webhook inspector, API mock server and end-to-end tests on your own computer, with an MCP server for AI agents.",
   "license": "MIT",
   "type": "module",
   "repository": {
@@ -17,6 +17,7 @@
     "webhook",
     "webhooks",
     "webhook-tester",
+    "webhook-testing",
     "mock",
     "mock-server",
     "api-mock",
@@ -30,13 +31,18 @@
     "stripe",
     "pix",
     "testing",
+    "api-testing",
+    "e2e-testing",
     "local-first"
   ],
   "engines": {
     "node": ">=24.2.0"
   },
   "exports": {
-    ".": { "types": "./src/sdk.d.ts", "default": "./src/sdk.js" },
+    ".": {
+      "types": "./src/sdk.d.ts",
+      "default": "./src/sdk.js"
+    },
     "./package.json": "./package.json"
   },
   "bin": {

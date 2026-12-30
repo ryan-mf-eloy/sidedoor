@@ -105,6 +105,8 @@ of it.
 
 ## Environments and secrets
 
+![An environment with an address and a secret key](screenshots/environments.webp)
+
 The same tests can run against your computer and a staging server. Keep what differs under
 **Tests → Environments** and choose one at the top. Mark a key as **Secret** and it is
 never shown again. Its value is taken out of everything that is stored: requests, answers,
@@ -271,6 +273,8 @@ A check is `{ what: value }` or `{ what: { comparison: value } }`. The compariso
 Times are written `500ms`, `10s`, `2m` or `1h`.
 
 ## Bring tests from other tools
+
+![Importing a Postman collection as a test](screenshots/test-import.webp)
 
 **Tests → Import** reads:
 

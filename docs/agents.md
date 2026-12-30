@@ -81,6 +81,8 @@ you change that.
 | Full | yes | yes | yes | yes | yes | yes | yes | asks |
 | Always ask | yes | yes | asks | asks | asks | asks | asks | asks |
 
+![An agent asks to forward a webhook to another address](screenshots/approval.webp)
+
 You can change each permission and limit an agent to some workspaces. Whatever
 the preset:
 

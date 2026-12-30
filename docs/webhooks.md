@@ -19,7 +19,11 @@ arrived, and can pass it on to your app.
 
 ## Receive the first request
 
-1. Open **Webhooks → New webhook**, type a name and create it.
+1. Open **Webhooks → New webhook**, type a name and create it. What will happen to a call
+   is shown beside the form while you fill it in.
+
+   ![Creating a webhook, with what will happen to a call beside the form](screenshots/new-webhook.webp)
+
 2. Send something to its address:
 
    ```bash
@@ -29,6 +33,10 @@ arrived, and can pass it on to your app.
    ```
 
 3. The request appears in **Traffic** at once.
+
+**Overview** shows the way of a call through the webhook. Each part leads to where it is changed.
+
+![The way of a call through a webhook, in six parts](screenshots/overview.webp)
 
 A request is stored before it is answered. If it cannot be stored, the sender gets
 `503`, so that a real provider tries again. Addresses that do not exist answer `404`.
@@ -72,6 +80,8 @@ Set **Forward to**, for example `http://localhost:3000/webhooks/stripe`. Your ap
 the same method, headers, bytes, path and query, and its answer goes back to the
 sender. If it is not running, the sender gets `502` and Sidegate says what to do.
 
+![Forwarding to an app, with a rule that answers directly](screenshots/forwarding.webp)
+
 ## Decide per request
 
 Rules under **Forward and answer** act on a header, body field, query parameter,
@@ -114,6 +124,8 @@ and Slack (`url_verification`).
 changing the body or headers if you like. Credentials do not go to a new address
 unless you say so. *Sign again* is on when the secret is known, because the old signature
 may have expired. What you send again or try out from here is marked in the list.
+
+![Sending a request again with another body and a new signature](screenshots/replay.webp)
 
 ## Compare
 

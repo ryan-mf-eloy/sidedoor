@@ -6,6 +6,8 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-30
+
 ### Added
 - [End-to-end tests](docs/tests.md). A test calls your API, sends signed events, waits for
   what your app sends to a mock or webhook, steers mocks, talks over WebSocket, and checks
@@ -18,13 +20,13 @@ All notable changes are listed here. The format follows
 - `sidegate test` for the command line and CI: it can start your app, wait for it, and
   write JUnit, HTML or JSON. Tests and environments are part of `sidegate.yaml`.
 - Tests on a schedule, `test` and `runTests` in the library, and seven tools for agents.
-
 - Every endpoint shows what happens to a call, in order, and each part leads to where it is
   changed. New endpoints show it while the form is filled in.
 - **How it works**: a page with what Sidegate does, the words used in it and the shortcuts.
 - A call to a mock says which response was used and why, and what became of its callbacks,
   which can be sent again. Compare also shows the answers.
 - Sample data that shows a mock, a webhook and a test working together, and can be removed.
+- A README and guides with a picture of each feature.
 
 ### Changed
 - Screens with nothing in them yet say what they are for and what to do first. The menu keeps

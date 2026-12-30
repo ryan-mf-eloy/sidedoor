@@ -15,7 +15,7 @@ import { TOOLS } from '../src/mcp/tools.js';
 import { STEP_TYPES } from '../src/tests/definition.js';
 import { OPS } from '../src/tests/checks.js';
 
-const HERE = 'https://raw.githubusercontent.com/ryan-mf-eloy/sidegate/main/';
+const HERE = /^https:\/\/(raw\.githubusercontent\.com\/ryan-mf-eloy\/sidegate|github\.com\/ryan-mf-eloy\/sidegate\/blob)\/main\//;
 const guides = ['README.md', ...readdirSync('docs').filter((name) => name.endsWith('.md')).map((name) => `docs/${name}`)];
 const text = Object.fromEntries(guides.map((file) => [file, readFileSync(file, 'utf8').replaceAll('\r\n', '\n')]));
 const withoutCode = (source) => source.replace(/```[\s\S]*?```/g, '').replace(/`[^`\n]*`/g, '');
@@ -29,7 +29,7 @@ test('every link and picture of the documentation leads somewhere', () => {
     const plain = withoutCode(source);
     const targets = [...plain.matchAll(/\]\(([^)\s]+)\)/g), ...plain.matchAll(/(?:href|src|srcset)="([^"]+)"/g)].map((found) => found[1]);
     for (const found of targets) {
-      // The README is also shown by npm, which has no copy of the pictures.
+      // The README is also shown by npm, which has no copy of the guides and pictures.
       const target = found.replace(HERE, '');
       if (/^https?:/.test(target)) continue;
       const [path, hash] = target.split('#');

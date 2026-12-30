@@ -65,6 +65,9 @@ In a script, match an event with `{ kind: event, event: "order:create" }`.
 Operations go to `http://localhost:4601/<slug>` and subscriptions to the same address
 over `graphql-transport-ws`. Requests are checked against your schema and answered by
 the first fixture that fits; one that names variables comes before one that does not.
+Without a fixture that fits, the answer is an error.
+
+![A GraphQL schema with example answers](screenshots/graphql.webp)
 
 ```yaml
 sidegate: 1

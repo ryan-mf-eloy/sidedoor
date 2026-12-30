@@ -67,7 +67,7 @@ function liveStops(endpoint, at) {
   return [
     { id: 'call', icon: 'globe', title: graph ? t('Your app asks') : t('Your app connects'), text: `/${endpoint.slug}` },
     checkStop(endpoint, at('settings')),
-    { id: 'answer', icon: graph ? 'replay' : 'chat', to: at('behavior'), title: graph ? t('The schema answers') : endpoint.type === 'mock' ? t('A conversation answers') : t('Messages are only kept'), text: graph ? t('With your examples, or made-up values') : endpoint.type === 'mock' ? t('The steps you write') : null },
+    { id: 'answer', icon: graph ? 'replay' : 'chat', to: at('behavior'), title: graph ? t('The schema answers') : endpoint.type === 'mock' ? t('A conversation answers') : t('Messages are only kept'), text: graph ? t('With the example answers you write') : endpoint.type === 'mock' ? t('The steps you write') : null },
     { id: 'keep', icon: 'inbox', to: at('traffic'), title: t('You see it here'), text: traffic(endpoint) },
   ];
 }
@@ -85,7 +85,7 @@ export function newFlow(value, mock, address) {
     { icon: 'inbox', title: t('You see it here'), text: t('With its headers and body') },
     { icon: 'send', off: !value.forwardTarget, title: value.forwardTarget ? t('Your app gets it too') : t('It stops here'), text: bare(value.forwardTarget) || t('Fill in “Forward to” to pass it on') },
   ]);
-  if (value.protocol !== 'http') return flow([{ icon: 'globe', title: value.protocol === 'graphql' ? t('Your app asks') : t('Your app connects'), text: bare(address) }, { icon: 'replay', title: value.protocol === 'graphql' ? t('The schema answers') : t('A conversation answers'), text: value.protocol === 'graphql' ? t('With made-up values until you give examples') : t('You write its steps next') }, { icon: 'inbox', title: t('You see it here') }]);
+  if (value.protocol !== 'http') return flow([{ icon: 'globe', title: value.protocol === 'graphql' ? t('Your app asks') : t('Your app connects'), text: bare(address) }, { icon: 'replay', title: value.protocol === 'graphql' ? t('The schema answers') : t('A conversation answers'), text: value.protocol === 'graphql' ? t('With the example answers you write next') : t('You write its steps next') }, { icon: 'inbox', title: t('You see it here') }]);
   return flow([
     { icon: 'globe', title: t('Your app calls'), text: `${value.method} ${bare(address)}` },
     { icon: 'shield', off: value.auth === 'none', title: value.auth === 'none' ? t('Everyone is let in') : t('It is checked'), text: METHOD_NAMES[value.auth] },
