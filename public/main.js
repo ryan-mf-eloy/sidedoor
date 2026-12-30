@@ -213,8 +213,8 @@ function openPalette() {
 }
 function openHelp() {
   if (state.dialogs.length) return;
-  const rows = [[['Ctrl', 'K'], t('Search anything')], [['?'], t('This list')], [['/'], t('Search the requests')], [['J'], t('Next request')], [['K'], t('Previous request')], [['Enter'], t('Open the selected request')], [['X'], t('Choose a request to compare')], [['P'], t('Pause or resume')], [['Esc'], t('Close')]];
-  openDialog({ render: (id) => dialogView({ id, size: 'narrow', title: t('Shortcuts'), body: h('dl', { class: 'stack tight' }, rows.map(([keys, text]) => h('div', { key: text, class: 'row' }, h('dt', { style: 'width:100px' }, keys.map((key) => h('kbd', { key, class: 'badge', style: 'margin-right:4px' }, key))), h('dd', {}, text)))) }) });
+  const rows = [[['Ctrl', 'K'], t('Search anything')], [['?'], t('This list')], [['/'], t('Search the requests')], [['J'], t('Next request')], [['K'], t('Previous request')], [['Enter'], t('Open the selected request')], [['X'], t('Choose a request to compare')], [['P'], t('Pause or resume')], [['Ctrl', 'Enter'], t('Run the open test')], [['Ctrl', 'S'], t('Save the open test')], [['Esc'], t('Close')]];
+  openDialog({ render: (id) => dialogView({ id, size: 'narrow', title: t('Shortcuts'), body: h('dl', { class: 'stack tight' }, rows.map(([keys, text]) => h('div', { key: text, class: 'row' }, h('dt', { style: 'width:130px' }, keys.map((key) => h('kbd', { key, class: 'badge', style: 'margin-right:4px' }, key))), h('dd', {}, text)))) }) });
 }
 // Enter does not submit a form whose button is still painted as disabled.
 document.addEventListener('keydown', settle, true);

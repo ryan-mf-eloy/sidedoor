@@ -87,7 +87,7 @@ test('a Postman collection keeps its order, folders, sign-in and variables', () 
   // Shared values are defaults of each test; private ones go into an environment.
   assert.deepEqual([root.variables, found.environments], [{ baseUrl: 'http://shop.test' }, [{ name: 'Shop', variables: [{ name: 'pass', value: 'x', secret: true }] }]]);
   assert.equal(found.tests[0].name, 'Shop', 'the sign-in at the top comes first');
-  assert.match(found.warnings[0], /^1 line of script could not be turned into checks/);
+  assert.match(found.warnings.join(' '), /1 line of script could not be turned into checks.*“somethingElse\(\);”/);
   assert.equal(plan(POSTMAN, { split: 'request', suite: 'Mine' }).tests.length, 3);
   const env = plan({ name: 'Staging', values: [{ key: 'baseUrl', value: 'http://s', enabled: true }, { key: 'k', value: '1', type: 'secret' }], _postman_variable_scope: 'environment' });
   assert.deepEqual([env.tests.length, env.environments[0].variables.length], [0, 2]);

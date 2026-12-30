@@ -3,8 +3,8 @@ import { h } from '../core/vdom.js';
 import * as api from '../core/api.js';
 import { duration, number, plural, relative, stamp, t } from '../core/i18n.js';
 import { closeDialog, edit, form, isDirty, mutate, openDialog, set, state, submit, toast, update } from '../core/store.js';
-import { go, href } from '../core/data.js';
-import { chooseEnvironment, deleteRun, environmentOf, finished, loadTests, openResult, runTests, stopRun } from '../core/tests.js';
+import { go, href, loadEndpoints } from '../core/data.js';
+import { chooseEnvironment, deleteRun, environmentOf, finished, loadTests, pickResult, runTests, stopRun } from '../core/tests.js';
 import { badge, button, check, code, confirm, dialogView, empty, field, icon, input, linkButton, loading, menu, moreMenu, note, saveBar, searchInput, segmented, select, textarea } from '../components/base.js';
 import { fileInput } from './import.js';
 import { history, resultView, statusBadge, statusSign, statusText } from './test-result.js';
@@ -14,9 +14,17 @@ const TABS = () => [['tests', t('Tests')], ['test-runs', t('Runs')], ['test-envi
 const tabs = (current) => h('nav', { class: 'tabs', 'aria-label': t('Tests') }, TABS().map(([id, label]) => h('a', { key: id, href: href(id), 'aria-current': id === current ? 'page' : undefined }, label)));
 export function environmentSelect() {
   const { environments, environmentId } = state.tests;
-  if (!environments.length) return button(t('Add environment'), () => go('test-environments'), { small: true, kind: 'ghost', icon: 'plus' });
+  if (!environments.length) return button(t('Add environment'), () => addEnvironment().then(() => go('test-environments')), { small: true, kind: 'ghost', icon: 'plus' });
   return h('span', { class: 'row' }, h('span', { class: 'small muted wide-only' }, t('Environment')), select(environmentId || '', [['', t('None')], ...environments.map((env) => [env.id, env.name]), ['+', t('Edit environments…')]], (id) => (id === '+' ? go('test-environments') : chooseEnvironment(id)), { fit: true, 'aria-label': t('Environment') })());
 }
+
+const addEnvironment = () => mutate(async () => {
+  const { environments } = state.tests;
+  const taken = new Set(environments.map((env) => env.name.toLowerCase()));
+  const name = ['Local', 'Staging', 'Production'].find((item) => !taken.has(item.toLowerCase())) || `Environment ${environments.length + 1}`;
+  await api.post('/test-environments', { workspaceId: state.workspace, name, variables: [{ name: 'baseUrl', value: environments.length ? '' : 'http://localhost:3000' }] });
+  await loadTests();
+});
 
 // ---------------- list ----------------
 const open = async (definition) => { const made = await mutate(() => api.post('/tests', { workspaceId: state.workspace, ...definition })); if (made) { await loadTests(); go('test', { test: made.id, part: '' }); } };
@@ -54,17 +62,19 @@ function testRow(test) {
     ], { small: true }));
 }
 let examples = null;
+const loadExamples = () => { if (!examples) { examples = []; api.get('/tests/examples').then((list) => { examples = list; update(); }, () => {}); } };
+const EXAMPLE_ICON = { api: 'send', webhook: 'webhook', provider: 'mock' };
+const useExample = async (id) => { const made = await mutate(() => api.post(`/tests/examples/${id}`, { workspaceId: state.workspace })); if (made) { await Promise.all([loadTests(), loadEndpoints()]); go('test', { test: made.id, part: '' }); } };
 function startHere() {
-  if (!examples) { examples = []; api.get('/tests/examples').then((list) => { examples = list; update(); }, () => {}); }
-  const use = async (id) => { const made = await mutate(() => api.post(`/tests/examples/${id}`, { workspaceId: state.workspace })); if (made) { await loadTests(); go('test', { test: made.id, part: '' }); } };
   return h('div', { class: 'stack' },
     h('div', { class: 'card stack' }, h('div', {}, h('h2', {}, t('Check your app from end to end')), h('p', { class: 'muted' }, t('A test calls your API, sends webhooks, watches what reaches your mocks, and compares everything with what you expect. Run it here, on a schedule or in CI.'))),
       h('div', { class: 'row wrap' }, button(t('Start with an empty test'), () => newTest(), { kind: 'primary', icon: 'plus' }), button(t('Import tests'), () => openTestImport(), { icon: 'upload' }))),
     examples.length > 0 && h('h2', {}, t('Or start with an example')),
-    h('ul', { class: 'cards' }, examples.map((item) => h('li', { key: item.id }, h('button', { type: 'button', class: 'choice', style: 'height:100%', onclick: () => use(item.id) }, h('span', { class: 'sign muted' }, icon({ api: 'send', webhook: 'webhook', provider: 'mock' }[item.id] || 'flask', { w: 20 })), h('span', {}, h('span', { class: 'strong' }, item.title), h('span', { class: 'small muted', style: 'display:block' }, item.text)))))));
+    h('ul', { class: 'cards' }, examples.map((item) => h('li', { key: item.id }, h('button', { type: 'button', class: 'choice', style: 'height:100%', onclick: () => useExample(item.id) }, h('span', { class: 'sign muted' }, icon(EXAMPLE_ICON[item.id] || 'flask', { w: 20 })), h('span', {}, h('span', { class: 'strong' }, item.title), h('span', { class: 'small muted', style: 'display:block' }, item.text)))))));
 }
 export function testsScreen() {
   if (!state.tests) return loading();
+  loadExamples();
   const { tests, running } = state.tests;
   const search = state.testSearch.trim().toLowerCase();
   const failing = tests.filter((test) => test.last && test.last.status === 'failed');
@@ -75,7 +85,7 @@ export function testsScreen() {
   const narrowed = shown.length !== tests.length;
   return h('div', { class: 'page' },
     h('div', { class: 'page-head' }, h('h1', { class: 'grow' }, t('Tests')), environmentSelect(),
-      tests.length > 0 && [button(t('Import'), () => openTestImport(), { icon: 'upload' }), button(t('New test'), () => newTest(), { icon: 'plus' }),
+      tests.length > 0 && [button(t('Import'), () => openTestImport(), { icon: 'upload' }), menu((props) => h('button', { type: 'button', class: 'btn', ...props }, icon('plus'), t('New test')), [{ label: t('Empty test'), icon: 'plus', run: () => newTest() }, null, ...examples.map((item) => ({ label: item.title, hint: item.text, icon: EXAMPLE_ICON[item.id] || 'flask', run: () => useExample(item.id) }))]),
         running.length ? button(t('Stop'), () => Promise.all(running.map((run) => stopRun(run.id))), { icon: 'stop' }) : button(narrowed ? plural(shown.length, 'Run this one', 'Run these {n}') : t('Run all'), () => runTests(narrowed ? { testIds: shown.map((test) => test.id) } : {}, { open: true }), { kind: 'primary', icon: 'play', disabled: !shown.some((test) => narrowed || test.enabled) })]),
     tabs('tests'),
     running.length > 0 && h('div', { class: 'card row wrap', role: 'status' }, statusSign('running'), h('span', { class: 'grow' }, t('Running {name}: {done} of {total} done', { name: running[0].label || t('tests'), done: running[0].passed + running[0].failed, total: running[0].total })), linkButton(t('Follow it'), href('test-run', { run: running[0].id }), { small: true })),
@@ -86,17 +96,17 @@ export function testsScreen() {
       !shown.length && empty(t('Nothing matches'), null, button(t('Clear filters'), () => set({ testSearch: '', testFilter: 'all' }))),
       [...groups].map(([suite, items]) => h('section', { key: suite || '-', class: 'stack tight' },
         (groups.size > 1 || suite) && h('div', { class: 'row' }, h('h2', {}, suite || t('No suite')), h('span', { class: 'small muted grow' }, t('{passed} of {n} passed', { passed: items.filter((test) => test.last && test.last.status === 'passed').length, n: items.length })),
-          suite && [button('', () => newTest(suite), { small: true, kind: 'ghost', icon: 'plus', label: t('New test in {suite}', { suite }) }), button(t('Run suite'), () => runTests({ suites: [suite] }, { open: true }), { small: true, icon: 'play', disabled: running.length > 0 })]),
+          suite && [button('', () => newTest(suite), { small: true, kind: 'ghost', icon: 'plus', label: t('New test in {suite}', { suite }) }), button(t('Run suite'), () => runTests({ suites: [suite] }, { open: true }), { small: true, icon: 'play', disabled: running.length > 0 || !items.some((test) => test.enabled) })]),
         h('ul', { class: 'card flush' }, items.map(testRow))))]);
 }
 
 // ---------------- runs ----------------
-const TRIGGERS = { manual: 'Started here', cli: 'From the command line', schedule: 'Scheduled', agent: 'By an agent', api: 'Over the API' };
+const TRIGGERS = { manual: 'Started here', draft: 'Before it was saved', cli: 'From the command line', schedule: 'Scheduled', agent: 'By an agent', api: 'Over the API' };
 export function runRows(runs) {
-  return h('ul', { class: 'card flush' }, runs.map((run) => h('li', { key: run.id, class: 'list-row test-row' }, statusSign(run.status),
-    h('div', { class: 'grow' }, h('a', { class: 'title break', href: href('test-run', { run: run.id }) }, run.label || t('All tests')), h('div', { class: 'small muted' }, [t(TRIGGERS[run.trigger] || run.trigger), run.environment].filter(Boolean).join(' · '))),
+  return h('ul', { class: 'card flush' }, runs.map((run) => h('li', { key: run.id }, h('a', { class: 'list-row test-row', href: href('test-run', { run: run.id }) }, statusSign(run.status),
+    h('div', { class: 'grow' }, h('span', { class: 'title break' }, run.label || t('All tests')), h('div', { class: 'small muted' }, [t(TRIGGERS[run.trigger] || run.trigger), run.environment].filter(Boolean).join(' · '))),
     h('span', { class: 'small nowrap' }, h('span', { class: run.failed ? 'muted' : 't-success' }, t('{n} passed', { n: number(run.passed) })), run.failed > 0 && h('span', { class: 't-danger' }, ` · ${t('{n} failed', { n: number(run.failed) })}`)),
-    h('span', { class: 'small muted nowrap wide-only' }, duration(run.durationMs)), h('span', { class: 'small muted nowrap when', title: stamp(run.startedAt) }, relative(run.startedAt)))));
+    h('span', { class: 'small muted nowrap wide-only' }, duration(run.durationMs)), h('span', { class: 'small muted nowrap when', title: stamp(run.startedAt) }, relative(run.startedAt))))));
 }
 export function testRunsScreen() {
   const { testRuns } = state;
@@ -124,7 +134,7 @@ export function testRunScreen() {
     !finished(run) && h('div', { class: 'stack tight' }, h('progress', { max: Math.max(1, run.total), value: done, 'aria-label': t('Progress') }), h('p', { class: 'small muted', role: 'status' }, run.now && run.now.step ? run.now.step.name : t('Waiting for its turn…'))),
     run.results.length === 1 ? (chosen ? h('div', { class: 'stack' }, chosen.testId && state.tests && state.tests.tests.some((test) => test.id === chosen.testId) && h('p', {}, h('a', { class: 'link', href: href('test', { test: chosen.testId, part: '' }) }, t('Open the test'))), resultView(chosen)) : finished(run) && loading())
       : h('div', { class: 'split routes' },
-        h('nav', { class: 'card flush route-list', 'aria-label': t('Results') }, run.results.map((item) => h('button', { key: item.id, type: 'button', class: 'list-row', 'aria-current': chosen && chosen.id === item.id ? 'true' : undefined, disabled: ['queued', 'not_run'].includes(item.status), onclick: () => { history_(item.id); openResult(item.id); } }, statusSign(item.status), h('span', { class: 'grow break' }, name(item), item.suite && h('span', { class: 'small muted', style: 'display:block' }, item.suite)), h('span', { class: 'small muted nowrap' }, item.durationMs == null ? '' : duration(item.durationMs))))),
+        h('nav', { class: 'card flush route-list', 'aria-label': t('Results') }, run.results.map((item) => h('button', { key: item.id, type: 'button', class: 'list-row', 'aria-current': chosen && chosen.id === item.id ? 'true' : undefined, disabled: ['queued', 'not_run'].includes(item.status), onclick: () => { history_(item.id); pickResult(item.id); } }, statusSign(item.status), h('span', { class: 'grow break' }, name(item), item.suite && h('span', { class: 'small muted', style: 'display:block' }, item.suite)), h('span', { class: 'small muted nowrap' }, item.durationMs == null ? '' : duration(item.durationMs))))),
         h('div', { class: 'stack', key: chosen ? chosen.id : 'none' }, chosen ? [h('div', { class: 'row wrap' }, h('h2', { class: 'grow break' }, name(chosen)), statusBadge(chosen.status), chosen.tries > 1 && badge(t('{n} tries', { n: chosen.tries }), 'warning'), chosen.testId && h('a', { class: 'link small', href: href('test', { test: chosen.testId, part: '' }) }, t('Open the test'))), resultView(chosen)] : h('p', { class: 'muted' }, statusText(run.status)))));
 }
 const history_ = (result) => window.history.replaceState(null, '', href('test-run', state.route.params, { result }));
@@ -143,8 +153,8 @@ function environmentCard(env) {
   const save = () => submit(entry, async (v) => { await api.patch(`/test-environments/${env.id}`, { name: v.name, variables: v.variables.filter((item) => item.name.trim() || item.value).map(({ name, value: text, secret }) => ({ name: name.trim(), value: text, ...(secret ? { secret } : {}) })) }); await loadTests(); return undefined; });
   const add = () => edit(entry, (f) => { f.variables.push({ key: newId(), name: '', value: '', secret: false }); });
   return h('form', { key: env.id, class: 'card stack', onsubmit: (event) => { event.preventDefault(); save(); } },
-    h('div', { class: 'row wrap' }, h('div', { class: 'grow' }, field(t('Name'), input(value.name, (v) => edit(entry, (f) => { f.name = v; })), { id: `env-${env.id}`, error: errors.name })),
-      active ? badge(t('In use'), 'success') : button(t('Use this one'), () => chooseEnvironment(env.id), { small: true }),
+    h('div', { class: 'row wrap', style: 'align-items:flex-end' }, h('div', { class: 'grow' }, field(t('Name'), input(value.name, (v) => edit(entry, (f) => { f.name = v; })), { id: `env-${env.id}`, error: errors.name })),
+      active ? h('span', { style: 'padding-bottom:7px' }, badge(t('In use'), 'success')) : button(t('Use this one'), () => chooseEnvironment(env.id), { small: true }),
       button('', () => confirm({ title: t('Delete {name}?', { name: env.name }), text: t('Its variables and secrets are deleted. Tests that need them will fail.'), action: t('Delete environment'), danger: true, run: async () => { if (await mutate(() => api.del(`/test-environments/${env.id}`))) { delete state.forms[key]; await loadTests(); } } }), { small: true, kind: 'ghost', icon: 'trash', label: t('Delete {name}', { name: env.name }) })),
     value.variables.length > 0 && h('div', { class: 'pairs' }, value.variables.map((item, i) => {
       const change = (name) => (v) => edit(entry, (f) => { f.variables[i][name] = v; });
@@ -161,15 +171,9 @@ function environmentCard(env) {
 export function environmentsScreen() {
   if (!state.tests) return loading();
   const { environments } = state.tests;
-  const add = () => mutate(async () => {
-    const taken = new Set(environments.map((env) => env.name.toLowerCase()));
-    const name = ['Local', 'Staging', 'Production'].find((item) => !taken.has(item.toLowerCase())) || `Environment ${environments.length + 1}`;
-    await api.post('/test-environments', { workspaceId: state.workspace, name, variables: [{ name: 'baseUrl', value: environments.length ? '' : 'http://localhost:3000' }] });
-    await loadTests();
-  });
-  return h('div', { class: 'page' }, h('div', { class: 'page-head' }, h('h1', { class: 'grow' }, t('Tests')), environments.length > 0 && button(t('New environment'), add, { kind: 'primary', icon: 'plus' })), tabs('test-environments'),
+  return h('div', { class: 'page' }, h('div', { class: 'page-head' }, h('h1', { class: 'grow' }, t('Tests')), environments.length > 0 && button(t('New environment'), addEnvironment, { kind: 'primary', icon: 'plus' })), tabs('test-environments'),
     h('p', { class: 'muted', style: 'max-width:75ch' }, t('The same tests can run against your computer, a staging server or anything else. Keep what differs, such as addresses and keys, in an environment and write {{name}} in the tests. Secrets are never shown again, nor written into results.')),
-    environments.length ? h('div', { class: 'stack', style: 'max-width:900px' }, environments.map(environmentCard)) : h('div', { class: 'card' }, empty(t('No environments yet'), t('Without one, tests use only their own variables.'), button(t('New environment'), add, { kind: 'primary', icon: 'plus' }))));
+    environments.length ? h('div', { class: 'stack', style: 'max-width:900px' }, environments.map(environmentCard)) : h('div', { class: 'card' }, empty(t('No environments yet'), t('Without one, tests use only their own variables.'), button(t('New environment'), addEnvironment, { kind: 'primary', icon: 'plus' }))));
 }
 
 // ---------------- import ----------------
@@ -189,7 +193,8 @@ export function openTestImport() {
       closeDialog(id);
       delete state.forms[key];
       await loadTests();
-      toast([made.created.length && plural(made.created.length, '{n} test created', '{n} tests created'), made.environments.length && plural(made.environments.length, '{n} environment created', '{n} environments created')].filter(Boolean).join(', '), { kind: 'success' });
+      const env = made.environments.find((item) => item.id !== state.tests.environmentId);
+      toast([made.created.length && plural(made.created.length, '{n} test created', '{n} tests created'), made.environments.length && plural(made.environments.length, '{n} environment created', '{n} environments created')].filter(Boolean).join(', '), { kind: 'success', ...(env ? { ms: 15_000, action: { label: t('Use {name}', { name: env.name }), run: () => chooseEnvironment(env.id) } } : {}) });
       if (made.created.length === 1) go('test', { test: made.created[0].id, part: '' }); else go(made.created.length ? 'tests' : 'test-environments');
     };
     const flip = (name) => edit(entry, (f) => { f.off = f.off.includes(name) ? f.off.filter((other) => other !== name) : [...f.off, name]; });
@@ -202,7 +207,7 @@ export function openTestImport() {
         plan && [
           h('div', { class: 'row wrap', role: 'status' }, badge(plan.label, 'info'), h('span', { class: 'strong' }, plural(plan.tests.length, '{n} test', '{n} tests')), plan.environments.length > 0 && h('span', {}, plural(plan.environments.length, 'and {n} environment', 'and {n} environments'))),
           plan.warnings.map((text, i) => note('warning', h('span', { key: i }, text))),
-          plan.tests.length > 0 && [h('div', { class: 'grid2' }, field(t('Suite'), input(value.suite, (v) => edit(entry, (f) => { f.suite = v; }), { placeholder: plan.tests[0].suite || t('None') }), { id: 'ti-suite' }), field(t('Make one test'), select(value.split, [['folder', t('for each folder')], ['request', t('for each request')]], (v) => { edit(entry, (f) => { f.split = v; }); read(); }), { id: 'ti-split' })),
+          plan.tests.length > 0 && [h('div', { class: 'grid2' }, field(t('Suite'), input(value.suite, (v) => edit(entry, (f) => { f.suite = v; }), { placeholder: plan.tests[0].suite || t('None') }), { id: 'ti-suite' }), field(t('Make one test'), select(value.split, [['folder', t('for each folder')], ['collection', t('for all of it')], ['request', t('for each request')]], (v) => { edit(entry, (f) => { f.split = v; }); read(); }), { id: 'ti-split' })),
             h('div', { class: 'card flush', style: 'max-height:300px;overflow:auto' }, plan.tests.map((test) => h('div', { key: test.name, class: 'list-row' }, check(h('span', {}, h('span', { class: 'strong' }, test.name), h('span', { class: 'small muted', style: 'display:block' }, `${plural(test.steps.length, '{n} step', '{n} steps')}: ${test.steps.slice(0, 4).map((step) => step.name || step.type).join(', ')}${test.steps.length > 4 ? '…' : ''}`)), !value.off.includes(test.name), () => flip(test.name)))))],
         ],
         entry.failed && !errors.text && note('danger', entry.failed)),

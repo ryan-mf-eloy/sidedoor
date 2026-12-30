@@ -159,6 +159,20 @@ test('steps are grouped, moved, copied, turned off and removed', options, async 
   await becomes(names, ['Two', 'One', 'For each of red, green', 'Set last', 'Check values']);
   await page.getByRole('button', { name: 'Run without saving' }).click();
   await becomes(() => signs(page), ['Passed', 'Passed', 'Passed', 'Passed']);
+  // Dragged to another place, and one put in between.
+  await steps(page).nth(1).dragTo(steps(page).nth(0), { targetPosition: { x: 40, y: 4 } });
+  await becomes(names, ['One', 'Two', 'For each of red, green', 'Set last', 'Check values']);
+  await steps(page).nth(1).click();
+  await page.getByRole('button', { name: 'More for this step' }).click();
+  await menuItem(page, 'Add a step before').click();
+  await menuItem(page, /^Wait A fixed/).click();
+  await becomes(names, ['One', 'Wait 1 s', 'Two', 'For each of red, green', 'Set last', 'Check values']);
+  await page.getByRole('button', { name: 'More for this step' }).click();
+  await menuItem(page, 'Run up to here').click();
+  await becomes(() => signs(page), ['Passed']);
+  await steps(page).nth(1).click();
+  await page.getByRole('button', { name: 'More for this step' }).click();
+  await menuItem(page, 'Remove').click();
   // The menu of the test shows it the way it is written in a file.
   await page.getByRole('button', { name: 'Save changes' }).click();
   await page.getByText('Saved at').waitFor();
@@ -263,6 +277,33 @@ test('tests are imported, run together, followed live and reported', options, as
   await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: /Tests.*failing/ }).waitFor();
   await page.locator('nav.tabs').getByRole('link', { name: 'Runs' }).click();
   await becomes(() => page.locator('.test-row').count(), 2);
+});
+
+test('data is edited as a table, and the environment has the last word', options, async (t) => {
+  const ws = await place('Data');
+  await ok('POST', '/test-environments', { workspaceId: ws, name: 'Shop', variables: [{ name: 'baseUrl', value: base }] });
+  const made = await ok('POST', '/tests', { workspaceId: ws, name: 'Rows', variables: { baseUrl: 'http://127.0.0.1:9' }, steps: [{ request: 'POST {{baseUrl}}/orders', body: { total: '{{amount | number}}' }, checks: [{ status: 201 }, { 'body.order.total': '{{amount}}' }] }] });
+  const page = await open(t, `#/w/${ws}/tests/${made.id}/data`);
+  await page.getByText('In Shop, these come from the environment instead: baseUrl').waitFor();
+  await page.getByRole('button', { name: 'Add rows' }).click();
+  await page.getByLabel('amount, row 2').fill('7');
+  await page.getByRole('button', { name: 'Add row', exact: true }).click();
+  await page.getByLabel('name, row 3').fill('none');
+  await page.getByLabel('amount, row 3').fill('0');
+  await page.getByText('Runs 3 times.').waitFor();
+  // The keyboard alone: run, and the focus stays where it was.
+  await page.keyboard.press('Control+Enter');
+  await page.getByRole('navigation', { name: 'Parts of this test' }).getByRole('link', { name: 'Steps' }).click();
+  await becomes(() => signs(page), ['Passed']);
+  await pick(page.getByLabel('Result of the row'), /none/);
+  await page.keyboard.press('Control+s');
+  await page.getByText('Saved at').waitFor();
+  assert.deepEqual((await ok('GET', `/tests/${made.id}`)).data, [{ name: 'small', amount: 100 }, { name: 'large', amount: 7 }, { name: 'none', amount: 0 }]);
+  // Drafts leave no mark on the stored test.
+  assert.equal((await ok('GET', `/tests?workspace=${ws}`)).tests[0].last, null);
+  await page.getByRole('button', { name: 'Run', exact: true }).click();
+  await page.getByRole('button', { name: 'Run', exact: true }).waitFor();
+  assert.equal(await page.evaluate(() => document.activeElement.textContent), 'Run');
 });
 
 test('a long run shows where it is and can be stopped', options, async (t) => {

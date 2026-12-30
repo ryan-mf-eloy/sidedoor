@@ -3,7 +3,7 @@ import { h } from '../core/vdom.js';
 import { bytes, duration, number, plural, t } from '../core/i18n.js';
 import { copyText, state, toast, update } from '../core/store.js';
 import { href } from '../core/data.js';
-import { badge, code, copyButton, icon, method, note, openMenu, segmented, status as httpStatus } from '../components/base.js';
+import { badge, button, code, copyButton, icon, method, note, openMenu, segmented, status as httpStatus } from '../components/base.js';
 import { hasTree, treeView } from '../components/tree.js';
 import { STEP_TYPES } from '../core/test-drafts.js';
 
@@ -23,10 +23,10 @@ export function history(list) {
 
 // ---------------- one step ----------------
 // Pick a value of an answer to check it, or to use it later.
-function valueMenu(path, event, { onCheck, onSave }) {
+function valueMenu(path, event, { onCheck, onSave }, on = 'body') {
   openMenu(event.currentTarget, [
-    { label: t('Check this value'), icon: 'check', run: () => onCheck(path, 'equals') }, { label: t('Check that it is there'), icon: 'eye', run: () => onCheck(path, 'exists') },
-    { label: t('Save it in a variable'), icon: 'tag', run: () => onSave(path) }, null,
+    { label: t('Check this value'), icon: 'check', run: () => onCheck(path, 'equals', on) }, { label: t('Check that it is there'), icon: 'eye', run: () => onCheck(path, 'exists', on) },
+    { label: t('Save it in a variable'), icon: 'tag', run: () => onSave(path, on) }, null,
     { label: t('Copy path'), icon: 'copy', run: () => copyText(path, 'path').then(() => toast(t('Copied: {text}', { text: path }))) },
   ]);
 }
@@ -39,9 +39,9 @@ function message(title, id, { status, method: name, url, headers, body, truncate
   return h('div', { class: 'stack tight' },
     h('div', { class: 'row wrap' }, h('h4', {}, title), name && method(name), url && h('code', { class: 'small break grow' }, url), status !== undefined && httpStatus(status), timeMs !== undefined && h('span', { class: 'small muted' }, duration(timeMs)), size !== undefined && h('span', { class: 'small muted' }, bytes(size)), redirects && badge(plural(redirects.length, '{n} redirect', '{n} redirects')),
       !url && h('span', { class: 'grow' }), lines.length > 0 && segmented(t('What to show'), tab, [['body', t('Body')], ['headers', t('Headers')]], choose('tab'))),
-    tab === 'headers' && lines.length ? h('div', { class: 'card flush' }, h('div', { class: 'kv two' }, lines.map(([key, value]) => h('div', { key }, h('span', { class: 'name' }, key), h('span', {}, String(value))))))
+    tab === 'headers' && lines.length ? h('div', { class: 'card flush' }, h('div', { class: 'kv two' }, lines.map(([key, value]) => h('div', { key }, h('span', { class: 'name' }, actions ? h('button', { type: 'button', class: 'key', title: t('Check or save this value'), onclick: (event) => valueMenu(key, event, actions, 'header') }, key) : key), h('span', {}, String(value))))))
       : body ? h('div', { class: 'stack tight' },
-        h('div', { class: 'row small' }, tree && segmented(t('View'), mode, [['tree', t('Tree')], ['text', t('Text')]], choose('mode')), mode === 'tree' && actions && h('span', { class: 'muted grow' }, t('Click a name to check it or save it.')), h('span', { class: 'grow' }), copyButton(body, `copy-${id}`)),
+        h('div', { class: 'row wrap small' }, tree && segmented(t('View'), mode, [['tree', t('Tree')], ['text', t('Text')]], choose('mode')), mode === 'tree' && actions && h('span', { class: 'muted grow' }, t('Click a name to check it or save it.')), h('span', { class: 'grow' }), copyButton(body, `copy-${id}`)),
         mode === 'tree' && tree ? treeView(body, id, actions ? { onpick: (path, event) => valueMenu(path, event, actions), hint: t('Check or save this value') } : {}) : code(body, { id, short: true }),
         truncated && h('p', { class: 'small muted' }, t('Only the first 64 KB are kept.'))) : h('p', { class: 'small muted' }, t('No body.')));
 }
@@ -52,6 +52,14 @@ const summaryText = {
 function summary(value) {
   const read = value && Object.keys(summaryText).find((key) => key in value);
   return read && h('dl', { class: 'meta' }, summaryText[read](value).map(([name, text]) => h('div', { key: name }, h('dt', {}, name), h('dd', {}, text))));
+}
+// Each delivery of a repeated event, with what the app answered.
+function deliveries(attempts, id) {
+  const key = `all-${id}`;
+  const shown = state.busy[key] ? attempts : attempts.slice(0, 8);
+  return h('div', { class: 'stack tight' }, h('div', { class: 'scroll-x' }, h('table', { class: 'data' }, h('thead', {}, h('tr', {}, [t('Delivery'), t('Event'), '', t('Answer'), t('Time')].map((label, i) => h('th', { key: i, scope: 'col' }, label)))),
+    h('tbody', {}, shown.map((item) => h('tr', { key: item.order }, h('td', {}, number(item.order)), h('td', {}, item.badSignature ? '—' : number(item.event)), h('td', {}, item.badSignature ? badge(t('Wrong signature'), 'warning') : item.attempt > 1 ? badge(t('Again')) : item.duplicate ? badge(t('Copy')) : null), h('td', {}, item.status ? httpStatus(item.status) : h('span', { class: 't-danger' }, item.error)), h('td', {}, duration(item.durationMs))))))),
+  attempts.length > shown.length && h('div', {}, button(t('Show all {n}', { n: number(attempts.length) }), () => { state.busy[key] = true; update(); }, { small: true })));
 }
 export function checksView(checks) {
   return h('ul', { class: 'checks' }, checks.map((check, i) => h('li', { key: i, class: check.passed ? '' : 'bad' }, statusSign(check.passed ? 'passed' : 'failed', { size: 14 }), h('span', { class: 'grow break' }, check.label,
@@ -68,6 +76,7 @@ export function stepDetail(step, id, actions) {
     step.checks && step.checks.length > 0 && checksView(step.checks),
     step.near && step.near.length > 0 && note('', h('div', { class: 'stack tight' }, h('strong', {}, t('Closest calls')), step.near.map((item, i) => h('div', { key: i, class: 'small' }, h('code', {}, item.request), ` — ${item.differences.join('; ')}`)))),
     summary(step.summary),
+    step.attempts && step.attempts.length > 1 && deliveries(step.attempts, id),
     step.saved && Object.keys(step.saved).length > 0 && h('div', { class: 'row wrap small' }, h('span', { class: 'muted' }, t('Saved')), Object.entries(step.saved).map(([name, value]) => h('code', { key: name, class: 'badge' }, `${name} = ${typeof value === 'object' ? JSON.stringify(value).slice(0, 80) : String(value).slice(0, 80)}`))),
     step.messages && h('div', { class: 'stack tight' }, step.messages.map((item, i) => h('div', { key: i, class: `message ${item.from === 'test' ? 'out' : 'in'}` }, h('strong', {}, item.from === 'test' ? t('Sent') : t('Received')), h('pre', {}, item.text)))),
     step.response && message(t('Answer'), `${id}-res`, step.response, actions),

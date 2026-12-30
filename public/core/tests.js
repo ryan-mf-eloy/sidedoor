@@ -3,7 +3,7 @@ import * as api from './api.js';
 import { plural, t } from './i18n.js';
 import { mutate, set, state, throttle, toast, update } from './store.js';
 import { go, href } from './data.js';
-import { resultsById } from './test-drafts.js';
+import { resultsById, testDraft, testForApi } from './test-drafts.js';
 
 export const finished = (run) => !!run && !['queued', 'running'].includes(run.status);
 
@@ -43,24 +43,33 @@ async function follow(runId, wanted) {
   const view = state.testView;
   const run = await api.get(`/test-runs/${runId}`);
   if (state.testView !== view) return;
-  const rows = run.results.filter((item) => item.testId === view.testId);
+  // What is run from the editor has only this test, stored or not.
+  const rows = view.own === run.id ? run.results : run.results.filter((item) => item.testId === view.testId);
   const row = rows.find((item) => item.id === wanted) || rows.find((item) => item.status === 'failed') || rows[0];
   const result = row && row.startedAt && !['queued', 'running'].includes(row.status) ? await api.get(`/test-results/${row.id}`) : null;
   if (state.testView !== view) return;
+  // A stored run is about the test as it was then.
+  if (view.own !== run.id && !view.ran && state.test) { view.older = state.test.updatedAt > run.startedAt; if (!view.older) view.ran = asWritten(testForApi(testDraft(state.test))); }
   Object.assign(view, { run, rows, result: result || (finished(run) ? row || null : null), live: finished(run) ? new Map() : view.live });
   update();
 }
 export const showRow = (id) => mutate(() => follow(state.testView.run.id, id));
 export async function runDraft(test, definition) {
   const view = state.testView;
+  view.ran = asWritten(definition);
+  view.older = false;
   const run = await api.post('/test-runs', { definition: { ...definition, id: test.id }, workspaceId: test.workspaceId, label: definition.name, ...chosen() });
   if (state.testView !== view) return run;
-  Object.assign(view, { run, rows: [], result: null, live: new Map() });
+  Object.assign(view, { run, own: run.id, rows: [], result: null, live: new Map() });
   update();
   // It may be over before this answer arrived.
   if (finished(await api.get(`/test-runs/${run.id}`))) await follow(run.id);
   return run;
 }
+function* eachStep({ steps = [], cleanup = [] }) { for (const step of [...steps, ...cleanup]) { yield step; if (step.steps) yield* eachStep(step); } }
+const asWritten = (definition) => new Map([...eachStep(definition)].map((step) => [step.id, JSON.stringify(step)]));
+// Was this step changed since the run that is shown?
+export const isStale = (step) => !!(state.testView && state.testView.ran && state.testView.ran.has(step.id) && state.testView.ran.get(step.id) !== JSON.stringify(step));
 // → what happened to a step in the run that is shown: { status, … } or null
 export function stepOutcome(id) {
   const view = state.testView;
@@ -82,11 +91,14 @@ export const stopRun = (id) => mutate(() => api.post(`/test-runs/${id}/cancel`))
 export async function openTestRun(id, resultId) {
   const run = await api.get(`/test-runs/${id}`);
   if (state.route.params.run !== id) return;
-  const before = state.testRun && state.testRun.id === id;
+  const before = state.testRun && state.testRun.id === id ? state.testRun : null;
   set({ testRun: run, ...(before ? {} : { testResult: null }) });
-  const wanted = resultId || (state.testResult && state.testResult.id) || (run.results.find((item) => item.status === 'failed') || run.results.find((item) => item.durationMs != null) || {}).id;
+  // Until one is chosen by hand, the first that failed is the one to look at.
+  if (resultId) state.testRun.picked = resultId; else if (before && before.picked) state.testRun.picked = before.picked;
+  const wanted = state.testRun.picked || (run.results.find((item) => item.status === 'failed') || run.results.find((item) => item.durationMs != null) || {}).id;
   if (wanted) await openResult(wanted);
 }
+export const pickResult = (id) => { state.testRun.picked = id; return openResult(id); };
 export async function openResult(id) {
   const result = await api.get(`/test-results/${id}`);
   if (state.testRun && state.testRun.id === result.runId) set({ testResult: result });

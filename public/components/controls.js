@@ -6,8 +6,10 @@ import { icon } from './icons.js';
 
 // button('Save', save, { kind: 'primary', icon: 'check' }). With `label` the
 // button shows only its icon and the label becomes its accessible name.
-export function button(text, onclick, { kind = '', small = false, icon: name, label, type = 'button', disabled = false, ...rest } = {}) {
-  return h('button', { type, class: `btn ${kind} ${small ? 'sm' : ''} ${text ? '' : 'icon'}`, onclick, disabled, 'aria-label': label, title: label, ...rest }, name && icon(name, { w: small ? 14 : 16 }), text);
+// `waiting` is for a button that will be back in a moment: it does nothing, but keeps
+// the focus, which `disabled` would lose.
+export function button(text, onclick, { kind = '', small = false, icon: name, label, type = 'button', disabled = false, waiting = false, ...rest } = {}) {
+  return h('button', { type, class: `btn ${kind} ${small ? 'sm' : ''} ${text ? '' : 'icon'}`, onclick: waiting ? (event) => event.preventDefault() : onclick, 'aria-disabled': waiting ? 'true' : undefined, disabled, 'aria-label': label, title: label, ...rest }, name && icon(name, { w: small ? 14 : 16 }), text);
 }
 export function linkButton(text, href, { kind = '', small = false, icon: name } = {}) {
   return h('a', { class: `btn ${kind} ${small ? 'sm' : ''}`, href }, name && icon(name), text);

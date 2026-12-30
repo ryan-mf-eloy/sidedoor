@@ -1046,7 +1046,7 @@ const readingProblems = (page) => page.evaluate(() => {
   const describe = (el) => `${el.tagName}.${el.className} "${(el.textContent || '').trim().slice(0, 40)}"`;
   const modal = [...document.querySelectorAll('dialog[open]')].at(-1);
   for (const el of (modal || document.body).querySelectorAll('*')) {
-    if (!el.checkVisibility({ visibilityProperty: true }) || el.closest('svg, :disabled, option, .sr-only')) continue;
+    if (!el.checkVisibility({ visibilityProperty: true }) || el.closest('svg, :disabled, [aria-disabled=true], option, .sr-only')) continue;
     const text = [...el.childNodes].some((node) => node.nodeType === 3 && node.data.trim());
     if (text) {
       const style = getComputedStyle(el);

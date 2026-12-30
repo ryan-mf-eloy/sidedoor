@@ -42,7 +42,8 @@ export function set(patch) { Object.assign(state, patch); update(); }
 let nextId = 1;
 export function toast(text, { kind = 'info', action = null, ms = 5000 } = {}) {
   const item = { id: nextId++, text, kind, action };
-  state.toasts = [...state.toasts.slice(-3), item];
+  // The same words again replace the ones that are still there.
+  state.toasts = [...state.toasts.filter((other) => other.text !== text || other.action).slice(-3), item];
   item.timer = setTimeout(() => dismissToast(item.id), kind === 'error' ? 12_000 : ms);
   update();
   return item.id;

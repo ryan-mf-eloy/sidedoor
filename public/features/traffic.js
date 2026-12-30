@@ -238,11 +238,12 @@ export function traffic(endpoint) {
   return [
     h('div', { class: 'filters', key: 'filters', role: 'search' },
       searchInput(t('Search event, path, headers or body'), feed.filters.search, (v) => setFilter('search', v), { id: 'feed-search', 'aria-label': t('Search requests') }),
-      select(feed.filters.method, [['', t('Any method')], ...METHODS], (v) => setFilter('method', v), { 'aria-label': t('Method'), fit: true })(),
+      // What is selected takes the place of the filters, so that the list stays where it is.
+      state.selection.length === 0 && [select(feed.filters.method, [['', t('Any method')], ...METHODS], (v) => setFilter('method', v), { 'aria-label': t('Method'), fit: true })(),
       select(feed.filters.outcome, [['', t('Any result')], ...OUTCOME_LIST.map(([id, label]) => [id, t(label)])], (v) => setFilter('outcome', v), { 'aria-label': t('Result'), fit: true })(),
-      select(feed.filters.status, [['', t('Any status')], '2xx', '3xx', '4xx', '5xx'], (v) => setFilter('status', v), { 'aria-label': t('Status'), fit: true })(),
-      h('span', { class: 'small muted nowrap', role: 'status' }, filtered ? plural(feed.total, '{n} found', '{n} found') : plural(feed.total, '{n} request', '{n} requests')),
-      h('span', { class: 'grow' }), savedSearches(endpoint, filtered),
+      select(feed.filters.status, [['', t('Any status')], '2xx', '3xx', '4xx', '5xx'], (v) => setFilter('status', v), { 'aria-label': t('Status'), fit: true })()],
+      state.selection.length === 0 && h('span', { class: 'small muted nowrap', role: 'status' }, filtered ? plural(feed.total, '{n} found', '{n} found') : plural(feed.total, '{n} request', '{n} requests')),
+      h('span', { class: 'grow' }), state.selection.length === 0 && savedSearches(endpoint, filtered),
       state.selection.length > 0 && [
         h('span', { class: 'small strong', role: 'status' }, plural(state.selection.length, '{n} selected', '{n} selected')),
         button(t('Compare'), () => go('compare', { id: endpoint.id, a, b }), { small: true, icon: 'compare', disabled: state.selection.length !== 2, title: t('Select two requests to compare them') }),

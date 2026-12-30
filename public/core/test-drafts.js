@@ -55,10 +55,10 @@ export function stepDraft(step) {
   const { type } = step;
   if (['request', 'event', 'websocket'].includes(type)) out.headersText = headersToText(headers);
   if (['set', 'test', 'mock'].includes(type)) out.values = pairs(values);
-  if (type === 'request') Object.assign(out, { method: step.method || 'GET', url: step.url || '', queryText: headersToText(query), bodyType: step.bodyType || (body ? 'text' : 'none'), body: body || '', variables: step.variables || '', timeoutMs: step.timeoutMs || 30_000, times: step.times || 1, concurrency: step.concurrency || 1, followRedirects: step.followRedirects !== false, auth: { type: 'none', token: '', user: '', pass: '', name: 'X-Api-Key', in: 'header', ...auth } });
-  if (type === 'event') Object.assign(out, { provider: step.provider || '', event: step.event || '', to: step.to || '', path: step.path || '', ownBody: !!body, body: body || '', secret: step.secret || '', sign: step.sign !== false, copies: step.copies || 1, duplicates: step.duplicates || 0, shuffle: !!step.shuffle, concurrency: step.concurrency || 1, retries: step.retries || 0, badSignatures: step.badSignatures || 0 });
-  if (type === 'expect') { const [count, number] = COUNTS(step); Object.assign(out, { endpoint: step.endpoint || '', method: step.method || '', path: step.path || '', signature: step.signature || '', where: (where || []).map((rule) => ({ field: rule.field, key: rule.key || '', op: rule.op || 'equals', value: textOf(rule.value) })), count, number, most: step.atMost ?? '', withinMs: step.withinMs ?? 5000, onlyNew: !!step.onlyNew }); for (const key of ['exactly', 'atLeast', 'atMost']) delete out[key]; }
-  if (type === 'mock') Object.assign(out, { endpoint: step.endpoint || '', action: step.action || 'respond', route: step.route || '', response: step.response || '', times: step.times || 1 });
+  if (type === 'request') Object.assign(out, { method: step.method || 'GET', url: step.url || '', queryText: headersToText(query), bodyType: step.bodyType || (body ? 'text' : 'none'), body: body || '', variables: step.variables || '', timeoutMs: step.timeoutMs || 30_000, times: step.times || 1, concurrency: step.concurrency || 1, followRedirects: step.followRedirects !== false, cookies: step.cookies !== false, auth: { type: 'none', token: '', user: '', pass: '', name: 'X-Api-Key', in: 'header', ...auth } });
+  if (type === 'event') Object.assign(out, { provider: step.provider || '', event: step.event || '', to: step.to || '', path: step.path || '', ownBody: !!body, body: body || '', secret: step.secret || '', sign: step.sign !== false, signedAgoMs: step.signedAgoMs || 0, copies: step.copies || 1, duplicates: step.duplicates || 0, shuffle: !!step.shuffle, concurrency: step.concurrency || 1, retries: step.retries || 0, badSignatures: step.badSignatures || 0 });
+  if (type === 'expect') { const [count, number] = COUNTS(step); Object.assign(out, { endpoint: step.endpoint || '', method: step.method || '', path: step.path || '', signature: step.signature || '', where: (where || []).map((rule) => ({ field: rule.field, key: rule.key || '', op: rule.op || 'equals', value: textOf(rule.value) })), count, number, most: step.atMost ?? '', withinMs: step.withinMs ?? 5000, watchMs: step.watchMs ?? 1000, onlyNew: !!step.onlyNew }); for (const key of ['exactly', 'atLeast', 'atMost']) delete out[key]; }
+  if (type === 'mock') Object.assign(out, { endpoint: step.endpoint || '', action: step.action || 'respond', route: step.route || '', response: step.response || '', times: step.times || 1, status: step.status || 500 });
   if (type === 'websocket') Object.assign(out, { url: step.url || '', messages: (messages || []).map((m) => ({ send: m.send || '', expect: m.expect || '', withinMs: m.withinMs ?? 5000 })) });
   if (type === 'test') out.test = step.test || '';
   if (type === 'group') Object.assign(out, { steps: (steps || []).map(stepDraft), times: step.times || 1, each: step.each || '', as: step.as || '', parallel: !!step.parallel, repeat: step.each ? 'each' : step.times > 1 ? 'times' : 'once' });
@@ -78,11 +78,11 @@ export function stepForApi(draft, at = 'step') {
     const query = draft.queryText.trim() ? { query: headersFromText(draft.queryText, `${at}.query`) } : {};
     return { ...out, method: draft.method, url: draft.url, ...headers, ...query, bodyType: draft.bodyType, ...(draft.bodyType !== 'none' ? { body: draft.body } : {}), ...(draft.bodyType === 'graphql' && draft.variables.trim() ? { variables: draft.variables } : {}),
       ...(auth.type === 'bearer' ? { auth: { type: 'bearer', token: auth.token } } : auth.type === 'basic' ? { auth: { type: 'basic', user: auth.user, pass: auth.pass } } : auth.type === 'apikey' ? { auth: { type: 'apikey', name: auth.name, in: auth.in, token: auth.token } } : {}),
-      ...(draft.timeoutMs !== 30_000 ? { timeoutMs: draft.timeoutMs } : {}), ...(draft.followRedirects ? {} : { followRedirects: false }), ...(draft.times > 1 ? { times: draft.times, concurrency: draft.concurrency } : {}) };
+      ...(draft.timeoutMs !== 30_000 ? { timeoutMs: draft.timeoutMs } : {}), ...(draft.followRedirects ? {} : { followRedirects: false }), ...(draft.cookies ? {} : { cookies: false }), ...(draft.times > 1 ? { times: draft.times, concurrency: draft.concurrency } : {}) };
   }
-  if (type === 'event') return { ...out, ...headers, provider: draft.provider, ...(draft.provider ? { event: draft.event } : {}), to: draft.to, ...given({ path: draft.path, secret: draft.secret }), ...(draft.ownBody || !draft.provider ? { body: draft.body } : {}), ...(draft.sign ? {} : { sign: false }), ...Object.fromEntries([['copies', 1], ['duplicates', 0], ['concurrency', 1], ['retries', 0], ['badSignatures', 0]].filter(([key, base]) => draft[key] !== base).map(([key]) => [key, draft[key]])), ...(draft.shuffle ? { shuffle: true } : {}) };
-  if (type === 'expect') return { ...out, endpoint: draft.endpoint, ...given({ method: draft.method, path: draft.path, signature: draft.signature }), ...(draft.where.length ? { where: draft.where.map(({ field, key, op, value }) => ({ field, key, op, ...(/exists$/.test(op) ? {} : { value }) })) } : {}), ...{ none: { exactly: 0 }, exactly: { exactly: draft.number }, atLeast: draft.number === 1 ? {} : { atLeast: draft.number }, atMost: { atMost: draft.number }, between: { atLeast: draft.number, atMost: draft.most } }[draft.count], withinMs: draft.withinMs, ...(draft.onlyNew ? { onlyNew: true } : {}) };
-  if (type === 'mock') return { ...out, endpoint: draft.endpoint, action: draft.action, ...{ respond: given({ route: draft.route, response: draft.response }), fail: { times: draft.times }, remember: { values: fromPairs(draft.values, `${at}.values`) }, reset: {} }[draft.action] };
+  if (type === 'event') return { ...out, ...headers, provider: draft.provider, ...(draft.provider ? { event: draft.event } : {}), to: draft.to, ...given({ path: draft.path, secret: draft.secret }), ...(draft.ownBody || !draft.provider ? { body: draft.body } : {}), ...(draft.sign ? {} : { sign: false }), ...(draft.signedAgoMs ? { signedAgoMs: draft.signedAgoMs } : {}), ...Object.fromEntries([['copies', 1], ['duplicates', 0], ['concurrency', 1], ['retries', 0], ['badSignatures', 0]].filter(([key, base]) => draft[key] !== base).map(([key]) => [key, draft[key]])), ...(draft.shuffle ? { shuffle: true } : {}) };
+  if (type === 'expect') return { ...out, endpoint: draft.endpoint, ...given({ method: draft.method, path: draft.path, signature: draft.signature }), ...(draft.where.length ? { where: draft.where.map(({ field, key, op, value }) => ({ field, key, op, ...(/exists$/.test(op) ? {} : { value }) })) } : {}), ...{ none: { exactly: 0 }, exactly: { exactly: draft.number }, atLeast: draft.number === 1 ? {} : { atLeast: draft.number }, atMost: { atMost: draft.number }, between: { atLeast: draft.number, atMost: draft.most } }[draft.count], withinMs: draft.withinMs, ...(draft.count === 'exactly' && draft.watchMs !== 1000 ? { watchMs: draft.watchMs } : {}), ...(draft.onlyNew ? { onlyNew: true } : {}) };
+  if (type === 'mock') return { ...out, endpoint: draft.endpoint, action: draft.action, ...{ respond: given({ route: draft.route, response: draft.response }), fail: { times: draft.times, ...(draft.status !== 500 ? { status: draft.status } : {}) }, remember: { values: fromPairs(draft.values, `${at}.values`) }, reset: {} }[draft.action] };
   if (type === 'wait') return { ...out, ms: draft.ms };
   if (type === 'set') return { ...out, values: fromPairs(draft.values, `${at}.values`) };
   if (type === 'websocket') return { ...out, ...headers, url: draft.url, messages: draft.messages.filter((m) => m.send || m.expect).map((m) => ({ ...given({ send: m.send, expect: m.expect }), ...(m.expect ? { withinMs: m.withinMs } : {}) })) };
@@ -141,6 +141,22 @@ export function moveStep(draft, id, by) {
   list.splice(to, 0, ...list.splice(found.index, 1));
   return true;
 }
+// Puts a step before or after another one, in whatever list that one is.
+export function placeStep(draft, id, target, after) {
+  const from = findStep(draft, id);
+  const to = findStep(draft, target);
+  if (!from || !to || id === target || to.path.startsWith(`${from.path}.`)) return false;
+  const [step] = at(draft, from.list).splice(from.index, 1);
+  const now = findStep(draft, target);
+  at(draft, now.list).splice(now.index + (after ? 1 : 0), 0, step);
+  return true;
+}
+// The test as far as this step, for trying it out.
+export function upTo(draft, id) {
+  const { path } = findStep(draft, id);
+  const [list, index] = path.split('.');
+  return list === 'steps' ? { ...draft, steps: draft.steps.slice(0, Number(index) + 1) } : draft;
+}
 // A copy with ids of its own, inner steps included.
 export function copyOf(step) { const copy = JSON.parse(JSON.stringify(step)); const renew = (item) => { item.id = newId(); for (const child of item.steps || []) renew(child); }; renew(copy); return copy; }
 
@@ -157,10 +173,10 @@ export function stepTitle(step) {
 }
 
 // Names that can be used in a step: everything known before it.
-export function variablesBefore(draft, id, environment = []) {
+export function variablesBefore(draft, id, environment = [], givenBy = () => []) {
   const names = new Map([['sidegate', t('Address of the mocks and webhooks')]]);
-  for (const item of environment) names.set(item.name, item.secret ? t('Secret of the environment') : t('From the environment'));
   for (const item of draft.variables) if (item.name.trim()) names.set(item.name.trim(), t('Variable of this test'));
+  for (const item of environment) names.set(item.name, item.secret ? t('Secret of the environment') : t('From the environment'));
   try { for (const row of JSON.parse(draft.dataText || '[]')) for (const name of Object.keys(row)) names.set(name, t('From the data')); } catch { /* being typed */ }
   let inside = [];
   for (const { step, path } of walkSteps(draft)) {
@@ -168,6 +184,7 @@ export function variablesBefore(draft, id, environment = []) {
     if (step.id === id) { for (const { step: group } of inside) if (group.repeat !== 'once') { names.set('index', t('Position in the loop, from 0')); if (group.repeat === 'each') names.set(group.as.trim() || 'item', t('Current item of the loop')); } break; }
     if (step.type === 'group') inside.push({ step, path });
     for (const item of step.save) if (item.name.trim()) names.set(item.name.trim(), t('Saved by “{step}”', { step: stepTitle(step) }));
+    if (step.type === 'test') for (const name of givenBy(step.test)) names.set(name, t('Saved by “{step}”', { step: step.test }));
     if (step.type === 'set') for (const item of step.values) if (item.name.trim()) names.set(item.name.trim(), t('Set by “{step}”', { step: stepTitle(step) }));
   }
   return [...names].map(([name, description]) => ({ name, description }));
@@ -200,3 +217,13 @@ export function pathsOf(text, limit = 200) {
   visit(value, '', 0);
   return out;
 }
+
+// Rows of data as a table, when they are simple enough for one.
+export function tableOf(text) {
+  let rows;
+  try { rows = JSON.parse(text || '[]'); } catch { return null; }
+  if (!Array.isArray(rows) || rows.length > 100 || !rows.every((row) => isObject(row) && Object.values(row).every((value) => value === null || typeof value !== 'object'))) return null;
+  const columns = [...new Set(rows.flatMap((row) => Object.keys(row)))];
+  return columns.length <= 12 ? { columns, rows: rows.map((row) => columns.map((name) => textOf(row[name]))) } : null;
+}
+export const textFromTable = ({ columns, rows }) => JSON.stringify(rows.map((row) => Object.fromEntries(columns.map((name, i) => [name, valueOf(row[i] ?? '')]))), null, 2);

@@ -5,10 +5,10 @@ import * as api from '../core/api.js';
 import { plural, relative, t } from '../core/i18n.js';
 import { edit, form, isDirty, mutate, state, submit, toast, update } from '../core/store.js';
 import { href, replaceQuery } from '../core/data.js';
-import { environmentOf, finished, loadTests, runDraft, showRow, stepOutcome, stopRun } from '../core/tests.js';
+import { environmentOf, finished, isStale, loadTests, runDraft, showRow, stepOutcome, stopRun } from '../core/tests.js';
 import { numeric } from '../core/drafts.js';
-import { NO_VALUE, STEP_TYPES, at, copyOf, findStep, freshStep, moveStep, pathsOf, rowsFromCsv, stepTitle, testDraft, testForApi, variablesBefore, walkSteps } from '../core/test-drafts.js';
-import { badge, button, codeEditor, field, icon, input, loading, menu, METHODS, miniToggle, moreMenu, note, saveBar, segmented, select, suggest, templateInput, templateSuggestions, textarea, toggle } from '../components/base.js';
+import { NO_VALUE, STEP_TYPES, at, copyOf, findStep, freshStep, moveStep, pathsOf, placeStep, rowsFromCsv, stepForApi, stepTitle, tableOf, testDraft, testForApi, textFromTable, upTo, variablesBefore, walkSteps } from '../core/test-drafts.js';
+import { badge, button, codeEditor, field, icon, input, loading, menu, METHODS, miniToggle, moreMenu, note, openMenu, saveBar, segmented, select, suggest, templateInput, templateSuggestions, textarea, toggle } from '../components/base.js';
 import { condition, routesOf } from './mock.js';
 import { fileInput } from './import.js';
 import { deleteTest, duplicateTest, environmentSelect, runRows, viewSource } from './tests.js';
@@ -28,28 +28,51 @@ export function testScreen() {
   if (!catalog) { catalog = []; api.get('/events/catalog').then((list) => { catalog = list; update(); }, () => {}); }
   const part = PARTS().some(([id]) => id === state.route.params.part) ? state.route.params.part : '';
   const entry = form(formKey(test), testDraft(test));
-  const save = () => { entry.notRun = false; return submit(entry, async (draft) => {
+  // After a refusal the step with the first mistake is the one to look at.
+  const toMistake = () => { const found = Object.keys(entry.errors).map((path) => /^(?:steps|cleanup)\.\d+(?:\.steps\.\d+)*/.exec(path)).find(Boolean); const step = found && at(entry.value, found[0]); if (step && state.route.params.part === '') choose(step.id); };
+  const save = async () => { entry.notRun = false; const saved = await submit(entry, async (draft) => {
     const saved = await api.patch(`/tests/${test.id}`, { ...testForApi(draft), baseVersion: test.version });
     state.test = saved;
     loadTests().catch(() => {});
     return testDraft(saved);
-  }); };
+  }); if (!saved) toMistake(); return saved; };
   const view = state.testView && state.testView.testId === test.id ? state.testView : null;
   const busy = view && view.run && !finished(view.run);
-  const run = () => mutate(async () => {
-    try { await runDraft(test, testForApi(entry.value)); Object.assign(entry, { errors: {}, failed: null }); }
-    catch (error) { if (!error.fields || !Object.keys(error.fields).length) throw error; Object.assign(entry, { errors: error.fields, failed: error.message, notRun: true }); }
+  const run = (until) => mutate(async () => {
+    const draft = typeof until === 'string' ? upTo(entry.value, until) : entry.value;
+    try { await runDraft(test, testForApi(draft)); Object.assign(entry, { errors: {}, failed: null }); }
+    catch (error) { if (!error.fields || !Object.keys(error.fields).length) throw error; Object.assign(entry, { errors: error.fields, failed: error.message, notRun: true }); toMistake(); }
   }, { busy: `run-${test.id}` });
-  return h('div', { class: 'page' },
+  shortcuts = { run: () => (busy ? null : run()), save: () => (isDirty(entry) ? save() : null) };
+  return h('div', { class: 'page test-page' },
     h('div', { class: 'page-head' },
-      h('div', { class: 'grow' }, h('h1', {}, entry.value.name || t('Untitled')), h('div', { class: 'row wrap small muted', style: 'margin-top:6px' }, view && view.run ? [statusBadge(view.run.status === 'queued' ? 'queued' : busy ? 'running' : (view.result && view.result.status) || view.run.status), h('span', {}, relative(view.run.startedAt))] : h('span', {}, t('Never run')), entry.value.suite && h('span', {}, entry.value.suite), !entry.value.enabled && badge(t('Off')))),
+      h('div', { class: 'grow' }, h('h1', {}, entry.value.name || t('Untitled')), h('div', { class: 'row wrap small muted', style: 'margin-top:6px' }, view && view.run ? [statusBadge(view.run.status === 'queued' ? 'queued' : busy ? 'running' : (view.result && view.result.status) || view.run.status), h('span', {}, relative(view.run.startedAt)), view.older && h('span', {}, t('before the last change'))] : h('span', {}, t('Never run')), entry.value.suite && h('span', {}, entry.value.suite), !entry.value.enabled && badge(t('Off')))),
       environmentSelect(),
-      busy ? button(t('Stop'), () => stopRun(view.run.id), { icon: 'stop' }) : button(isDirty(entry) ? t('Run without saving') : t('Run'), run, { kind: 'primary', icon: 'play', disabled: !!state.busy[`run-${test.id}`] || !entry.value.steps.length }),
+      // One button for both, so that the keyboard does not lose its place.
+      button(busy ? t('Stop') : isDirty(entry) ? t('Run without saving') : t('Run'), busy ? () => stopRun(view.run.id) : () => run(), { kind: busy ? '' : 'primary', icon: busy ? 'stop' : 'play', waiting: !busy && (!!state.busy[`run-${test.id}`] || !entry.value.steps.length), 'aria-keyshortcuts': 'Control+Enter' }),
       moreMenu(t('More for this test'), [{ label: t('Duplicate'), icon: 'copy', run: () => duplicateTest(test) }, { label: t('See as text'), icon: 'eye', run: () => viewSource(test) }, null, { label: t('Delete…'), icon: 'trash', danger: true, run: () => deleteTest(test) }])),
     h('nav', { class: 'tabs', 'aria-label': t('Parts of this test') }, PARTS().map(([id, label]) => h('a', { key: id, href: href('test', { test: test.id, part: id }), 'aria-current': id === part ? 'page' : undefined }, label))),
     part === 'runs' ? runsPart() : h('form', { class: 'stack', key: part || 'steps', onsubmit: (event) => { event.preventDefault(); save(); }, onkeydown: (event) => { if (event.key === 'Enter' && event.target.tagName === 'INPUT' && !event.defaultPrevented && !(event.ctrlKey || event.metaKey)) event.preventDefault(); } },
-      part === '' && stepsPart(test, entry, view), part === 'data' && dataPart(entry), part === 'settings' && settingsPart(entry),
-      h('div', { class: 'inset' }, saveBar(entry, save, entry.notRun ? { failure: t('Not run. {reason}') } : {}))));
+      part === '' && stepsPart(test, entry, view, run), part === 'data' && dataPart(entry), part === 'settings' && settingsPart(entry),
+      h('div', { class: 'inset dock' }, saveBar(entry, save, { ...(entry.notRun ? { failure: t('Not run. {reason}') } : {}), describe: (path) => placeOf(entry.value, path) }))));
+}
+
+let shortcuts = null;
+document.addEventListener('keydown', (event) => {
+  if (state.route.name !== 'test' || !shortcuts || state.dialogs.length || !(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) return;
+  const action = event.key === 'Enter' ? shortcuts.run : event.key.toLowerCase() === 's' ? shortcuts.save : null;
+  if (action) { event.preventDefault(); action(); }
+});
+// "steps.1.checks.0.value" in the words of the screen.
+const FIELDS = () => ({ url: t('Address'), to: t('Send it to'), endpoint: t('Mock or webhook'), response: t('Response'), test: t('Test'), ms: t('Time'), checks: t('Check'), save: t('Saved value'), when: t('Condition'), headers: t('Headers'), query: t('Query'), body: t('Body'), values: t('Values'), variables: t('Variables'), data: t('Data'), each: t('List'), where: t('Condition'), messages: t('Message'), name: t('Name'), timeoutMs: t('Time limit') });
+function placeOf(draft, path) {
+  const words = [];
+  const found = /^(steps|cleanup)\.\d+(?:\.steps\.\d+)*/.exec(path);
+  const step = found && at(draft, found[0]);
+  if (step) words.push(stepTitle(step));
+  const [field, index] = path.slice(found ? found[0].length + 1 : 0).split('.');
+  if (field) words.push(`${FIELDS()[field] || field}${/^\d+$/.test(index || '') ? ` ${Number(index) + 1}` : field === 'variables' && index ? ` ${index}` : ''}`);
+  return words.join(' › ');
 }
 
 function runsPart() {
@@ -67,17 +90,34 @@ function pairsEditor(list, change, { id, name = t('name'), value: hint = t('valu
   h('div', {}, button(add, () => { change((rows) => { rows.push({ name: '', value: '' }); }); requestAnimationFrame(() => requestAnimationFrame(() => { const next = document.getElementById(`${id}-${list.length - 1}-name`); if (next) next.focus(); })); }, { small: true, icon: 'plus' })));
 }
 
+// Data as a table, as it would be in a spreadsheet.
+function tableEditor(table, put) {
+  const change = (work) => { const next = { columns: [...table.columns], rows: table.rows.map((row) => [...row]) }; work(next); put(textFromTable(next)); };
+  const free = () => { let name = 'column'; for (let n = 2; table.columns.includes(name); n++) name = `column${n}`; return name; };
+  return h('div', { class: 'scroll-x' }, h('table', { class: 'data sheet' },
+    h('thead', {}, h('tr', {}, table.columns.map((name, i) => h('th', { key: i, scope: 'col' }, h('div', { class: 'row', style: 'gap:2px' }, input(name, () => {}, { mono: true, 'aria-label': t('Name of column {n}', { n: i + 1 }), onchange: (event) => { const wanted = event.target.value.trim(); if (wanted && !table.columns.includes(wanted)) change((next) => { next.columns[i] = wanted; }); else event.target.value = name; } })({}), button('', () => change((next) => { next.columns.splice(i, 1); for (const row of next.rows) row.splice(i, 1); }), { small: true, kind: 'ghost', icon: 'x', label: t('Remove column {name}', { name }) })))), h('th', {}, button('', () => change((next) => { next.columns.push(free()); for (const row of next.rows) row.push(''); }), { small: true, kind: 'ghost', icon: 'plus', label: t('Add column') })))),
+    h('tbody', {}, table.rows.map((row, r) => h('tr', { key: r }, row.map((value, c) => h('td', { key: c }, input(value, (v) => change((next) => { next.rows[r][c] = v; }), { mono: true, 'aria-label': t('{column}, row {n}', { column: table.columns[c], n: r + 1 }) })({}))), h('td', {}, button('', () => change((next) => { next.rows.splice(r, 1); }), { small: true, kind: 'ghost', icon: 'x', label: t('Remove row {n}', { n: r + 1 }) })))))));
+}
 function dataPart(entry) {
   const { value, errors } = entry;
-  const table = (text) => { const rows = rowsFromCsv(text); if (rows) edit(entry, (f) => { f.dataText = JSON.stringify(rows, null, 2); }); else edit(entry, (f) => { f.dataText = text; }); };
+  const environment = environmentOf();
+  const covered = environment ? value.variables.filter((item) => environment.variables.some((other) => other.name === item.name.trim())).map((item) => item.name.trim()) : [];
+  const put = (text) => edit(entry, (f) => { f.dataText = text; });
+  const load = (text) => { const rows = rowsFromCsv(text); put(rows ? JSON.stringify(rows, null, 2) : text); };
+  const table = value.dataText ? tableOf(value.dataText) : null;
+  const mode = table && state.busy.dataMode !== 'json' ? 'table' : 'json';
   let count = 0;
   try { count = JSON.parse(value.dataText || '[]').length || 0; } catch { /* being typed */ }
   return h('div', { class: 'stack' },
-    h('section', { class: 'card stack' }, h('div', {}, h('h2', {}, t('Variables')), h('p', { class: 'small muted' }, t('Write {{name}} anywhere in a step to use one. A variable of the same name wins over the one of the environment.'))),
-      pairsEditor(value.variables, (work) => edit(entry, (f) => work(f.variables)), { id: 'tv', suggestions: made() })),
-    h('section', { class: 'card stack' }, h('div', { class: 'row wrap' }, h('div', { class: 'grow' }, h('h2', {}, t('Data')), h('p', { class: 'small muted' }, t('Optional. The test runs once for each row, and the columns are variables. A column called “name” names the row.'))), fileInput(table, '.csv,.tsv,.json,.txt'), value.dataText && button(t('Remove data'), () => edit(entry, (f) => { f.dataText = ''; }), { small: true, kind: 'ghost' })),
-      value.dataText ? codeEditor(value.dataText, (v) => edit(entry, (f) => { f.dataText = v; }), { rows: 12, label: t('Data') }) : h('div', {}, button(t('Add rows'), () => edit(entry, (f) => { f.dataText = JSON.stringify([{ name: 'small', amount: 100 }, { name: 'large', amount: 999900 }], null, 2); }), { small: true, icon: 'plus' })),
-      errors.data ? h('div', { class: 'error', role: 'alert' }, t(errors.data)) : count > 0 && h('p', { class: 'small muted' }, plural(count, 'Runs {n} time.', 'Runs {n} times.'))));
+    h('section', { class: 'card stack' }, h('div', {}, h('h2', {}, t('Variables')), h('p', { class: 'small muted' }, t('Write {{name}} anywhere in a step to use one. These are defaults: a variable of the environment with the same name takes their place.'))),
+      pairsEditor(value.variables, (work) => edit(entry, (f) => work(f.variables)), { id: 'tv', suggestions: made() }),
+      covered.length > 0 && note('', t('In {environment}, these come from the environment instead: {names}', { environment: environment.name, names: covered.join(', ') }))),
+    h('section', { class: 'card stack' }, h('div', { class: 'row wrap' }, h('div', { class: 'grow' }, h('h2', {}, t('Data')), h('p', { class: 'small muted' }, t('Optional. The test runs once for each row, and the columns are variables. A column called “name” names the row. A CSV file can be loaded.'))),
+      table && segmented(t('View'), mode, [['table', t('Table')], ['json', 'JSON']], (v) => { state.busy.dataMode = v; update(); }), fileInput(load, '.csv,.tsv,.json,.txt'), value.dataText && button(t('Remove data'), () => put(''), { small: true, kind: 'ghost' })),
+    !value.dataText ? h('div', {}, button(t('Add rows'), () => put(JSON.stringify([{ name: 'small', amount: 100 }, { name: 'large', amount: 999900 }], null, 2)), { small: true, icon: 'plus' }))
+      : mode === 'table' ? [tableEditor(table, put), h('div', {}, button(t('Add row'), () => put(textFromTable({ columns: table.columns, rows: [...table.rows, table.columns.map(() => '')] })), { small: true, icon: 'plus' }))]
+        : codeEditor(value.dataText, put, { rows: 12, label: t('Data') }),
+    errors.data ? h('div', { class: 'error', role: 'alert' }, t(errors.data)) : count > 0 && h('p', { class: 'small muted' }, plural(count, 'Runs {n} time.', 'Runs {n} times.'))));
 }
 function settingsPart(entry) {
   const { value, errors } = entry;
@@ -102,13 +142,22 @@ function addMenu(entry, list, label, { small = true, kind = '' } = {}) {
 }
 // Below the list on a small screen, so it is brought into view.
 const choose = (id) => { replaceQuery({ ...state.route.query, step: id }); update(); if (window.innerWidth <= 900) requestAnimationFrame(() => requestAnimationFrame(() => { const panel = document.getElementById('step-panel'); if (panel) panel.scrollIntoView({ block: 'start' }); })); };
+let dragged = null;
 function stepButton({ step, path, depth, index, total }, entry, chosen) {
   const outcome = stepOutcome(step.id);
   const wrong = Object.keys(entry.errors).some((key) => key.startsWith(`${path}.`) && !key.startsWith(`${path}.steps.`));
   const move = (by) => { edit(entry, (f) => { moveStep(f, step.id, by); }); requestAnimationFrame(() => { const el = document.getElementById(`step-${step.id}`); if (el) el.focus(); }); };
-  return h('li', { key: step.id, style: depth ? `padding-left:${Math.min(depth, 5) * 18}px` : undefined },
+  // Dragged with the mouse; Alt and the arrows do the same.
+  const half = (event) => { const box = event.currentTarget.getBoundingClientRect(); return event.clientY > box.top + box.height / 2; };
+  const mark = (el, side) => { el.classList.toggle('drop-before', side === false); el.classList.toggle('drop-after', side === true); };
+  return h('li', {
+    key: step.id, draggable: 'true', style: depth ? `padding-left:${Math.min(depth, 5) * 18}px` : undefined,
+    ondragstart: (event) => { dragged = step.id; event.dataTransfer.effectAllowed = 'move'; event.dataTransfer.setData('text/plain', stepTitle(step)); },
+    ondragover: (event) => { if (!dragged) return; event.preventDefault(); mark(event.currentTarget, half(event)); }, ondragleave: (event) => mark(event.currentTarget),
+    ondrop: (event) => { event.preventDefault(); mark(event.currentTarget); const id = dragged; dragged = null; if (id) edit(entry, (f) => { placeStep(f, id, step.id, half(event)); }); }, ondragend: () => { dragged = null; },
+  },
     h('button', {
-      type: 'button', id: `step-${step.id}`, class: `list-row step-row ${step.enabled ? '' : 'off'}`, 'aria-current': chosen ? 'true' : undefined, title: t('Alt and the arrow keys move it'), onclick: () => choose(step.id),
+      type: 'button', id: `step-${step.id}`, class: `list-row step-row ${step.enabled ? '' : 'off'}`, 'aria-current': chosen ? 'true' : undefined, title: t('Drag it to another place, or press Alt and an arrow key'), onclick: () => choose(step.id),
       onkeydown: (event) => {
         if (event.altKey && ['ArrowUp', 'ArrowDown'].includes(event.key)) { event.preventDefault(); const by = event.key === 'ArrowUp' ? -1 : 1; if (index + by >= 0 && index + by < total) move(by); return; }
         const next = { ArrowDown: 1, ArrowUp: -1 }[event.key];
@@ -139,7 +188,7 @@ function stepList(entry, name, chosen) {
   flush();
   return h('ol', { class: 'card flush step-list' }, out);
 }
-function stepsPart(test, entry, view) {
+function stepsPart(test, entry, view, run) {
   const { value } = entry;
   const chosen = findStep(value, state.route.query.step) || [...walkSteps(value)].find(({ step }) => { const found = stepOutcome(step.id); return found && found.status === 'failed' && step.type !== 'group'; }) || [...walkSteps(value)][0] || null;
   const rows = view && view.rows.length > 1 ? view.rows : [];
@@ -150,37 +199,46 @@ function stepsPart(test, entry, view) {
       h('div', {}, addMenu(entry, 'steps', t('Add step'), { small: false })),
       h('div', { style: 'margin-top:14px' }, h('h3', {}, t('Clean-up')), h('p', { class: 'small muted' }, t('Always runs at the end, also after a failure.'))),
       value.cleanup.length > 0 && stepList(entry, 'cleanup', chosen), h('div', {}, addMenu(entry, 'cleanup', t('Add clean-up step')))),
-    h('div', { class: 'stack', id: 'step-panel', key: chosen ? chosen.step.id : 'none' }, chosen ? stepPanel(test, entry, chosen) : h('div', { class: 'card' }, h('p', { class: 'muted' }, t('Add a step to begin.')))));
+    h('div', { class: 'stack', id: 'step-panel', key: chosen ? chosen.step.id : 'none' }, chosen ? stepPanel(test, entry, chosen, run) : h('div', { class: 'card' }, h('p', { class: 'muted' }, t('Add a step to begin.')))));
 }
 
 // ---------------- one step ----------------
-function stepPanel(test, entry, { step, path, list, index, total }) {
+function stepPanel(test, entry, { step, path, list, index, total }, run) {
   const change = (work) => edit(entry, (f) => work(at(f, path)));
   const put = (key, map = (v) => v) => (v) => change((s) => { s[key] = map(v); });
   const E = (key) => entry.errors[`${path}.${key}`];
   const kind = STEP_TYPES[step.type];
   const environment = environmentOf();
-  const suggestions = variableSuggestions(variablesBefore(entry.value, step.id, environment ? environment.variables : []));
+  const suggestions = variableSuggestions(variablesBefore(entry.value, step.id, environment ? environment.variables : [], (name) => (state.tests.tests.find((other) => other.name === name) || { gives: [] }).gives));
   const ctx = { entry, step, path, change, put, E, suggestions, id: `st-${step.id}`, text: (value, oninput, props) => templateInput(value, oninput, suggestions, props) };
   const outcome = stepOutcome(step.id);
+  const stale = outcome && (() => { try { return isStale(stepForApi(step, path)); } catch { return true; } })();
   const remove = () => { const next = at(entry.value, list)[index + 1] || at(entry.value, list)[index - 1]; edit(entry, (f) => { at(f, list).splice(index, 1); }); choose(next ? next.id : undefined); };
   const actions = {
-    onCheck: (from, op) => { change((s) => { s.checks.push({ on: 'body', path: from, op, value: op === 'equals' ? textAt(outcome, step, from) : '' }); }); toast(t('Check added'), { kind: 'success' }); },
-    onSave: (from) => { const name = nameFor(from, step); change((s) => { s.save.push({ name, on: 'body', path: from, match: '' }); }); toast(t('Saved in {name}. Use it in later steps as {use}', { name, use: `{{${name}}}` }), { kind: 'success' }); },
+    onCheck: (from, op, on = 'body') => {
+      const value = op === 'equals' ? (on === 'header' ? String(((step.type === 'expect' ? outcome.request : outcome.response).headers || {})[from] ?? '') : textAt(outcome, step, from)) : '';
+      // A credential is not shown, so its value cannot be known here.
+      const hidden = value.includes('••');
+      change((s) => { s.checks.push({ on, path: from, op: hidden ? 'exists' : op, value: hidden ? '' : value }); });
+      toast(hidden ? t('Its value is hidden, so the check is that it is there') : t('Check added'), { kind: 'success', ms: hidden ? 5000 : 2000 });
+    },
+    onSave: (from, on = 'body') => { const name = nameFor(from, step); change((s) => { s.save.push({ name, on, path: from, match: '' }); }); toast(t('Saved in {name}. Use it in later steps as {use}', { name, use: `{{${name}}}` }), { kind: 'success' }); },
   };
   return [
     h('section', { class: 'card stack' },
       h('div', { class: 'row' }, h('span', { class: 'sign muted' }, icon(kind.icon, { w: 18 })), h('h2', { class: 'grow' }, t(kind.label)),
         miniToggle(t('This step is on'), step.enabled, () => put('enabled')(!step.enabled)),
-        moreMenu(t('More for this step'), [
+        h('span', { class: 'step-more' }, moreMenu(t('More for this step'), [
+          { label: t('Run up to here'), hint: t('With its clean-up'), icon: 'play', run: () => run(step.id) }, null,
+          ...[[t('Add a step before…'), 0], [t('Add a step after…'), 1]].map(([label, by]) => ({ label, icon: 'plus', run: () => openMenu(document.querySelector('#step-panel .step-more [aria-haspopup=menu]'), typeItems((type) => { const next = freshStep(type); edit(entry, (f) => { at(f, list).splice(index + by, 0, next); }); choose(next.id); })) })),
           { label: t('Duplicate'), icon: 'copy', run: () => { const copy = copyOf(step); edit(entry, (f) => { at(f, list).splice(index + 1, 0, copy); }); choose(copy.id); } },
           ...(index > 0 ? [{ label: t('Move up'), icon: 'up', run: () => edit(entry, (f) => { moveStep(f, step.id, -1); }) }] : []), ...(index < total - 1 ? [{ label: t('Move down'), icon: 'down', run: () => edit(entry, (f) => { moveStep(f, step.id, 1); }) }] : []), null,
           { label: t('Remove'), icon: 'trash', danger: true, run: remove },
-        ])),
+        ]))),
       E('type') && note('danger', E('type')),
       EDITORS[step.type](ctx, test),
       options(ctx)),
-    outcome && !['queued', 'running'].includes(outcome.status) && outcome.status !== 'not_run' && h('section', { class: 'card stack', key: 'outcome' }, h('div', { class: 'row' }, h('h2', { class: 'grow' }, t('What happened')), statusBadge(outcome.status), outcome.tries > 1 && badge(t('{n} tries', { n: outcome.tries }))), stepDetail(outcome, `now-${step.id}`, actions)),
+    outcome && !['queued', 'running'].includes(outcome.status) && outcome.status !== 'not_run' && h('section', { class: 'card stack', key: 'outcome' }, h('div', { class: 'row' }, h('h2', { class: 'grow' }, t('What happened')), stale && badge(t('Changed since'), 'warning'), statusBadge(outcome.status), outcome.tries > 1 && badge(t('{n} tries', { n: outcome.tries }))), stepDetail(outcome, `now-${step.id}`, actions)),
     kind.sources.length > 0 && checksCard(ctx, outcome),
     kind.sources.length > 0 && step.type !== 'set' && step.type !== 'check' && saveCard(ctx, outcome),
   ];
@@ -209,11 +267,15 @@ const made = () => templateSuggestions('mockResponse').filter((item) => item.gro
 const SOURCES = () => ({ status: t('Status'), body: t('Body'), header: t('Header'), time: t('Time in ms'), text: t('Body as text'), size: t('Size in bytes'), method: t('Method'), path: t('Path'), query: t('Query'), count: t('How many'), result: t('Result'), variable: t('Variable') });
 const OPS = () => [['equals', t('is')], ['not_equal', t('is not')], ['contains', t('contains')], ['not_contains', t('does not contain')], ['exists', t('is there')], ['not_exists', t('is not there')], ['empty', t('is empty')], ['not_empty', t('is not empty')], ['>', t('is more than')], ['>=', t('is at least')], ['<', t('is less than')], ['<=', t('is at most')], ['in', t('is one of')], ['length', t('has this many items')], ['type', t('is of type')], ['regex', t('matches the pattern')], ['not_regex', t('does not match the pattern')], ['matches', t('contains this JSON')], ['schema', t('fits this JSON Schema')]];
 const HAS_PATH = { body: 'data.id', header: 'content-type', query: 'page', variable: 'orderId', result: 'p95' };
-const RESULTS = { request: ['answered', 'failed', 'p50', 'p95', 'maxMs', 'averageMs', 'redirects', 'url'], event: ['sent', 'signed', 'outcome', 'signature', 'delivered', 'sends', 'retried', 'badSignaturesAccepted', 'slowestMs'], websocket: ['[0]', '[1]'] };
+const RESULTS = () => ({
+  request: [['redirects', t('How many redirects were followed')], ['url', t('Where they led')], ['answered', t('Sent many times: answers that came')], ['failed', t('… that did not')], ['p95', t('… time in ms that 95% stayed under')], ['p50', t('… the middle time in ms')], ['maxMs', t('… the slowest, in ms')]],
+  event: [['sent.id', t('Id of the event that was sent')], ['sent', t('The whole event')], ['signature', t('Sent to a webhook of Sidegate: valid or invalid')], ['outcome', t('… what became of it')], ['delivered', t('Repeated: how many were accepted')], ['sends', t('… how often it was sent')], ['retried', t('… how often again after an error')], ['badSignaturesAccepted', t('… bad signatures that got through')]],
+  websocket: [['[0]', t('The first message')], ['[1]', t('The second message')]],
+});
 function pathField(item, onpick, { id, step, outcome, names, label }) {
   if (!HAS_PATH[item.on]) return null;
-  const list = item.on === 'body' ? pathsOf(bodyOf(outcome, step) || '') : item.on === 'header' ? Object.keys((outcome && (outcome.response || outcome.request) || {}).headers || {}) : item.on === 'variable' ? names : item.on === 'result' ? RESULTS[step.type] || [] : [];
-  return h('div', { style: 'flex:2 1 150px' }, suggest(item.path, onpick, list, { mono: true, 'aria-label': label, placeholder: item.on === 'body' ? t('field, or empty for all') : HAS_PATH[item.on] })({ id }));
+  const list = item.on === 'body' ? pathsOf(bodyOf(outcome, step) || '') : item.on === 'header' ? Object.keys((outcome && (outcome.response || outcome.request) || {}).headers || {}) : item.on === 'variable' ? names : item.on === 'result' ? (RESULTS()[step.type] || []).map(([id, hint]) => ({ id, label: id, hint })) : [];
+  return h('div', { class: 'path', style: 'flex:2 1 150px' }, suggest(item.path, onpick, list, { mono: true, 'aria-label': label, placeholder: item.on === 'body' ? t('field, or empty for all') : HAS_PATH[item.on] })({ id }));
 }
 function checkRow(check, i, ctx, { change, remove, outcome, sources, label }) {
   const { step, suggestions, E, id } = ctx;
@@ -222,11 +284,13 @@ function checkRow(check, i, ctx, { change, remove, outcome, sources, label }) {
   const key = `${id}-check-${i}`;
   const error = E && ['on', 'path', 'op', 'value'].map((name) => E(`checks.${i}.${name}`)).find(Boolean);
   const value = check.op === 'type' ? select(check.value, ['string', 'number', 'integer', 'boolean', 'object', 'array', 'null'], (v) => change('value', v), { 'aria-label': t('Type') })() : templateInput(check.value, (v) => change('value', v), suggestions, { 'aria-label': t('Expected value'), placeholder: check.op === 'in' ? '200, 201' : t('value'), 'aria-invalid': error ? 'true' : undefined })({ id: `${key}-value` });
-  return h('div', { key: i, class: 'stack tight check-row' }, h('div', { class: 'row wrap' },
-    h('div', { style: 'flex:1 1 120px' }, select(check.on, sources.map((name) => [name, SOURCES()[name]]), (v) => change('on', v), { 'aria-label': label || t('What to check') })()),
+  const hasPath = !!HAS_PATH[check.on];
+  const hasValue = !NO_VALUE.test(check.op) && !wide;
+  return h('div', { key: i, class: 'stack tight' }, h('div', { class: `check-row ${hasPath ? '' : 'no-path'} ${hasValue ? '' : 'no-value'}` },
+    h('div', { class: 'on' }, select(check.on, sources.map((name) => [name, SOURCES()[name]]), (v) => change('on', v), { 'aria-label': label || t('What to check') })()),
     pathField(check, (v) => change('path', v), { id: `${key}-path`, step, outcome, names, label: t('Name or path') }),
-    h('div', { style: 'flex:1.4 1 140px' }, select(check.op, OPS(), (v) => change('op', v), { 'aria-label': t('Comparison') })()),
-    !NO_VALUE.test(check.op) && !wide && h('div', { style: 'flex:2 1 130px' }, value),
+    h('div', { class: 'op' }, select(check.op, OPS(), (v) => change('op', v), { 'aria-label': t('Comparison') })()),
+    hasValue && h('div', { class: 'value' }, value),
     remove && button('', remove, { small: true, kind: 'ghost', icon: 'x', label: t('Remove check {n}', { n: i + 1 }) })),
   wide && codeEditor(check.value, (v) => change('value', v), { rows: 5, label: check.op === 'schema' ? t('JSON Schema') : t('Expected JSON'), suggestions, key: `${key}-code` }),
   wide && check.op === 'matches' && h('p', { class: 'hint' }, t('Other fields are allowed. "*" stands for any value.')),
@@ -275,13 +339,13 @@ function options(ctx) {
 }
 
 // ---------------- editors by type ----------------
-const endpointField = (label, value, onpick, list, { id, error, hint }) => field(label, suggest(value, onpick, list.map((ep) => ({ id: ep.slug, label: ep.slug, hint: ep.name })), { mono: true, placeholder: list[0] ? list[0].slug : t('slug of a mock or webhook') }), { id, error, hint });
+const endpointField = (label, value, onpick, list, { id, error, hint }) => field(label, suggest(value, onpick, list.map((ep) => ({ id: ep.slug, label: ep.slug, hint: ep.name })), { mono: true, placeholder: t('slug of a mock or webhook') }), { id, error, hint });
 const EDITORS = {
   request({ step, put, change, E, text, suggestions, id }) {
     const part = state.busy[`${id}-part`] || 'body';
     const count = (value) => value.split('\n').filter((line) => line.trim()).length;
     const wrong = (key) => E(key) && badge('!', 'danger');
-    const parts = [['body', t('Body'), step.bodyType !== 'none' && '•'], ['headers', t('Headers'), count(step.headersText)], ['query', t('Query'), count(step.queryText)], ['auth', t('Sign-in'), step.auth.type !== 'none' && '•'], ['more', t('Repeat and limits'), step.times > 1 && `${step.times}×`]];
+    const parts = [['body', t('Body'), step.bodyType !== 'none' && '•'], ['headers', t('Headers'), count(step.headersText)], ['query', t('Query'), count(step.queryText)], ['auth', t('Sign-in'), (step.auth.type !== 'none' || !step.cookies) && '•'], ['more', t('Repeat and limits'), step.times > 1 && `${step.times}×`]];
     const auth = (key) => (v) => change((s) => { s.auth[key] = v; });
     return h('div', { class: 'stack' },
       h('div', { class: 'row top' }, h('div', { style: 'width:120px;flex-shrink:0' }, field(t('Method'), select(step.method, METHODS, put('method')), { id: `${id}-method` })), h('div', { class: 'grow' }, field(t('Address'), text(step.url, put('url'), { placeholder: '{{baseUrl}}/orders' }), { id: `${id}-url`, error: E('url') }))),
@@ -298,7 +362,7 @@ const EDITORS = {
         step.auth.type === 'bearer' && field('Token', text(step.auth.token, auth('token'), { placeholder: '{{token}}' }), { id: `${id}-token`, hint: t('Save it from a sign-in step, or keep it as a secret of an environment.') }),
         step.auth.type === 'basic' && h('div', { class: 'grid2' }, field(t('User'), text(step.auth.user, auth('user')), { id: `${id}-user` }), field(t('Password'), text(step.auth.pass, auth('pass'), { placeholder: '{{password}}' }), { id: `${id}-pass` })),
         step.auth.type === 'apikey' && h('div', { class: 'grid3' }, field(t('Name'), text(step.auth.name, auth('name')), { id: `${id}-key` }), field(t('Value'), text(step.auth.token, auth('token'), { placeholder: '{{apiKey}}' }), { id: `${id}-token` }), field(t('Sent in'), select(step.auth.in, [['header', t('a header')], ['query', t('the address')]], auth('in')), { id: `${id}-in` })),
-        step.auth.type === 'none' && h('p', { class: 'small muted' }, t('Cookies set by earlier answers are sent by themselves.'))),
+        toggle(t('Send the cookies of earlier answers'), step.cookies, () => put('cookies')(!step.cookies), { hint: t('Turn it off to see what someone gets who is not signed in.') })),
       part === 'more' && h('div', { class: 'stack' }, h('div', { class: 'grid3' }, field(t('Send it'), input(step.times, put('times', numeric), { type: 'number', min: 1, max: 1000 }), { id: `${id}-times`, hint: t('Times. Checks look at every answer.'), error: E('times') }), field(t('At the same time'), input(step.concurrency, put('concurrency', numeric), { type: 'number', min: 1, max: 50 }), { id: `${id}-concurrency`, error: E('concurrency') }), seconds(t('Give up after'), step.timeoutMs, put('timeoutMs'), { id: `${id}-timeout`, error: E('timeoutMs') })),
         toggle(t('Follow redirects'), step.followRedirects, () => put('followRedirects')(!step.followRedirects))));
   },
@@ -315,9 +379,10 @@ const EDITORS = {
       !target && field(t('Signing secret'), text(step.secret, put('secret'), { placeholder: '{{signingSecret}}' }), { id: `${id}-secret`, hint: t('The one your app expects. Without it the event is sent unsigned.') }),
       step.provider && toggle(t('With a body of my own'), step.ownBody, () => change((s) => { s.ownBody = !s.ownBody; if (s.ownBody && !s.body) s.body = (provider && provider.events.find((item) => item.type === s.event) || { body: '{}' }).body; })),
       own && codeEditor(step.body, put('body'), { rows: 9, label: t('Body'), suggestions, key: `${id}-body` }),
-      h('details', { open: step.copies > 1 || step.duplicates > 0 || step.shuffle || step.retries > 0 || step.badSignatures > 0 || undefined }, h('summary', {}, t('Repeats, order and bad signatures')), h('div', { class: 'stack', style: 'margin-top:12px' },
+      h('details', { open: step.copies > 1 || step.duplicates > 0 || step.shuffle || step.retries > 0 || step.badSignatures > 0 || step.signedAgoMs > 0 || undefined }, h('summary', {}, t('Repeats, order and signatures')), h('div', { class: 'stack', style: 'margin-top:12px' },
         h('div', { class: 'grid3' }, count(t('Different events'), 'copies'), count(t('Extra copies of each'), 'duplicates', t('Providers do send twice')), count(t('At the same time'), 'concurrency'), count(t('Retries after an error'), 'retries'), count(t('With a wrong signature'), 'badSignatures', t('They must be refused'))),
-        toggle(t('Out of order'), step.shuffle, () => put('shuffle')(!step.shuffle)))),
+        toggle(t('Out of order'), step.shuffle, () => put('shuffle')(!step.shuffle)),
+        seconds(t('Signed this long ago'), step.signedAgoMs, put('signedAgoMs'), { id: `${id}-ago`, error: E('signedAgoMs'), hint: t('In seconds. An old signature should be refused; most providers say after 300.') }))),
       h('details', {}, h('summary', {}, t('Headers')), h('div', { style: 'margin-top:12px' }, field(t('Headers'), textarea(step.headersText, put('headersText'), { mono: true, rows: 3, placeholder: 'X-Example: value' }), { id: `${id}-headers`, error: E('headers'), hint: t('One per line') }))));
   },
   expect({ step, put, change, E, id }) {
@@ -327,7 +392,8 @@ const EDITORS = {
       endpointField(t('Which mock or webhook'), step.endpoint, put('endpoint'), state.endpoints.filter((item) => ['http', 'graphql'].includes(item.protocol)), { id: `${id}-endpoint`, error: E('endpoint'), hint: ep ? ep.name : step.endpoint && !step.endpoint.includes('{{') ? t('There is none with this name yet.') : undefined }),
       h('div', { class: 'grid3' }, field(t('Must be called'), select(step.count, [['atLeast', t('at least')], ['exactly', t('exactly')], ['atMost', t('at most')], ['between', t('between')], ['none', t('not at all')]], (v) => change((s) => { s.count = v; if (v === 'between' && s.most === '') s.most = s.number + 1; if (v !== 'none' && !s.number) s.number = 1; })), { id: `${id}-count` }),
         step.count !== 'none' && field(step.count === 'between' ? t('From') : t('Times'), input(step.number, put('number', numeric), { type: 'number', min: 0 }), { id: `${id}-number`, error: E('exactly') || E('atLeast') || E('atMost') }), step.count === 'between' && field(t('To'), input(step.most, put('most', numeric), { type: 'number', min: 0 }), { id: `${id}-most` }),
-        seconds(step.count === 'none' ? t('Watch for') : t('Wait up to'), step.withinMs, put('withinMs'), { id: `${id}-within`, error: E('withinMs') })),
+        seconds(step.count === 'none' ? t('Watch for') : t('Wait up to'), step.withinMs, put('withinMs'), { id: `${id}-within`, error: E('withinMs') }),
+        step.count === 'exactly' && seconds(t('Then watch for more'), step.watchMs, put('watchMs'), { id: `${id}-watch`, error: E('watchMs'), hint: t('In seconds. One call too many often comes a little later.') })),
       h('div', { class: 'grid2' }, field(t('Method'), select(step.method, [['', t('Any')], ...METHODS], put('method')), { id: `${id}-method` }), field(t('Path'), suggest(step.path, put('path'), routes, { mono: true, placeholder: t('any') }), { id: `${id}-path` })),
       h('div', { class: 'field' }, h('span', { class: 'label' }, t('And with')), step.where.map((rule, i) => h('div', { key: i, class: 'row' }, condition(rule, 'field', (key, v) => change((s) => { s.where[i][key] = v; }), `${id}-where-${i}`), button('', () => change((s) => { s.where.splice(i, 1); }), { small: true, kind: 'ghost', icon: 'x', label: t('Remove condition {n}', { n: i + 1 }) }))), h('div', {}, button(t('Add condition'), () => change((s) => { s.where.push({ field: 'body', key: '', op: 'equals', value: '' }); }), { small: true, icon: 'plus' }))),
       ep && ep.signed && field(t('Signature'), select(step.signature, [['', t('Any')], ['valid', t('Valid')], ['invalid', t('Not valid')]], put('signature')), { id: `${id}-signature` }),
@@ -342,7 +408,7 @@ const EDITORS = {
       endpointField(t('Mock'), step.endpoint, put('endpoint'), step.action === 'respond' ? mocks() : state.endpoints, { id: `${id}-endpoint`, error: E('endpoint'), hint: ep ? ep.name : undefined }),
       segmented(t('What to do'), step.action, [['respond', t('Choose its answer')], ['fail', t('Make it fail')], ['remember', t('Give it values')], ['reset', t('Start over')]], put('action')),
       step.action === 'respond' && h('div', { class: 'grid2' }, routes.length > 1 && field(t('Route'), select(step.route, [['', t('Any with this response')], ...routes.map((route) => [`${route.methods[0]} ${route.path}`, label(route)])], put('route')), { id: `${id}-route` }), field(t('Response'), suggest(step.response, put('response'), answers), { id: `${id}-response`, error: E('response'), hint: t('Its name. It answers with it until the test ends, whatever its rules say.') })),
-      step.action === 'fail' && field(t('How many calls'), input(step.times, put('times', numeric), { type: 'number', min: 1 }), { id: `${id}-times`, error: E('times'), hint: t('The next calls answer with status 500.') }),
+      step.action === 'fail' && h('div', { class: 'grid2' }, field(t('How many calls'), input(step.times, put('times', numeric), { type: 'number', min: 1 }), { id: `${id}-times`, error: E('times') }), field(t('Status'), input(step.status, put('status', numeric), { type: 'number', min: 200, max: 599 }), { id: `${id}-status`, error: E('status') })),
       step.action === 'remember' && pairsEditor(step.values, (work) => change((s) => work(s.values)), { id: `${id}-values`, add: t('Add value'), suggestions }),
       step.action === 'reset' && h('p', { class: 'small muted' }, t('Forgets what it remembers and begins its sequences again. Its history of requests is kept.')));
   },

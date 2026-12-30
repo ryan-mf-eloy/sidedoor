@@ -16,7 +16,7 @@ export const loading = () => h('div', { class: 'empty', role: 'status' }, t('Loa
 
 const fieldName = (path) => path.replace(/\.(\d+)\./g, (_all, i) => ` ${Number(i) + 1} › `).replace(/\./g, ' › ');
 // Save / discard for a form, with its outcome always on screen.
-export function saveBar(entry, save, { label = t('Save changes'), always = false, failure = t('Not saved. {reason}') } = {}) {
+export function saveBar(entry, save, { label = t('Save changes'), always = false, failure = t('Not saved. {reason}'), describe = fieldName } = {}) {
   const dirty = isDirty(entry);
   // Nothing to save, nothing to show: the bar appears with the first change.
   if (!dirty && !always && !entry.saving && !entry.failed && !entry.savedAt && !entry.theirs) return null;
@@ -25,9 +25,9 @@ export function saveBar(entry, save, { label = t('Save changes'), always = false
     entry.theirs && note('warning', h('div', { class: 'row wrap' },
       h('span', { class: 'grow' }, state.conflict ? t('{name} changed this while you were editing.', { name: state.conflict }) : t('This was changed somewhere else while you were editing.')),
       button(t('Load the new version'), () => discard(entry), { small: true }), button(t('Keep mine'), () => keepMine(entry), { small: true }))),
-    listed.length > 0 && note('danger', h('ul', {}, listed.map(([path, message]) => h('li', { key: path }, h('strong', {}, fieldName(path)), `: ${t(message)}`)))),
+    listed.length > 0 && note('danger', h('ul', {}, listed.map(([path, message]) => h('li', { key: path }, h('strong', {}, describe(path)), `: ${t(message)}`)))),
     h('div', { class: 'savebar' },
-      button(entry.saving ? t('Saving…') : label, (event) => { if (!event.currentTarget.form) save(); }, { kind: 'primary', type: 'submit', disabled: entry.saving || !dirty }),
+      button(entry.saving ? t('Saving…') : label, (event) => { if (!event.currentTarget.form) save(); }, { kind: 'primary', type: 'submit', waiting: entry.saving || !dirty }),
       dirty && button(t('Discard'), () => discard(entry), { kind: 'ghost' }),
       h('span', { class: `small ${entry.failed ? 't-danger' : 'muted'}`, role: 'status' },
         entry.failed ? t(failure, { reason: listed.length ? t('Check the fields above.') : entry.failed }) : dirty ? t('Unsaved changes') : entry.savedAt ? t('Saved at {time}', { time: clock(entry.savedAt) }) : '')));
