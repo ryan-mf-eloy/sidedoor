@@ -26,15 +26,6 @@ receiver and is not realistic for generic webhooks.
 - Pending work and delivery history survive restart and support cancellation.
 - Changes to a scenario event do not affect existing runs because each run has an
   immutable snapshot.
-- The dispatcher is deliberately serial, preserving configured event/repeat order
-  and keeping its failure behavior straightforward.
-- Callers that need duplicate protection should use an idempotency key in their
-  configured payload or headers.
-
-## Alternatives considered
-
-- **In-memory timers:** simpler but lose work/history on restart and cannot satisfy
-  durable test or cancellation behavior.
-- **A new external queue service:** offers horizontal scale but adds a deployment
-  dependency to a local-first, zero-runtime-dependency application.
-- **Exactly-once delivery:** cannot be guaranteed across an arbitrary HTTP boundary.
+- Jobs of one run are serial, preserving configured event/repeat order. Runs are
+  delivered in parallel, at most eight at a time and two per destination, so that a
+  slow receiver does not hold up the others.

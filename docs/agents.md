@@ -1,0 +1,90 @@
+# Connecting an AI agent
+
+Sidedoor speaks the Model Context Protocol (MCP), so an agent can create mocks,
+send signed events, read what arrived and explain what failed. You decide what
+each agent may do, and the most sensitive actions always wait for you.
+
+## Install
+
+Install Sidedoor from the repository first, so that the command stays available:
+
+```bash
+npm install --global git+https://github.com/ryan-mf-eloy/sidedoor.git
+```
+
+Then add it to your agent. With `--dry-run` you only see the change.
+
+```bash
+sidedoor mcp install --client claude-code
+```
+
+| `--client` | Agent | How it is added |
+| --- | --- | --- |
+| `claude-code` | Claude Code | `claude mcp add` |
+| `claude-desktop` | Claude Desktop | its configuration file; restart the app |
+| `codex` | Codex and the ChatGPT desktop app | `codex mcp add` |
+| `gemini-cli` | Gemini CLI | `gemini mcp add`, or its settings file |
+| `antigravity` | Google Antigravity | `agy mcp add`, or its configuration file |
+| `cursor` | Cursor | its configuration file, or a link in the app |
+| `vscode` | VS Code and GitHub Copilot | its configuration file, or a link in the app |
+| `devin` | Devin Desktop (formerly Windsurf) | `devin mcp add`, or its configuration file |
+| `cline` | Cline | `cline mcp add` |
+| `zed`, `jetbrains`, `goose`, `generic` | others | copy the block shown under **Agents** in the app |
+
+A file is backed up before it is changed, comments and other servers in it are
+kept, and `sidedoor mcp uninstall --client <id>` removes the entry again. No
+token is ever written to the configuration of an agent.
+
+The first time the agent starts, it shows a four-digit code. Confirm the same
+code in Sidedoor under **Agents** and choose what it may do. If Sidedoor is not
+running, the agent starts it.
+
+### ChatGPT and claude.ai on the web
+
+Assistants in the browser run on their provider's servers and cannot reach your
+computer. Use the desktop or command-line app of the same provider. ChatGPT can
+also go through OpenAI's Secure MCP Tunnel; the command is under **Agents**.
+Sidedoor never serves MCP on its public port.
+
+## Permissions
+
+| Preset | Read settings | Read captured data | Build | Test | Send elsewhere | Secrets | Delete | Publish |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Read only | yes | asks | no | no | no | no | no | no |
+| Build | yes | yes | yes | yes | asks | asks | asks | no |
+| Full | yes | yes | yes | yes | yes | yes | yes | asks |
+| Always ask | yes | yes | asks | asks | asks | asks | asks | asks |
+
+You can change each permission and limit an agent to some workspaces. Whatever
+the preset:
+
+- Publishing on the internet, deleting an endpoint, a workspace or a history, a
+  new destination for data, and weaker protection always need you.
+- An approval is valid once, for exactly the action you saw. If the situation has
+  changed since, for example one more endpoint would become public, you are asked
+  again.
+- Only the Sidedoor screen can approve. A client that answers "yes" for you
+  changes nothing.
+- Webhooks are written by strangers and may contain text meant to steer an agent.
+  They are marked as untrusted, and an agent that has read some asks again before
+  sending data out, touching secrets or deleting.
+- Secrets are masked, including copies of them inside bodies. An agent can have a
+  secret generated, but not see it. A secret you never configured, and that has
+  no recognisable name, cannot be detected.
+
+**Pause agents** stops all of them at once; `sidedoor mcp stop` does the same.
+Resuming is only possible on screen. Everything an agent did is listed under
+**Agents → Activity**.
+
+## Troubleshooting
+
+```bash
+sidedoor mcp doctor
+```
+
+| What you see | What to do |
+| --- | --- |
+| Only the tool `connect_sidedoor` | The agent waits for approval. Confirm its code under **Agents** |
+| "Sidedoor is not running" | Run `sidedoor start`, or check that nothing else uses the port |
+| "This agent is not connected" | Its access was removed. Delete it under **Agents** and start the agent again |
+| "Too many calls" | An agent may make 120 calls a minute, 30 of them changes and 10 to other addresses |

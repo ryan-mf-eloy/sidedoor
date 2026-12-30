@@ -5,8 +5,8 @@
 **A local-first webhook inspector, API mock server, and realtime protocol test harness.**
 
 Capture and replay webhooks, mock HTTP, WebSocket, Socket.IO, and GraphQL APIs,
-send scripted callbacks, and expose a single port to the internet through
-Tailscale Funnel. Everything runs on your machine and is stored in one SQLite file.
+send signed provider events, and let your AI agent do all of it under permissions
+you set. Everything runs on your machine and is stored in one SQLite file.
 
 ![Node.js 24.2+](https://img.shields.io/badge/node-%3E%3D24.2-339933?logo=node.js&logoColor=white)
 ![SQLite](https://img.shields.io/badge/storage-SQLite-003B57?logo=sqlite&logoColor=white)
@@ -30,7 +30,7 @@ Tailscale Funnel. Everything runs on your machine and is stored in one SQLite fi
   - [Async callbacks](#async-callbacks)
   - [WebSocket, Socket.IO, and GraphQL](#websocket-socketio-and-graphql)
   - [Workspaces and projects](#workspaces-and-projects)
-  - [Exposing endpoints with Tailscale Funnel](#exposing-endpoints-with-tailscale-funnel)
+  - [Exposing endpoints](#exposing-endpoints)
 - [Configuration](#configuration)
 - [Admin API](#admin-api)
 - [Architecture](#architecture)
@@ -58,17 +58,21 @@ gateway, or durable replacement for a provider's delivery system.
 
 | Area | What you get |
 | --- | --- |
-| **Webhook inspection** | Request capture with headers, query, and body; HMAC validation; auth; rate limits; forwarding and transform rules; replay; side-by-side diff; JSON export |
-| **HTTP mocks** | Method and path matching, named response scenarios, single or sequential mode, conditional matching rules, artificial delay, and a record of every response sent |
-| **Async callbacks** | Ordered, templated callbacks after a mock response, with durable delivery state, retries, cancellation, and redacted history |
-| **Realtime mocks** | WebSocket, Socket.IO v4, and GraphQL (HTTP and `graphql-transport-ws`) with ordered scripts, fixtures, and persisted transcripts |
-| **Organization** | Workspaces that isolate data, and projects that group endpoints inside a workspace |
-| **Public exposure** | Tailscale Funnel integration that exposes the ingest listener only |
-| **Live dashboard** | Endpoint counts, traffic overview, recent activity, and live updates over Server-Sent Events |
+| **Webhook inspection** | Exact capture of bytes, headers and query; signature checks; auth; rate limits; forwarding rules; replay with a fresh signature; diff; notes; search across endpoints |
+| **Mock servers** | Many routes with path parameters under one address; scenarios, rules and sequences; stored values; delays, dropped connections and event streams |
+| **Ways in** | OpenAPI, Swagger, Postman, HAR, curl, recording of a real API, and ready-made Pix, chat and unreliable servers |
+| **Provider events** | A catalogue of signed events, and simulated deliveries with duplicates, retries, disorder and forged signatures |
+| **Callbacks** | Templated requests after a mock answers, with durable state, retries and history |
+| **Realtime** | WebSocket, Socket.IO v4 and GraphQL (HTTP and `graphql-transport-ws`) with scripts, fixtures and transcripts |
+| **AI agents** | An MCP server with installers for Claude, ChatGPT/Codex, Gemini, Cursor, VS Code and others; permissions, approvals and an activity record |
+| **Automation** | `sidedoor.yaml` in Git, a command line for CI, an embedded library for tests, and an OpenAPI-described API |
+| **Public access** | Tailscale Funnel, Cloudflare Tunnel or ngrok, for the traffic port only |
 
-Signature presets cover **Stripe**, **GitHub**, **Shopify**, **Twilio**,
-**Slack**, and custom HMAC algorithms. Auth supports Bearer tokens, API keys (in a
-header or the query string), and Basic credentials.
+Signatures: **Stripe**, **GitHub**, **Shopify**, **Twilio**, **Slack**, **Meta**,
+**Discord**, **Mercado Pago**, **PagBank**, **Woovi**, Standard Webhooks and custom HMAC.
+
+Guides: [Connecting an AI agent](docs/agents.md) · [Mock servers](docs/mocks.md) ·
+[Tests and CI](docs/testing.md)
 
 ## Screenshots
 
@@ -108,6 +112,24 @@ npm start
 
 Open <http://127.0.0.1:4600>. The database starts empty; run `npm run seed`
 first if you want demo workspaces, endpoints, and traffic to explore.
+
+To have the `sidedoor` command everywhere, install it from the repository. The
+npm package named `sidedoor` is a different project.
+
+```bash
+npm install --global git+https://github.com/ryan-mf-eloy/sidedoor.git
+```
+
+```bash
+sidedoor start --open
+```
+
+Or build the container. It prints a sign-in token on first start, because its admin
+port is reachable from outside the container:
+
+```bash
+docker build -t sidedoor . && docker run -p 127.0.0.1:4600:4600 -p 4601:4601 -v sidedoor:/data sidedoor
+```
 
 Sidedoor starts two listeners:
 
@@ -156,17 +178,16 @@ by side, or export the history as JSON.
 
 ### HTTP mock servers
 
-Create one from **Mock Servers → New mock server → HTTP API** and set the method,
-path, default response, and optional auth. A mock answers only its configured
-method and path (or path prefix): other methods return `405` and other paths
-return `404`.
+Create one from **Mock Servers → New mock server → HTTP API**, or from a document,
+and add routes to it. Other methods return `405` and other paths return `404`. The
+[mock guide](docs/mocks.md) covers imports, recording, templates and stored values.
 
-Each mock holds named **response scenarios**:
+Each route holds named **response scenarios**:
 
 - **Single** mode always returns the active scenario.
-- **Sequential** mode rotates through scenarios in order.
+- **Sequential** mode goes through scenarios in order.
 - **Matching rules** pick a scenario by header, body field, query parameter,
-  method, or path, using `equals`, `contains`, `regex`, `exists`, `>`, `<`, or `≠`.
+  method, path, path parameter or stored value, alone or combined.
 
 ```bash
 curl -i -X POST http://localhost:4601/mock-payments/v1/charges \
@@ -192,9 +213,7 @@ callbacks run.
   never redirects a delivery that is already scheduled.
 - Credentials and secret-looking fields are redacted in delivery history.
 
-URLs, headers, and bodies accept templates such as `{{request.method}}`,
-`{{request.path}}`, `{{request.headers.<name>}}`, `{{request.body.<field>}}`,
-`{{response.status}}`, `{{response.body.<field>}}`, and `{{randomUuid}}`.
+URLs, headers, and bodies accept [templates](docs/mocks.md#templates).
 Callback origins are fixed, redirects are refused, and timeouts are bounded.
 
 ### WebSocket, Socket.IO, and GraphQL
@@ -230,7 +249,7 @@ requests, and settings are never shared between workspaces. Inside a workspace,
 projects group related endpoints. Switch workspaces from the menu at the top of
 the sidebar.
 
-### Exposing endpoints with Tailscale Funnel
+### Exposing endpoints
 
 Use Funnel when a real provider or a deployed service must reach an endpoint on
 your machine. Funnel exposes **only the ingest listener** (`4601`); the admin UI
@@ -263,8 +282,12 @@ so other Funnel configurations on the machine are left alone. To keep an
 endpoint reachable only inside your tailnet, use
 [Tailscale Serve](https://tailscale.com/docs/features/tailscale-serve) instead.
 
+Without Tailscale, choose Cloudflare Tunnel (`cloudflared`) or ngrok (`ngrok`) on the
+same screen. The tool must be installed; the tunnel closes when Sidedoor stops, and a
+Cloudflare quick tunnel gets a new address each time.
+
 > [!WARNING]
-> Treat a Funnel URL as public. Keep the admin port private and enable endpoint
+> Treat a public URL as public. Keep the admin port private and enable endpoint
 > authentication or signature validation before exposing anything.
 
 ## Configuration
@@ -277,7 +300,10 @@ Every setting is optional and read from the environment.
 | `SIDEDOOR_PORT` | `4600` | Admin UI and API port |
 | `SIDEDOOR_INGEST_HOST` | `0.0.0.0` | Ingest bind host |
 | `SIDEDOOR_INGEST_PORT` | `4601` | Ingest and Funnel port |
-| `SIDEDOOR_DB` | `./sidedoor.db` | SQLite path; `:memory:` is supported |
+| `SIDEDOOR_HOME` | the data folder of your system | Where the database and tokens are kept |
+| `SIDEDOOR_DB` | `sidedoor.db` in that folder | SQLite path; `:memory:` is supported. A `sidedoor.db` next to the source is still used if present |
+| `SIDEDOOR_ADMIN_TOKEN` | none | Sign-in token for the UI and API. Created automatically when the admin listener is not bound to localhost |
+| `SIDEDOOR_TRUST_PROXY` | off | Set to `1` behind a reverse proxy that sets `X-Forwarded-*` |
 | `SIDEDOOR_MAX_BODY` | `5242880` | Maximum captured HTTP body, in bytes |
 | `SIDEDOOR_MAX_INFLIGHT` | `134217728` | Request-body bytes held in memory at once, across all requests |
 | `SIDEDOOR_ALLOWED_HOSTS` | none | Extra host names the admin UI may be opened with, comma separated |
@@ -302,16 +328,17 @@ curl http://127.0.0.1:4600/__sd/api/state
 curl 'http://127.0.0.1:4600/__sd/api/endpoints?protocol=http'
 ```
 
-Routes for endpoints, scenarios, rules, events and delivery runs, realtime
-sessions, GraphQL fixtures, requests, replay, diff, export, Funnel, and the SSE
-stream are defined in [`src/api/routes.js`](src/api/routes.js).
+`/__sd/api/v1` is the stable prefix, described by the OpenAPI document at
+`/__sd/api/v1/openapi.json`. Changes are announced on the event stream at
+`/__sd/api/events`.
 
 ## Architecture
 
 ```text
 Browser ─────────────► Admin   :4600 ──► REST / SSE ───────► SQLite
 Provider or client ──► Ingest  :4601 ──► endpoint runtime ─► SQLite
-Tailscale Funnel ────► Ingest  :4601 only
+Tunnel ──────────────► Ingest  :4601 only
+AI agent ─► sidedoor mcp ─► Admin :4600/mcp (permissions, approvals)
 ```
 
 The two listeners share one store but never each other's routes: the admin
@@ -322,6 +349,9 @@ traffic.
 src/server.js         process entry point and listener lifecycle
 src/api/              admin REST router and route handlers
 src/ingest/           HTTP webhook and mock dispatch, GraphQL over HTTP
+src/mcp/              agents: tools, permissions, approvals, bridge, installers
+src/packs/            ready-made servers
+src/sdk.js            embedded use in tests
 src/lib/              auth, HMAC, matching, validation, realtime, delivery helpers
 src/realtime-hub.js   WebSocket, Socket.IO, and GraphQL WS coordination
 src/event-dispatcher.js  durable async callback queue
@@ -335,14 +365,17 @@ Design decisions are recorded in [`docs/adr`](docs/adr):
 
 - [0001 — Durable scenario event queue](docs/adr/0001-durable-scenario-event-queue.md)
 - [0002 — Realtime protocol multiplexer](docs/adr/0002-realtime-protocol-multiplexer.md)
+- [0003 — Agents over MCP](docs/adr/0003-agents-over-mcp.md)
+- [0004 — Routes of a mock](docs/adr/0004-mock-routes.md)
 
 ## Security
 
-- The admin API binds to localhost by default and is never exposed through Funnel.
+- The admin API binds to localhost by default and is never exposed through a tunnel.
   It refuses cross-origin browser requests and unknown host names, and Sidedoor's
   own forwarding, replay, and callbacks cannot target it.
 - A webhook is stored before it is answered. If it cannot be stored, the sender
   gets `503` so that it retries.
+- Agents have their own tokens and permissions; see [the agent guide](docs/agents.md).
 - Auth and HMAC checks fail closed, and HMAC comparisons are timing-safe.
 - Callback destinations must be absolute HTTP(S) URLs without embedded
   credentials. Redirects, hop-by-hop headers, and `Host` overrides are rejected.
