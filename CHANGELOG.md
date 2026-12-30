@@ -39,6 +39,13 @@ All notable changes are listed here. The format follows
 - Less to read: what explains a field or a part of a page waits behind a small sign, and shows
   when it is pointed at, tapped or reached with the keyboard. What a step does besides is
   switched on where it was unfolded before.
+- Finding one's way: every screen has a **Back** that names where it leads and is always in the
+  same place, and a path in which every level is a link. Going back brings the screen as it was
+  left, with its filters, its tab and its position. From an endpoint or a test one can go
+  straight to another one.
+- Number fields, search, tick boxes, sections that fold and progress are our own components
+  too, like the selectors. Nothing on screen is drawn by the browser any more.
+- Repeated deliveries are called that, and a connection that failed says why in words.
 
 ### Fixed
 - An agent that was allowed to save or run a test it had written was asked again each time.
@@ -52,15 +59,6 @@ All notable changes are listed here. The format follows
   one that was set up.
 - Agents are asked about more that weakens a protection or passes credentials on, texts are
   masked before they are cut to a part, and options that would do nothing are refused.
-
-### Changed
-- Finding one's way: every screen has a **Back** that names where it leads and is always in the
-  same place, and a path in which every level is a link. Going back brings the screen as it was
-  left, with its filters, its tab and its position. From an endpoint or a test one can go
-  straight to another one.
-- Number fields, search, tick boxes, sections that fold and progress are our own components
-  too, like the selectors. Nothing on screen is drawn by the browser any more.
-- Repeated deliveries are called that, and a connection that failed says why in words.
 
 ## [1.1.0] - 2026-12-30
 
