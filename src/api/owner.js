@@ -13,7 +13,15 @@ const byColumn = {
   request: 'SELECT endpoint_id AS id FROM requests WHERE id=?',
 };
 
+const byWorkspace = {
+  test: 'SELECT workspace_id AS id FROM tests WHERE id=?',
+  'test-environment': 'SELECT workspace_id AS id FROM test_environments WHERE id=?',
+  'test-run': 'SELECT workspace_id AS id FROM test_runs WHERE id=?',
+  'test-result': 'SELECT r.workspace_id AS id FROM test_results t JOIN test_runs r ON r.id=t.run_id WHERE t.id=?',
+};
+
 export function ownerOf(store, kind, id) {
+  if (byWorkspace[kind]) { const row = store.db.prepare(byWorkspace[kind]).get(id); return { endpointId: null, workspaceId: row ? row.id : null }; }
   if (kind === 'workspace') return { endpointId: null, workspaceId: store.getWorkspace(id) ? id : null };
   if (kind === 'project') { const project = store.getProject(id); return { endpointId: null, workspaceId: project ? project.workspace_id : null }; }
   let endpointId = id;

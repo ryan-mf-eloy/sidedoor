@@ -58,6 +58,7 @@ function hydrateSummary(r) {
 const MAX_STATE_KEYS = 2000;
 const MAX_STATE_BYTES = 1024 * 1024;
 const MAX_STATE_VALUE = 128 * 1024;
+const MAX_TEST_RUNS = 500; // per workspace
 
 export class Store {
   constructor(db) {
@@ -1300,7 +1301,9 @@ export class Store {
         drop("DELETE FROM realtime_sessions WHERE id IN (SELECT id FROM realtime_sessions WHERE state<>'connected' AND connected_at<? LIMIT ?)", edge);
         drop("DELETE FROM event_runs WHERE id IN (SELECT id FROM event_runs WHERE status NOT IN ('scheduled','running') AND created_at<? LIMIT ?)", edge);
         drop('DELETE FROM funnel_history WHERE id IN (SELECT id FROM funnel_history WHERE at<? LIMIT ?)', edge);
+        drop('DELETE FROM test_runs WHERE id IN (SELECT id FROM test_runs WHERE finished_at IS NOT NULL AND started_at<? LIMIT ?)', edge);
       }
+      drop('DELETE FROM test_runs WHERE id IN (SELECT id FROM (SELECT id, finished_at, ROW_NUMBER() OVER (PARTITION BY workspace_id ORDER BY started_at DESC) AS n FROM test_runs) WHERE n>? AND finished_at IS NOT NULL LIMIT ?)', MAX_TEST_RUNS);
       if (removed < batch && global.maxMegabytes > 0 && this.storageStats().usedBytes > global.maxMegabytes * 1048576) {
         drop('DELETE FROM requests WHERE id IN (SELECT id FROM requests WHERE pinned=0 ORDER BY received_at LIMIT ?)');
         this.db.exec('UPDATE endpoints SET request_count=(SELECT COUNT(*) FROM requests WHERE endpoint_id=endpoints.id)');

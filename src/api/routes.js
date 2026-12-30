@@ -34,6 +34,7 @@ import { ImportError, planImport } from '../lib/importers.js';
 import { diffConfig, exportConfig, readConfig, toYaml } from '../lib/configFile.js';
 import { EVENT_CATALOG, eventText } from '../lib/eventCatalog.js';
 import { addAgentRoutes } from './agentRoutes.js';
+import { addTestRoutes } from './testRoutes.js';
 import { history, verifyRequests, waitForRequest } from '../lib/verify.js';
 import { SOCKET_IO_PATH } from '../realtime-hub.js';
 import { sendRequest } from '../lib/proxy.js';
@@ -749,7 +750,10 @@ export function createApiRouter() {
   r.post('/config/apply', async (rc) => {
     const { ctx, body } = rc;
     const doc = readable(() => readConfig(body.text));
-    return applyConfig(within(rc), ctx.store, doc, { workspaceId: workspaceOf(ctx, body.workspaceId), prune: body.prune, env: { ...process.env, ...body.variables } });
+    const workspaceId = workspaceOf(ctx, body.workspaceId);
+    const done = await applyConfig(within(rc), ctx.store, doc, { workspaceId, prune: body.prune, env: { ...process.env, ...body.variables } });
+    if ([...done.create, ...done.update, ...done.remove].some((item) => item.kind)) ctx.events.broadcast('change', { entity: 'test', action: 'updated', id: null, endpointId: null, workspaceId, actor: rc.actor });
+    return done;
   });
   r.get('/events/catalog', () => EVENT_CATALOG.map(({ events, ...provider }) => ({ ...provider, events: events.map(({ body, ...event }) => ({ ...event, body: eventText(body) })) })));
   r.get('/packs', () => PACKS.map(({ file, ...pack }) => pack));
@@ -1043,6 +1047,7 @@ export function createApiRouter() {
   r.post('/funnel/disable', async ({ ctx }) => funnelPayload(ctx, await ctx.tailscale.disable()));
   r.get('/funnel/history', ({ ctx }) => ctx.store.listFunnelHistory(20));
 
+  addTestRoutes(r);
   addAgentRoutes(r);
   return r;
 }

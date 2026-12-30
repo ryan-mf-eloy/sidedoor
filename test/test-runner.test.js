@@ -1,0 +1,241 @@
+// Tests people write in Sidegate: how they are read, what each step does, what a
+// failure says, and that nothing leaks from one test or into a report.
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import { WebSocketServer } from 'ws';
+import { TestRunError, startSidegate } from '../src/sdk.js';
+import { checkProblem, difference, equal, evaluateCheck } from '../src/tests/checks.js';
+import { CookieJar } from '../src/tests/cookies.js';
+import { duration, normalize, shortTest } from '../src/tests/definition.js';
+import { html, junit } from '../src/tests/report.js';
+
+let sg;
+let shop;
+let base;
+let calls = [];
+const json = (res, status, body, headers = {}) => { res.writeHead(status, { 'content-type': 'application/json', ...headers }); res.end(JSON.stringify(body)); };
+before(async () => {
+  sg = await startSidegate();
+  await sg.mock({ slug: 'payments', name: 'Payments', method: 'POST', path: '/charges', scenarios: [{ name: 'Approved', status: 201, body: { id: 'ch_1', status: 'paid' } }, { name: 'Declined', status: 402, body: { error: 'declined' } }] });
+  await sg.webhook({ slug: 'events', name: 'Events', hmac: { enabled: true, provider: 'stripe', secret: 'whsec_known', reject: true } });
+  let ready = 0;
+  const seen = new Set();
+  shop = http.createServer(async (req, res) => {
+    let body = '';
+    for await (const chunk of req) body += chunk;
+    const url = new URL(req.url, 'http://x');
+    calls.push({ method: req.method, url: req.url, headers: req.headers, body });
+    if (url.pathname === '/login') return json(res, 200, { access_token: 'tok_very_secret', user: { roles: ['admin', 'dev'] } }, { 'set-cookie': ['sid=abc; Path=/; HttpOnly', 'evil=1; Domain=example.com'] });
+    if (url.pathname === '/me') return json(res, /sid=abc/.test(req.headers.cookie || '') ? 200 : 401, { cookie: req.headers.cookie || '' });
+    if (url.pathname === '/old') { res.writeHead(302, { location: '/me' }); return res.end(); }
+    if (url.pathname === '/loop') { res.writeHead(302, { location: '/loop' }); return res.end(); }
+    if (url.pathname === '/echo') return json(res, 200, { method: req.method, query: Object.fromEntries(url.searchParams), headers: req.headers, body });
+    if (url.pathname === '/slow') { setTimeout(() => res.end('late'), 2000).unref(); return undefined; }
+    if (url.pathname === '/eventually') return json(res, 200, { done: ++ready >= 3 });
+    if (url.pathname === '/broken') return json(res, 500, { error: 'down' });
+    if (url.pathname === '/hook') { const { id } = JSON.parse(body); const again = seen.has(id); seen.add(id); return json(res, /bad/.test(req.headers['stripe-signature'] || 'bad') ? 400 : 200, { again }); }
+    if (url.pathname === '/checkout') { const answer = await fetch(`${sg.url}/payments/charges`, { method: 'POST', headers: { 'content-type': 'application/json' }, body }); return json(res, answer.status, { order: 'o_9', charge: await answer.json() }); }
+    return json(res, 404, {});
+  });
+  const sockets = new WebSocketServer({ server: shop });
+  sockets.on('connection', (socket) => { socket.send('{"type":"hello"}'); socket.on('message', (data) => { const { type } = JSON.parse(data); if (type === 'bye') socket.close(4001); else socket.send(JSON.stringify({ type: `${type}-ok`, at: 1 })); }); });
+  await new Promise((resolve) => { shop.listen(0, '127.0.0.1', resolve); });
+  base = `http://127.0.0.1:${shop.address().port}`;
+});
+after(async () => { shop.close(); shop.closeAllConnections(); await sg.stop(); });
+const ok = (steps, extra = {}, options = {}) => sg.test({ name: 'T', variables: { shop: base }, steps, ...extra }, options).then((run) => run.results[0]);
+const bad = (steps, extra, options) => ok(steps, extra, options).then(() => assert.fail('should have failed'), (error) => { assert.ok(error instanceof TestRunError, error.stack); return error.run.results[0]; });
+
+test('values are compared the way a person means it', () => {
+  assert.ok(equal(10, '10'));
+  assert.ok(equal(true, 'true'));
+  assert.ok(equal({ a: [1, { b: 2 }] }, '{"a":[1,{"b":2}]}'));
+  assert.ok(!equal({ a: 1 }, { a: 1, b: 2 }));
+  assert.ok(!equal(null, undefined));
+  assert.equal(difference({ status: 'paid', items: [{ id: '*' }] }, { status: 'paid', items: [{ id: 1, x: 2 }], more: 1 }), null);
+  assert.match(difference({ a: { b: 1 } }, { a: { b: 2 } }), /a\.b should be 1, but is 2/);
+  assert.match(difference({ a: '*' }, {}), /a is missing/);
+  const subject = { status: 200, body: { id: 7, items: [{ sku: 'A' }, { sku: 'B' }], empty: '', none: null, 'odd key': 1 }, headers: { 'Content-Type': 'application/json' }, time: 12, variables: { x: '5' } };
+  for (const [on, path, op, value, passed] of [
+    ['body', 'items[1].sku', 'equals', 'B', true], ['body', 'items.0.sku', 'equals', 'A', true], ['body', 'items', 'length', 2, true], ['body', 'items.length', '>', 1, true], ['body', '["odd key"]', 'equals', 1, true],
+    ['body', 'nope', 'exists', undefined, false], ['body', 'none', 'exists', undefined, true], ['body', 'nope', 'not_exists', undefined, true], ['body', 'empty', 'empty', undefined, true], ['body', 'nope', '>', 0, false],
+    ['header', 'content-type', 'contains', 'json', true], ['time', '', '<', 1000, true], ['status', '', 'in', '200, 201', true], ['status', '', 'in', [404], false], ['body', 'id', 'type', 'integer', true], ['body', 'none', 'type', 'null', true],
+    ['body', '', 'schema', { type: 'object', required: ['id'], properties: { id: { type: 'string' } } }, false], ['body', '', 'matches', '{"items":[{"sku":"A"}]}', true], ['body', 'items', 'contains', { sku: 'B' }, true], ['variable', 'x', 'equals', 5, true], ['body', 'id', 'regex', '^\\d$', true], ['body', '__proto__', 'exists', undefined, false],
+  ]) assert.equal(evaluateCheck({ on, path, op, value }, subject).passed, passed, `${on} ${path} ${op} ${JSON.stringify(value)}`);
+  assert.equal(evaluateCheck({ on: 'status', op: 'equals', value: 201 }, subject).message, 'Status is 201, but got 200');
+  assert.deepEqual(checkProblem({ on: 'status', op: '>', value: 'x' }), ['value', 'Must be a number']);
+  assert.deepEqual(checkProblem({ on: 'body', op: 'regex', value: '(' })[0], 'value');
+  assert.equal(checkProblem({ on: 'status', op: '>', value: '{{min}}' }), null);
+});
+
+test('a test keeps its meaning between the short and the full form', () => {
+  assert.deepEqual([duration('1.5s'), duration('200'), duration('2m'), duration('soon')], [1500, 200, 120_000, 'soon']);
+  const written = {
+    name: 'All of it', suite: 'S', tags: 'a, b', timeout: '2m', every: '1h', retries: 1, variables: { a: 1 }, data: [{ name: 'x', n: 1 }],
+    steps: [
+      { request: 'POST http://x.test/a', name: 'Send', body: { a: { b: 1 } }, headers: { X: 1 }, query: { q: 'v' }, auth: { type: 'bearer', token: '{{t}}' }, timeout: '5s', times: 3, concurrency: 2, checks: [{ status: 201 }, { 'body.id': { exists: true } }, { 'body.n': { '>': 1, '<=': 9 } }, { body: { is: { a: 1 } } }], save: { id: 'body.id', code: { from: 'text', match: 'x(.)' } }, retry: { within: '2s', every: '100ms' }, continueOnFailure: true, delay: '10ms' },
+      { request: 'http://x.test/form', form: { a: '1' } }, { request: 'http://x.test/q', graphql: { query: '{ a { b } }', variables: { v: 1 } } }, { request: 'GET http://x.test/' }, { request: 'POST http://x.test/t', body: 'plain' },
+      { event: 'stripe charge.refunded', to: 'events', secret: 's', duplicates: 2, sign: false }, { expect: 'payments', method: 'POST', where: { 'body.id': 1 }, exactly: 0, within: '1s', onlyNew: true }, { expect: 'payments', atLeast: 2, where: [{ when: 'header', key: 'x', op: 'exists' }] },
+      { mock: 'payments', route: 'POST /charges', respond: 'Declined' }, { mock: 'payments', fail: 2 }, { mock: 'payments', remember: { a: 1 } }, { mock: 'payments', reset: true }, { wait: '3s' }, { set: { b: 2 } }, { check: { 'variable.b': 2 } },
+      { websocket: 'chat', messages: [{ send: { a: 1 }, within: '1s' }, { expect: 'hi' }] }, { test: 'Log in', values: { user: 'x' } }, { group: [{ wait: 1 }], each: [1, 2], as: 'n', parallel: true }, { group: [{ wait: 1 }], times: 3, enabled: false, when: { 'variable.a': { not_empty: true } } },
+    ],
+    cleanup: [{ request: 'DELETE http://x.test/a' }],
+  };
+  const { value, problems } = normalize(written);
+  assert.equal(problems, null);
+  const again = normalize(JSON.parse(JSON.stringify(shortTest(value))));
+  assert.equal(again.problems, null);
+  const bare = (v) => JSON.parse(JSON.stringify(v), (key, item) => (key === 'id' && typeof item === 'string' ? undefined : item));
+  assert.deepEqual(bare(again.value), bare(value));
+  assert.deepEqual(value.steps[0].checks.map((c) => [c.on, c.path, c.op]), [['status', '', 'equals'], ['body', 'id', 'exists'], ['body', 'n', '>'], ['body', 'n', '<='], ['body', '', 'equals']]);
+  // What is wrong is named by its place.
+  const found = normalize({ name: 'x', variables: { '1a': 1 }, steps: [{ request: 'GET' }, { foo: 1 }, { type: 'request', method: 'GET' }, { mock: 'a' }, { wait: 'soon' }, { request: 'GET http://a', checks: [{ status: { '>': 'x' } }, { count: 1 }] }, { group: [{ type: 'wait' }] }, { check: { 'variable.x': { regex: '(' } } }] }).problems;
+  assert.deepEqual(Object.keys(found).sort(), ['steps.1.type', 'steps.2.url', 'steps.3.action', 'steps.4.ms', 'steps.5.checks.0.value', 'steps.5.checks.1.on', 'steps.6.steps.0.ms', 'steps.7.checks.0.value', 'variables.1a']);
+});
+
+test('requests carry variables, values, cookies and every kind of body', async () => {
+  calls = [];
+  const result = await ok([
+    { request: 'POST {{shop}}/login', save: { token: 'body.access_token', role: 'body.user.roles[1]', half: { from: 'text', match: '"access_token":"tok_(\\w+)"' } }, checks: [{ 'body.user.roles': { contains: 'admin' } }] },
+    { request: 'GET {{shop}}/old', checks: [{ status: 200 }, { 'result.redirects': 1 }, { 'body.cookie': 'sid=abc' }] },
+    { request: 'GET {{shop}}/old', followRedirects: false, checks: [{ status: 302 }, { 'header.location': '/me' }] },
+    { request: 'GET {{shop}}/echo?a=1', query: { b: '{{role}} & more' }, auth: { type: 'bearer', token: '{{token}}' }, checks: [{ 'body.query': { is: { a: '1', b: 'dev & more' } } }] },
+    { request: 'POST {{shop}}/echo', body: { n: '{{amount | number}}', whole: '{{list}}', deep: { x: { y: '{{role}}' } } }, save: { sent: 'body.body' } },
+    { request: 'POST {{shop}}/echo', form: { a: 'x y', b: ['1', '2'] }, checks: [{ 'body.body': 'a=x+y&b=1&b=2' }, { 'body.headers.content-type': { contains: 'urlencoded' } }] },
+    { request: 'POST {{shop}}/echo', multipart: { note: 'hi', file: { filename: 'a.txt', content: 'inside' } }, checks: [{ 'body.body': { contains: 'filename="a.txt"' } }, { 'body.headers.content-type': { regex: '^multipart/form-data; boundary=' } }] },
+    { request: 'POST {{shop}}/echo', graphql: { query: 'query($n: Int){ a(n: $n){b{c}} }', variables: { n: '{{amount | number}}' } }, checks: [{ 'body.body': { matches: { variables: { n: 5 } } } }].slice(1) },
+    { request: 'QUERY {{shop}}/echo', body: 'plain {{role}}', checks: [{ 'body.body': 'plain dev' }] },
+    { request: '/echo', checks: [{ 'body.method': 'GET' }] },
+    { check: [{ 'variable.sent': { matches: { n: 5, whole: '["a","b"]', deep: { x: { y: 'dev' } } } } }, { 'variable.half': { not_empty: true } }] },
+  ], { variables: { shop: base, baseUrl: base, amount: '5', list: ['a', 'b'] } });
+  assert.equal(result.steps.length, 11);
+  assert.equal(calls.find((c) => c.url.startsWith('/echo?a=1')).headers.authorization, 'Bearer tok_very_secret');
+  // Credentials are used, but never kept.
+  assert.ok(!JSON.stringify(result).includes('tok_very_secret'), 'the token is in the result');
+  assert.equal(result.steps[0].saved.token, '••••••');
+  assert.equal(result.steps[0].saved.role, 'dev');
+});
+
+test('a failure says what was expected, what came and stops there, but always cleans up', async () => {
+  const result = await bad([
+    { request: 'GET {{shop}}/me', checks: [{ status: 200 }, { 'body.id': { exists: true } }, { 'body.cookie': '' }] },
+    { request: 'GET {{shop}}/echo' },
+  ], { cleanup: [{ request: 'GET {{shop}}/broken' }, { request: 'GET {{shop}}/echo?clean=1' }] });
+  assert.equal(result.message, `GET ${base}/me: Status is 200, but got 401; Body id exists, but got nothing`);
+  assert.deepEqual(result.steps.map((s) => s.status), ['failed', 'not_run']);
+  assert.deepEqual(result.steps[0].checks.map((c) => c.passed), [false, false, true]);
+  assert.deepEqual(result.cleanup.map((s) => s.status), ['failed', 'passed']);
+  // No check at all: an error answer is still not a success.
+  assert.match((await bad([{ request: 'GET {{shop}}/broken' }])).message, /Status is less than 400, but got 500/);
+  assert.equal((await ok([{ request: 'GET {{shop}}/broken', checks: [{ status: 500 }] }])).status, 'passed');
+  const going = await bad([{ request: 'GET {{shop}}/broken', continueOnFailure: true }, { request: 'GET {{shop}}/echo' }]);
+  assert.deepEqual(going.steps.map((s) => s.status), ['failed', 'passed']);
+  assert.match((await bad([{ request: 'GET {{shop}}/{{order}}' }])).message, /"order" has no value/);
+  assert.match((await bad([{ request: 'GET {{shop}}/login', save: { id: 'body.nope' } }])).message, /Nothing to save as "id": Body nope is missing/);
+  assert.match((await bad([{ request: 'GET http://127.0.0.1:1/' }])).message, /No answer from GET .*ECONNREFUSED|No answer from GET/);
+  assert.match((await bad([{ request: 'GET {{shop}}/slow', timeout: '100ms' }])).message, /no response in \d+ ms/);
+  assert.match((await bad([{ request: 'GET {{shop}}/loop' }])).message, /More than 10 redirects/);
+  assert.match((await bad([{ request: `GET http://127.0.0.1:${sg.app.ctx.adminPort}/__sd/api/state` }])).message, /admin port cannot be a destination/);
+});
+
+test('steps wait, repeat, depend on values and run at the same time', async () => {
+  const again = await ok([{ request: 'GET {{shop}}/eventually', retry: { within: '3s', every: '50ms' }, checks: [{ 'body.done': true }] }]);
+  assert.equal(again.steps[0].tries, 3);
+  assert.match((await bad([{ request: 'GET {{shop}}/broken', retry: { within: '250ms', every: '50ms' } }])).message, /tried \d+ times in 250 ms/);
+  const branches = await ok([
+    { set: { mode: 'b', full: '{{mode}}-{{shop | slice 0 4}}' } },
+    { wait: 1, when: { 'variable.mode': 'a' } }, { wait: 1, when: { 'variable.mode': 'b' } }, { wait: 1, enabled: false },
+    { check: { 'variable.full': 'b-http' } },
+    { group: [{ request: 'GET {{shop}}/echo', query: { i: '{{index}}', name: '{{who.name}}' }, checks: [{ 'body.query.name': '{{who.name}}' }], save: { last: 'body.query.i' } }], each: [{ name: 'Ana' }, { name: 'Bia' }], as: 'who' },
+    { check: { 'variable.last': 1 } },
+  ]);
+  assert.deepEqual(branches.steps.slice(1, 4).map((s) => s.status), ['skipped', 'passed', 'skipped']);
+  assert.equal(branches.steps[5].children.length, 2);
+  const started = Date.now();
+  await ok([{ group: [{ wait: 300 }, { wait: 300 }, { wait: 300 }], parallel: true }, { group: [{ wait: 300 }], times: 5, parallel: true }]);
+  assert.ok(Date.now() - started < 1400, `took ${Date.now() - started} ms`);
+  const load = await ok([{ request: 'GET {{shop}}/echo', times: 25, concurrency: 5, checks: [{ status: 200 }, { 'result.answered': 25 }, { 'result.p95': { '<': 5000 } }] }]);
+  assert.equal(load.steps[0].summary.sent, 25);
+  assert.match((await bad([{ request: 'GET {{shop}}/me', times: 3 }])).message, /3 of 3: Status is less than 400, but got 401/);
+  assert.match((await bad([{ wait: '5s' }], { timeout: '200ms' })).message, /took longer than 200 ms/);
+});
+
+test('mocks answer as the test wants, and are as before afterwards', async () => {
+  const buy = (status) => ({ request: 'POST {{shop}}/checkout', body: { amount: 4990 }, checks: [{ status }] });
+  const result = await ok([
+    buy(201), { expect: 'payments', path: '/charges', method: 'POST', where: [{ when: 'body', key: 'amount', value: '4990' }], exactly: 1, checks: [{ 'body.amount': 4990 }, { count: 1 }], save: { paid: 'body.amount' } },
+    { mock: 'Payments', respond: 'declined' }, buy(402), { mock: 'payments', fail: 1 }, buy(500), buy(402),
+    { mock: 'payments', route: 'POST /charges', respond: '201' }, buy(201), { expect: 'payments', onlyNew: true, exactly: 4 }, { check: { 'variable.paid': 4990 } },
+  ]);
+  assert.equal(result.steps[2].name, 'Payments answers “Approved”'.replace('Approved', 'Declined'));
+  const after = await fetch(`${sg.url}/payments/charges`, { method: 'POST' });
+  assert.equal(after.status, 201);
+  // Requests from before the test do not count.
+  const none = await bad([{ expect: 'payments', within: '150ms' }]);
+  assert.match(none.message, /Payments received none in 150 ms/);
+  const near = await bad([buy(201), { expect: 'payments', where: { 'body.amount': 1 }, within: '100ms' }]);
+  assert.match(near.message, /received none that match, and 1 request that do not/);
+  assert.deepEqual(near.steps[1].near[0].differences, ['body amount equals 1']);
+  assert.match((await bad([buy(201), { expect: 'payments', exactly: 0, within: '100ms' }])).message, /received 1/);
+  await ok([{ expect: 'payments', exactly: 0, within: '100ms' }]);
+  assert.match((await bad([{ mock: 'payments', respond: 'Nope' }])).message, /no response "Nope". There is: Approved, Declined/);
+  assert.match((await bad([{ mock: 'nobody', reset: true }])).message, /no webhook or mock called "nobody"/);
+  assert.match((await bad([{ mock: 'events', respond: 'x' }])).message, /not an HTTP mock/);
+});
+
+test('events are signed, repeated and refused like real ones', async () => {
+  const result = await ok([
+    { event: 'stripe payment_intent.succeeded', to: 'events', checks: [{ status: 200 }, { 'result.signature': 'valid' }], save: { eventId: 'result.sent.id' } },
+    { expect: 'events', where: { 'body.id': '{{eventId}}' }, signature: 'valid', exactly: 1 },
+    { event: 'stripe payment_intent.succeeded', to: '{{shop}}/hook', secret: 'whsec_app_secret', duplicates: 2, checks: [{ 'result.sends': 3 }] },
+    { event: 'custom', to: 'events', body: { id: 'evt_{{shop | length}}', at: '{{now}}' } },
+  ]);
+  assert.equal(result.steps[2].summary.delivered, 1);
+  assert.ok(!JSON.stringify(result).includes('whsec_app_secret'));
+  assert.match((await bad([{ event: 'stripe nope', to: 'events' }])).message, /Unknown event/);
+  assert.match((await bad([{ event: 'stripe charge.refunded', to: 'http://127.0.0.1:1/x' }])).message, /could not be delivered/);
+});
+
+test('sockets, reused tests and data rows', async () => {
+  const chat = base.replace('http', 'ws');
+  const talk = await ok([{ websocket: chat, messages: [{ expect: { type: 'hello' } }, { send: { type: 'join' }, expect: { type: 'join-ok', at: '*' } }], checks: [{ count: 2 }, { 'body.type': 'join-ok' }, { 'result[0].type': 'hello' }] }]);
+  assert.equal(talk.steps[0].messages.length, 3);
+  assert.match((await bad([{ websocket: chat, messages: [{ send: { type: 'x' }, expect: { type: 'never' }, within: '100ms' }] }])).message, /Message 1: nothing like .*never.* arrived in 100 ms/);
+  assert.match((await bad([{ websocket: chat, messages: [{ send: { type: 'bye' }, expect: 'x' }] }])).message, /closed with code 4001/);
+  assert.match((await bad([{ websocket: 'ws://127.0.0.1:1/' }])).message, /Could not connect/);
+
+  const create = (definition) => sg.call('POST', '/tests', { body: definition });
+  await create({ name: 'Log in', variables: { user: 'ana' }, steps: [{ request: `POST ${base}/login`, save: { token: 'body.access_token', who: 'body.user.roles[0]' } }], cleanup: [{ request: `GET ${base}/echo?logout={{user}}` }] });
+  await create({ name: 'Loop', steps: [{ test: 'Loop' }] });
+  calls = [];
+  const reused = await ok([{ test: 'log in', values: { user: 'bia' } }, { check: { 'variable.who': 'admin' } }, { request: 'GET {{shop}}/me' }]);
+  assert.equal(reused.steps[0].children[0].status, 'passed');
+  assert.equal(calls.at(-1).url, '/echo?logout=bia', 'the clean-up of a reused test comes last');
+  assert.match((await bad([{ test: 'Loop' }])).message, /uses itself/);
+  assert.match((await bad([{ test: 'Nope' }])).message, /no test called "Nope"/);
+
+  const rows = await sg.test({ name: 'Rows', variables: { shop: base, n: 0 }, data: [{ name: 'one', n: 1 }, { n: 2 }], steps: [{ request: 'GET {{shop}}/echo?n={{n}}', checks: [{ 'body.query.n': '{{n}}' }] }] });
+  assert.deepEqual(rows.results.map((r) => r.row), ['one', '#2 n=2']);
+});
+
+test('secrets of an environment never reach a result or a report', async () => {
+  await sg.call('POST', '/test-environments', { body: { name: 'Staging', variables: [{ name: 'shop', value: base }, { name: 'apiKey', value: 'sk_live_"quoted"', secret: true }, { name: 'plain', value: 'visible-text' }] } });
+  const run = await sg.test({ name: 'Secret', steps: [{ request: 'POST {{shop}}/echo?key={{apiKey}}', headers: { 'X-Custom': '{{apiKey}}', 'X-Plain': '{{plain}}' }, body: { key: '{{apiKey}}' }, auth: { type: 'basic', user: 'u', pass: '{{apiKey}}' }, checks: [{ 'body.query.key': 'other' }] }] }, { environment: 'Staging' }).catch((error) => error.run);
+  assert.equal(run.status, 'failed');
+  const everything = [JSON.stringify(run), junit(run, run.results), html(run, run.results)];
+  for (const text of everything) { assert.ok(!text.includes('sk_live_'), text.slice(Math.max(0, text.indexOf('sk_live_') - 100), text.indexOf('sk_live_') + 40)); assert.ok(!text.includes(Buffer.from('u:sk_live_"quoted"').toString('base64'))); }
+  assert.ok(everything[0].includes('visible-text'));
+  assert.match(everything[1], /<failure message="POST/);
+});
+
+test('cookies go only where they belong', () => {
+  const jar = new CookieJar();
+  jar.store('https://shop.test/a/b', ['a=1; Path=/', 'b=2', 'c=3; Domain=shop.test; Secure', 'd=4; Domain=other.test', 'e=5; Path=/admin', 'f=6; Max-Age=0']);
+  assert.equal(jar.header('https://shop.test/a/x'), 'a=1; b=2; c=3');
+  assert.equal(jar.header('https://api.shop.test/a'), 'c=3');
+  assert.equal(jar.header('http://shop.test/'), 'a=1');
+  assert.equal(jar.header('https://shop.test/admin/x'), 'a=1; e=5');
+  jar.store('https://shop.test/', 'a=; Max-Age=0');
+  assert.equal(jar.header('http://shop.test/'), '');
+});

@@ -75,6 +75,26 @@ export function exampleFor(input, resolve, depth = 0, path = [], budget = { left
   return type === 'string' || !type ? textFor(schema) : null;
 }
 
+// Every operation with its parameters, for the tests made from a description.
+export function openApiOperations(doc) {
+  const resolve = resolver(doc);
+  const operations = [];
+  for (const [path, rawItem] of Object.entries(doc.paths || {})) {
+    const item = resolve(rawItem) || {};
+    for (const method of METHODS) {
+      const operation = item[method];
+      if (!operation || operations.length >= MAX_ROUTES) continue;
+      const parameters = new Map();
+      for (const raw of [...(item.parameters || []), ...(operation.parameters || [])]) { const p = resolve(raw); if (p && p.name) parameters.set(`${p.in} ${p.name}`, p); }
+      operations.push({ method: method.toUpperCase(), path, operation, parameters: [...parameters.values()] });
+    }
+  }
+  let base = doc.servers && doc.servers[0] && doc.servers[0].url || (doc.host ? `${(doc.schemes || ['https'])[0]}://${doc.host}${doc.basePath || ''}` : '');
+  const variables = doc.servers && doc.servers[0] && doc.servers[0].variables || {};
+  base = base.replace(/\{([^}]+)\}/g, (_all, name) => (variables[name] || {}).default ?? name).replace(/\/$/, '');
+  return { operations, resolve, base: /^https?:/.test(base) ? base : '' };
+}
+
 function fromOpenApi(doc) {
   const resolve = resolver(doc);
   const warnings = [];

@@ -1,0 +1,216 @@
+// Tests over the API, in files, on the command line and on a schedule.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import { execFile } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { bootTestApp, api } from './helpers.js';
+
+const BIN = fileURLToPath(new URL('../bin/sidegate.js', import.meta.url));
+const boot = async (t, o) => { const app = await bootTestApp(o); t.after(() => app.close()); return app; };
+const ok = async (app, ...args) => { const { status, json } = await api(app, ...args); assert.equal(status, 200, JSON.stringify(json)); return json; };
+const run = (app, body) => ok(app, 'POST', '/test-runs', { wait: true, ...body });
+const wait = (ms) => ({ wait: ms });
+
+test('tests are created, changed, found and run over the API', async (t) => {
+  const app = await boot(t);
+  const made = await ok(app, 'POST', '/tests', { name: 'One', suite: 'S', tags: ['fast'], steps: [{ wait: '1ms' }, { set: { a: 1 } }] });
+  assert.equal(made.steps[0].type, 'wait');
+  assert.match(made.steps[0].id, /^[\w-]{8}$/);
+  assert.equal((await api(app, 'POST', '/tests', { name: 'one', steps: [] })).status, 409);
+  const wrong = await api(app, 'POST', '/tests', { name: 'Two', steps: [{ request: 'GET' }, { wait: 'x' }] });
+  assert.equal(wrong.status, 400);
+  assert.deepEqual(Object.keys(wrong.json.fields), ['steps.1.ms']);
+  // Only what is sent changes, and not on top of a change made elsewhere.
+  const changed = await ok(app, 'PATCH', `/tests/${made.id}`, { description: 'x', baseVersion: made.version });
+  assert.deepEqual(changed.steps, made.steps);
+  assert.equal((await api(app, 'PATCH', `/tests/${made.id}`, { description: 'y', baseVersion: made.version })).status, 409);
+  const copy = await ok(app, 'POST', `/tests/${made.id}/duplicate`);
+  assert.equal(copy.name, 'One copy');
+  await ok(app, 'POST', '/tests', { name: 'Fails', suite: 'Other', tags: 'slow', steps: [{ check: { 'variable.x': 1 } }] });
+  await ok(app, 'POST', '/tests', { name: 'Off', enabled: false, steps: [{ check: { 'variable.x': 1 } }] });
+
+  const all = await run(app, {});
+  assert.deepEqual([all.status, all.total, all.passed, all.failed], ['failed', 3, 2, 1]);
+  assert.equal((await run(app, { suites: ['s'] })).total, 2);
+  assert.equal((await run(app, { tags: ['FAST'] })).status, 'passed');
+  assert.equal((await run(app, { names: ['off'], variables: { x: 1 } })).status, 'passed');
+  assert.equal((await run(app, { names: ['Fails', 'One'], bail: true })).results[1].status, 'not_run');
+  assert.equal((await run(app, { definition: { name: 'Draft', steps: [wait(1)] } })).results[0].testId, null);
+  assert.equal((await api(app, 'POST', '/test-runs', { tags: ['none'] })).status, 400);
+  assert.equal((await api(app, 'POST', '/test-runs', { names: ['none'] })).status, 404);
+  assert.equal((await api(app, 'POST', '/test-runs', { environment: 'none' })).status, 400);
+
+  const { tests } = await ok(app, 'GET', '/tests');
+  const row = tests.find((item) => item.name === 'Fails');
+  assert.equal(row.last.status, 'failed');
+  assert.deepEqual(row.recent, ['failed', 'failed']);
+  const [latest] = await ok(app, 'GET', `/test-runs?test=${made.id}&limit=1`);
+  const detail = await ok(app, 'GET', `/test-runs/${latest.id}`);
+  assert.equal((await ok(app, 'GET', `/test-results/${detail.results[0].id}`)).steps.length, 1);
+  for (const [format, sign] of [['html', '<!doctype html>'], ['junit', '<?xml'], ['json', '{']]) {
+    const res = await fetch(`${app.adminUrl}/__sd/api/test-runs/${all.id}/report?format=${format}`);
+    assert.match(res.headers.get('content-disposition'), /^attachment; filename="tests-/);
+    assert.ok((await res.text()).startsWith(sign));
+  }
+  assert.equal((await api(app, 'GET', `/test-runs/${all.id}/report?format=pdf`)).status, 400);
+  await ok(app, 'DELETE', `/test-runs/${all.id}`);
+  await ok(app, 'DELETE', `/tests/${made.id}`);
+  for (const path of [`/tests/${made.id}`, `/test-runs/${all.id}`, '/test-results/x']) assert.equal((await api(app, 'GET', path)).status, 404);
+});
+
+test('runs wait for each other, can be stopped, and tell who watches', async (t) => {
+  const app = await boot(t);
+  const seen = [];
+  app.events.on((type, data) => { if (type === 'test_run') seen.push([data.run.label, data.run.status]); if (type === 'test_progress') seen.push(data.steps.map((s) => s.status)); });
+  const slow = await ok(app, 'POST', '/test-runs', { definition: { name: 'Slow', steps: [wait('20s')], cleanup: [{ set: { done: 1 } }] } });
+  const next = await ok(app, 'POST', '/test-runs', { definition: { name: 'Next', steps: [wait(1)] } });
+  await new Promise((resolve) => { setTimeout(resolve, 250); });
+  assert.equal((await ok(app, 'GET', `/test-runs/${slow.id}`)).status, 'running');
+  assert.equal((await ok(app, 'GET', `/test-runs/${next.id}`)).status, 'queued');
+  assert.equal((await api(app, 'DELETE', `/test-runs/${slow.id}`)).status, 409);
+  await ok(app, 'POST', `/test-runs/${slow.id}/cancel`);
+  await app.ctx.tests.wait(next.id);
+  const stopped = await ok(app, 'GET', `/test-runs/${slow.id}`);
+  assert.equal(stopped.status, 'canceled');
+  assert.equal((await ok(app, 'GET', `/test-results/${stopped.results[0].id}`)).cleanup[0].status, 'passed');
+  assert.equal((await ok(app, 'GET', `/test-runs/${next.id}`)).status, 'passed');
+  assert.ok(seen.some((item) => item[0] === 'running'), 'progress of the steps');
+  assert.deepEqual(seen.filter((item) => item[0] === 'Next').map((item) => item[1]), ['queued', 'running', 'running', 'passed']);
+});
+
+test('a failing test is tried again when it says so, and marked as unstable', async (t) => {
+  const app = await boot(t);
+  await ok(app, 'POST', '/endpoints', { type: 'mock', name: 'M', slug: 'm', method: 'GET', path: '/', mode: 'sequence', scenarios: [{ name: 'A', status: 500 }, { name: 'B', status: 200 }] });
+  const done = await run(app, { definition: { name: 'Shaky', retries: 2, steps: [{ request: 'GET {{sidegate}}/m' }] } });
+  assert.equal(done.status, 'passed');
+  assert.equal(done.results[0].tries, 2);
+  assert.equal((await ok(app, 'GET', `/test-results/${done.results[0].id}`)).flaky, true);
+});
+
+test('environments keep their secrets and choose what runs use', async (t) => {
+  const app = await boot(t);
+  const local = await ok(app, 'POST', '/test-environments', { name: 'Local', variables: [{ name: 'url', value: 'http://a.test' }, { name: 'key', value: 'top-secret', secret: true }] });
+  const other = await ok(app, 'POST', '/test-environments', { name: 'Other', variables: [{ name: 'url', value: 'http://b.test' }] });
+  assert.equal(local.variables[1].value, '••••••••');
+  assert.ok(!JSON.stringify(await ok(app, 'GET', '/tests')).includes('top-secret'));
+  // Sent back as it was read, renamed or not, the value stays.
+  await ok(app, 'PATCH', `/test-environments/${local.id}`, { variables: [{ name: 'url', value: 'http://a2.test' }, { name: 'apiKey', value: '••••••••', secret: true }] });
+  assert.equal(app.ctx.tests.store.environment(local.id).variables[1].value, 'top-secret');
+  assert.equal((await api(app, 'POST', '/test-environments', { name: 'Bad', variables: [{ name: 'a b', value: 1 }] })).json.fields['variables.0.name'] !== undefined, true);
+  assert.equal((await api(app, 'POST', '/test-environments', { name: 'local', variables: [] })).status, 409);
+  const definition = { name: 'D', steps: [{ check: { 'variable.url': 'http://a2.test' } }] };
+  assert.equal((await run(app, { definition })).status, 'passed', 'the first environment is the active one');
+  assert.equal((await run(app, { definition, environment: 'other' })).status, 'failed');
+  await ok(app, 'PUT', '/test-environments/active', { id: other.id });
+  assert.equal((await run(app, { definition })).status, 'failed');
+  assert.equal((await run(app, { definition, variables: { url: 'http://a2.test' } })).status, 'passed');
+  await ok(app, 'DELETE', `/test-environments/${other.id}`);
+  assert.equal((await ok(app, 'GET', '/tests')).environmentId, null);
+});
+
+test('scheduled tests run on their own and only once per interval', async (t) => {
+  const app = await boot(t);
+  const made = await ok(app, 'POST', '/tests', { name: 'Often', everyMinutes: 5, steps: [wait(1)] });
+  assert.ok(made.nextRunAt > Date.now() + 200_000);
+  const { tests } = app.ctx;
+  tests.tick(Date.now());
+  assert.equal((await ok(app, 'GET', '/test-runs')).length, 0);
+  tests.tick(made.nextRunAt + 86_400_000);
+  tests.tick(made.nextRunAt + 86_400_001);
+  const runs = await ok(app, 'GET', '/test-runs');
+  assert.equal(runs.length, 1);
+  assert.equal(runs[0].trigger, 'schedule');
+  await tests.wait(runs[0].id);
+});
+
+test('captured traffic and examples become tests', async (t) => {
+  const app = await boot(t);
+  await ok(app, 'POST', '/endpoints', { type: 'inspector', name: 'Hook', slug: 'hook' });
+  await ok(app, 'POST', '/endpoints', { type: 'mock', name: 'Pay', slug: 'pay', path: '/charges', method: 'POST' });
+  const post = (path, body) => fetch(`${app.ingestUrl}${path}`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer private' }, body: JSON.stringify(body) });
+  await post('/hook', { id: 'evt_1', type: 'order.paid', data: { amount: 10 } });
+  await post('/pay/charges', { amount: 4990, currency: 'brl', created_at: 'x' });
+  const ids = [];
+  for (const slug of ['pay', 'hook']) ids.push(app.store.listRequests({ endpointId: app.store.getEndpointBySlug(slug).id })[0].id);
+  const made = await ok(app, 'POST', '/tests/from-requests', { requestIds: ids });
+  assert.deepEqual(made.steps.map((s) => s.type), ['event', 'expect']);
+  assert.deepEqual(made.steps[1].where.map((r) => r.key), ['amount', 'currency']);
+  assert.ok(!JSON.stringify(made).includes('private'));
+  assert.equal((await run(app, { definition: { name: 'Again', steps: made.steps.slice(0, 1) } })).status, 'passed');
+  assert.equal((await api(app, 'POST', '/tests/from-requests', { requestIds: ['nope'] })).status, 404);
+  for (const { id } of await ok(app, 'GET', '/tests/examples')) assert.ok((await ok(app, 'POST', `/tests/examples/${id}`, {})).steps.length > 1);
+});
+
+const FILE = `sidegate: 1
+endpoints:
+  - { slug: api, name: Api, type: mock, routes: [{ methods: [GET], path: /ping, scenarios: [{ name: OK, body: { pong: true } }] }] }
+environments:
+  - name: CI
+    variables: { where: ping }
+    secrets: { key: "\${TEST_KEY}" }
+tests:
+  - name: Ping
+    tags: [smoke]
+    steps:
+      - request: GET {{sidegate}}/api/{{where}}
+        headers: { X-Key: "{{key}}" }
+        checks: [{ body.pong: true }, { variable.key: { not_empty: true } }]
+  - name: Broken
+    steps: [{ request: "GET {{sidegate}}/api/nope" }]
+`;
+test('a file holds tests and environments, and applying it twice changes nothing', async (t) => {
+  const app = await boot(t);
+  const plan = await ok(app, 'POST', '/config/diff', { text: FILE, variables: { TEST_KEY: 'k-12345' } });
+  assert.deepEqual(plan.create.map((item) => item.slug), ['api', 'environment "CI"', 'test "Ping"', 'test "Broken"']);
+  const done = await ok(app, 'POST', '/config/apply', { text: FILE, variables: { TEST_KEY: 'k-12345' } });
+  assert.deepEqual(done.problems, []);
+  assert.equal((await run(app, { names: ['Ping'] })).status, 'passed');
+  const again = await ok(app, 'POST', '/config/diff', { text: FILE });
+  assert.deepEqual([again.create, again.update, again.unchanged.length], [[], [], 4]);
+  assert.deepEqual(again.missingVariables, ['TEST_KEY']);
+  // Out and in again, without the secret in it.
+  const written = await (await fetch(`${app.adminUrl}/__sd/api/config`)).text();
+  assert.ok(!written.includes('k-12345'));
+  assert.match(written, /key: \$\{SIDEGATE_ENV_CI_KEY\}/);
+  assert.deepEqual((await ok(app, 'POST', '/config/diff', { text: written })).update, []);
+  const less = await ok(app, 'POST', '/config/apply', { text: FILE.slice(0, FILE.indexOf('  - name: Broken')), prune: true });
+  assert.deepEqual(less.remove.map((item) => item.slug), ['test "Broken"']);
+  assert.equal(app.ctx.tests.store.environmentByName(app.store.getActiveWorkspace(), 'CI').variables[1].value, 'k-12345');
+  // Tests alone may have a file of their own, which does not speak about endpoints.
+  const only = await ok(app, 'POST', '/config/apply', { text: 'sidegate: 1\ntests:\n  - { name: Ping, steps: [{ wait: 1 }] }\n', prune: true });
+  assert.deepEqual([only.update.map((item) => item.changes), only.remove], [[['tags', 'steps']], []]);
+  const wrong = await ok(app, 'POST', '/config/apply', { text: 'sidegate: 1\ntests:\n  - { name: A, steps: [{ wait: x }] }\n  - { steps: [] }\n', prune: true });
+  assert.deepEqual(wrong.problems.map((p) => p.slug), ['test "A"', 'test number 2']);
+  assert.equal((await ok(app, 'GET', '/tests')).tests.length, 1, 'a file with mistakes deletes nothing');
+});
+
+const cli = (args, options = {}) => new Promise((resolve) => { execFile(process.execPath, [BIN, 'test', ...args], { timeout: 60_000, ...options, env: { ...process.env, SIDEGATE_HOME: options.cwd, SIDEGATE_INGEST_PORT: '0', TEST_KEY: 'k-12345', ...options.env } }, (error, stdout, stderr) => resolve({ code: error ? error.code : 0, stdout, stderr })); });
+test('the command runs a file on its own, with the app under test, and reports for CI', { timeout: 90_000 }, async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'sidegate-cli-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5 }));
+  writeFileSync(join(dir, 'sidegate.yaml'), FILE);
+  const port = await new Promise((resolve) => { const probe = http.createServer().listen(0, '127.0.0.1', () => { const { port: free } = probe.address(); probe.close(() => resolve(free)); }); });
+  writeFileSync(join(dir, 'shop.mjs'), `import http from 'node:http'; setTimeout(() => http.createServer((q, r) => r.end('up')).listen(${port}, '127.0.0.1'), 200);`);
+  const [all, smoke, started, missing, dead] = await Promise.all([
+    cli(['--file', 'sidegate.yaml'], { cwd: dir }),
+    cli(['--file', 'sidegate.yaml', '--tag', 'smoke', '--reporter', 'junit', '--out', 'report.xml'], { cwd: dir }),
+    cli(['ping', '--file', 'sidegate.yaml', '--verbose', '--start', `"${process.execPath}" shop.mjs`, '--wait-for', `http://127.0.0.1:${port}/`], { cwd: dir }),
+    cli(['--file', 'nope.yaml'], { cwd: dir }),
+    cli(['--file', 'sidegate.yaml', '--start', `"${process.execPath}" -e "console.log('cannot start'); process.exit(3)"`, '--wait-for', 'http://127.0.0.1:9/'], { cwd: dir }),
+  ]);
+  assert.equal(all.code, 1, all.stderr);
+  assert.match(all.stdout, /✓ Ping[\s\S]*✗ Broken[\s\S]*Status is less than 400, but got 404[\s\S]*1 passed, 1 failed/);
+  assert.equal(smoke.code, 0, smoke.stderr);
+  assert.match(readFileSync(join(dir, 'report.xml'), 'utf8'), /<testsuites name="Ping" tests="1" failures="0"/);
+  assert.equal(started.code, 0, started.stderr);
+  assert.match(started.stdout, /✓ GET http:\/\/127\.0\.0\.1:\d+\/api\/ping/);
+  await assert.rejects(fetch(`http://127.0.0.1:${port}/`), 'the program was stopped');
+  assert.equal(missing.code, 2);
+  assert.equal(dead.code, 2);
+  assert.match(dead.stderr, /ended before it answered \(3\)[\s\S]*cannot start/);
+  assert.ok(!existsSync(join(dir, 'sidegate.db')), 'nothing is left behind');
+});

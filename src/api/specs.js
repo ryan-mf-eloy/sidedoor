@@ -6,6 +6,7 @@ import { AUTH_METHODS } from '../lib/auth.js';
 import { HMAC_ALGOS, HMAC_ENCODINGS, HMAC_PROVIDERS } from '../lib/hmac.js';
 import { RULE_FIELDS, RULE_OPS } from '../lib/match.js';
 import { LEVELS, PRESET_IDS } from '../mcp/policy.js';
+import { TEST_ROUTES } from './testSpecs.js';
 
 export const HTTP_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS', 'QUERY'];
 const PROTOCOLS = ['http', 'websocket', 'socketio', 'graphql'];
@@ -211,6 +212,8 @@ export const ROUTES = {
   'GET /requests/:id/export': read('Download one request', { owner: 'request' }),
   'GET /endpoints/:id/requests/export': read('Download the history of an endpoint', { owner: 'endpoint' }),
   'GET /activity': read('Latest requests across endpoints'),
+
+  ...TEST_ROUTES,
 
   'GET /agents': read('Connected agents'),
   'GET /agents/options': read('Permission presets and supported clients'),

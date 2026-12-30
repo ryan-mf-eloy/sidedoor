@@ -10,7 +10,7 @@ import { sendRequest } from '../lib/proxy.js';
 import { TAG_HEADER, slugOf, targetProblem } from '../lib/target.js';
 
 // What would be sent: the event of the catalogue, or a given body.
-export function renderEvent({ provider, type, body, headers = {}, query = {}, literal = false }) {
+export function renderEvent({ provider, type, body, headers = {}, query = {}, literal = false, find }) {
   const found = provider ? findEvent(provider, type) : null;
   if (provider && !found) throw new ApiError(400, 'Unknown provider', { provider: 'Not in the catalogue' });
   if (type && found && !found.event && body === undefined) throw new ApiError(400, 'Unknown event', { type: `Known: ${found.provider.events.map((e) => e.type).join(', ')}` });
@@ -19,15 +19,15 @@ export function renderEvent({ provider, type, body, headers = {}, query = {}, li
   const params = new URLSearchParams();
   let payload;
   try {
-    for (const [key, value] of Object.entries({ ...event.query, ...query })) params.set(key, render(String(value), {}, { strict: true }));
-    const context = { request: { query: multiMap(params) } };
+    for (const [key, value] of Object.entries({ ...event.query, ...query })) params.set(key, render(String(value), { find }, { strict: true }));
+    const context = { request: { query: multiMap(params) }, find };
     payload = literal ? body : render(body !== undefined ? body : event.body ? eventText(event.body) : '{"type":"sidegate.test"}', context, { json: isJsonType(extra['Content-Type']), strict: true });
   } catch (error) { if (error instanceof TemplateError) throw new ApiError(400, error.message, { body: error.message }); throw error; }
   return { found, payload, params, extra };
 }
 
-export async function sendProviderEvent(ctx, { provider, type, endpointId, target, body, headers = {}, query = {}, secret, sign = true, method = 'POST', path = '', authenticate = true, literal = false, tamper = false }) {
-  const { found, payload, params, extra } = renderEvent({ provider, type, body, headers, query, literal });
+export async function sendProviderEvent(ctx, { provider, type, endpointId, target, body, headers = {}, query = {}, secret, sign = true, method = 'POST', path = '', authenticate = true, literal = false, tamper = false, find }) {
+  const { found, payload, params, extra } = renderEvent({ provider, type, body, headers, query, literal, find });
   const ep = endpointId ? ctx.store.getEndpoint(endpointId) : null;
   if (endpointId && !ep) throw new ApiError(404, 'Endpoint not found');
   if (!ep && !target) throw new ApiError(400, 'Choose an endpoint or an address', { target: 'Required' });

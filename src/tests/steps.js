@@ -1,0 +1,245 @@
+// What each kind of step does. A step gets its definition and the running test,
+// and returns what happened: { subject, message, request, response, … }. A message
+// means it failed; checks and saved values are handled by the runner.
+import WebSocket from 'ws';
+import { sendProviderEvent } from '../api/sendEvent.js';
+import { simulateDeliveries } from '../api/simulate.js';
+import { forceFailures, forceScenario } from '../ingest/forced.js';
+import { tryParse } from '../lib/json.js';
+import { allowedMethods } from '../lib/mockPath.js';
+import { targetProblem } from '../lib/target.js';
+import { history, matchesRequest, mismatch } from '../lib/verify.js';
+import { difference } from './checks.js';
+import { StepError } from './errors.js';
+import { prepare, send, shownRequest, shownResponse, subjectOf } from './http.js';
+import { looksJson, shownBody, shownHeaders } from './variables.js';
+
+export const pause = (ms, signal) => new Promise((resolve, reject) => {
+  if (signal && signal.aborted) return reject(signal.reason);
+  const stop = () => { clearTimeout(timer); reject(signal.reason); };
+  const timer = setTimeout(() => { if (signal) signal.removeEventListener('abort', stop); resolve(); }, ms);
+  if (signal) signal.addEventListener('abort', stop, { once: true });
+});
+// Stops waiting when the test is stopped, for work that cannot be stopped itself.
+const orStop = (work, signal) => new Promise((resolve, reject) => {
+  const stop = () => reject(signal.reason);
+  if (signal.aborted) return stop();
+  signal.addEventListener('abort', stop, { once: true });
+  work.then(resolve, reject).finally(() => signal.removeEventListener('abort', stop));
+});
+const same = (a, b) => String(a ?? '').trim().toLowerCase() === String(b ?? '').trim().toLowerCase();
+
+export function endpointOf(run, reference) {
+  const wanted = run.variables.text(reference).trim().replace(/^\//, '');
+  const { store } = run.ctx;
+  const rows = store.db.prepare('SELECT id, slug, name FROM endpoints WHERE workspace_id=?').all(run.workspaceId);
+  const found = rows.find((row) => row.id === wanted || row.slug === wanted) || rows.find((row) => same(row.name, wanted));
+  if (!found) throw new StepError(`There is no webhook or mock called "${wanted}" in this workspace`);
+  return store.getEndpoint(found.id);
+}
+
+// ---- request ----
+const percentile = (sorted, part) => sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * part))];
+async function request(step, run) {
+  const times = step.times || 1;
+  if (times === 1) {
+    const prepared = await prepare(step, run);
+    const answer = await send(prepared, step, run);
+    const shown = shownRequest(prepared);
+    if (!answer.ok) return { request: shown, message: `No answer from ${prepared.method} ${prepared.url}: ${answer.error}` };
+    return { request: shown, response: shownResponse(answer), subject: subjectOf(answer, { result: { redirects: answer.redirects.length, url: answer.url } }) };
+  }
+  // Many at once: every answer is checked, the first one that fails is shown.
+  const answers = [];
+  let left = times;
+  const worker = async () => {
+    while (left-- > 0) {
+      run.signal.throwIfAborted();
+      const prepared = await prepare(step, run);
+      answers.push({ prepared, answer: await send(prepared, step, run) });
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(times, step.concurrency || 1) }, worker));
+  const good = answers.filter((item) => item.answer.ok);
+  const sorted = good.map((item) => item.answer.timeMs).sort((a, b) => a - b);
+  const statuses = {};
+  for (const { answer } of answers) { const key = answer.ok ? String(answer.status) : 'no answer'; statuses[key] = (statuses[key] || 0) + 1; }
+  const result = { sent: answers.length, answered: good.length, failed: answers.length - good.length, statuses, averageMs: sorted.length ? Math.round(sorted.reduce((a, b) => a + b, 0) / sorted.length) : null, p50: percentile(sorted, 0.5) ?? null, p95: percentile(sorted, 0.95) ?? null, maxMs: sorted.at(-1) ?? null };
+  const lost = answers.find((item) => !item.answer.ok);
+  const show = ({ prepared, answer }) => ({ request: shownRequest(prepared), ...(answer.ok ? { response: shownResponse(answer) } : {}) });
+  if (lost) return { ...show(lost), summary: result, message: `${result.failed} of ${times} requests had no answer: ${lost.answer.error}` };
+  return { ...show(answers.at(-1)), summary: result, subject: { ...subjectOf(answers.at(-1).answer), result }, subjects: answers.map((item) => ({ subject: { ...subjectOf(item.answer), result }, show: () => show(item) })) };
+}
+
+// ---- event ----
+async function event(step, run) {
+  const to = run.variables.text(step.to).trim();
+  const address = /^https?:\/\//i.test(to);
+  const ep = address ? null : endpointOf(run, to);
+  const secret = step.secret ? run.variables.text(step.secret) : undefined;
+  run.secrets.add(secret);
+  const options = {
+    ...(step.provider ? { provider: step.provider, type: step.event } : {}), ...(ep ? { endpointId: ep.id, path: step.path ? run.variables.text(step.path) : '' } : { target: to }),
+    ...(step.body ? { body: step.body } : {}), headers: run.variables.map(step.headers), ...(secret ? { secret } : {}), sign: step.sign !== false, find: run.variables.find,
+  };
+  const many = (step.copies || 1) > 1 || step.duplicates || step.shuffle || step.retries || step.badSignatures;
+  if (many) {
+    const { attempts, ...result } = await orStop(simulateDeliveries(run.ctx, { ...options, copies: step.copies || 1, duplicates: step.duplicates || 0, shuffle: !!step.shuffle, concurrency: step.concurrency || 1, retries: step.retries || 0, badSignatures: step.badSignatures || 0 }), run.signal);
+    const refused = attempts.find((item) => !item.badSignature && !(item.status >= 200 && item.status < 300));
+    return {
+      request: { method: 'POST', url: ep ? `/${ep.slug}` : to }, summary: result, attempts: attempts.slice(0, 100), subject: { status: refused ? refused.status : 200, result },
+      ...(result.delivered < result.events ? { message: `${result.events - result.delivered} of ${result.events} events were not accepted${refused ? `: ${refused.error || `status ${refused.status}`}` : ''}` } : result.badSignaturesAccepted ? { message: `${result.badSignaturesAccepted} events with a bad signature were accepted` } : {}),
+    };
+  }
+  const sent = await orStop(sendProviderEvent(run.ctx, options), run.signal);
+  const shown = { method: 'POST', url: sent.target, headers: shownHeaders(options.headers), ...shownBody(sent.sentBody) };
+  if (!sent.ok) return { request: shown, message: `The event could not be delivered to ${sent.target}: ${sent.error}` };
+  const parsed = tryParse(sent.body);
+  return {
+    request: shown, response: { status: sent.status, headers: shownHeaders(sent.headers), ...shownBody(sent.body), timeMs: sent.durationMs }, requestIds: sent.requestId ? [sent.requestId] : [],
+    subject: { status: sent.status, headers: sent.headers, text: sent.body || '', body: parsed.ok ? parsed.value : sent.body, time: sent.durationMs, result: { sent: tryParse(sent.sentBody).value ?? sent.sentBody, signed: sent.signed, outcome: sent.outcome, signature: sent.signature } },
+  };
+}
+
+// ---- expect ----
+const SETTLE_MS = 300;
+async function expect(step, run) {
+  const ep = endpointOf(run, step.endpoint);
+  const criteria = {
+    ...(step.method ? { method: step.method } : {}), ...(step.status ? { status: step.status } : {}), ...(step.signature ? { signature: step.signature } : {}),
+    where: (step.where || []).map((rule) => ({ ...rule, key: run.variables.text(rule.key || ''), value: rule.value == null ? '' : String(run.variables.text(rule.value)) })),
+  };
+  // A path may be written with or without the address of the endpoint.
+  const path = step.path ? run.variables.text(step.path) : '';
+  const fits = (row) => matchesRequest(row, criteria) && (!path || row.path === path || row.path === `/${ep.slug}${path === '/' ? '' : path}`);
+  const atLeast = step.exactly ?? step.atLeast ?? (step.atMost == null ? 1 : 0);
+  const atMost = step.exactly ?? step.atMost ?? Infinity;
+  const after = Math.max(run.since.get(ep.id) ?? 0, step.onlyNew ? run.seen.get(ep.id) ?? 0 : 0);
+  const withinMs = step.withinMs ?? 5000;
+  const until = Date.now() + withinMs;
+  const look = () => [...history(run.ctx.store, ep.id, after)].filter((row) => row.outcome !== 'pending');
+  let rows = look();
+  let found = rows.filter(fits);
+  let settled = null;
+  // Told by the traffic itself, so a request is noticed the moment it is answered.
+  let wake = () => {};
+  const stop = run.ctx.events.on((type, data) => { if ((type === 'request' || type === 'request_updated') && data.endpointId === ep.id) wake(); });
+  try {
+    for (;;) {
+      if (found.length > atMost) break;
+      const enough = found.length >= atLeast;
+      if (enough && atMost === Infinity) break;
+      // "Exactly" needs a moment to see whether more arrive; "none" the whole time.
+      if (enough && atLeast > 0) settled ??= Date.now() + Math.min(SETTLE_MS, withinMs);
+      const left = (enough && settled ? Math.min(settled, Math.max(until, settled)) : until) - Date.now();
+      if (left <= 0) break;
+      const changed = new Promise((resolve) => { wake = resolve; });
+      const timer = new AbortController();
+      try { await Promise.race([changed, pause(left, AbortSignal.any([run.signal, timer.signal]))]); } finally { timer.abort(new Error('done')); }
+      if (rows.length > 200) await pause(50, run.signal); // a busy endpoint is not read again for every request
+      rows = look();
+      found = rows.filter(fits);
+    }
+  } finally { stop(); }
+  if (rows.length) run.seen.set(ep.id, rows.at(-1).seq);
+  const last = found.at(-1);
+  const plural = (n) => `${n} ${n === 1 ? 'request' : 'requests'}`;
+  const wanted = step.exactly != null ? (step.exactly === 0 ? 'no request' : `exactly ${plural(step.exactly)}`) : atMost === Infinity ? `at least ${plural(atLeast)}` : atLeast ? `${atLeast} to ${plural(atMost)}` : `at most ${plural(atMost)}`;
+  const passed = found.length >= atLeast && found.length <= atMost;
+  const near = passed ? [] : rows.filter((row) => !fits(row)).map((row) => ({ request: `${row.method} ${row.path}`, differences: [...mismatch(row, criteria), ...(path && row.path !== path && row.path !== `/${ep.slug}${path}` ? [`path: expected ${path}, got ${row.path}`] : [])] })).sort((a, b) => a.differences.length - b.differences.length).slice(0, 3);
+  const body = last ? tryParse(last.body) : {};
+  return {
+    label: `${ep.name} received ${wanted}`, summary: { received: found.length, wanted, others: rows.length - found.length }, near, requestIds: found.slice(-20).map((row) => row.id), endpointId: ep.id,
+    ...(last ? { request: { method: last.method, url: last.path, headers: shownHeaders(last.headers), ...shownBody(last.body) } } : {}),
+    subject: { count: found.length, ...(last ? { method: last.method, path: last.path, query: last.query, headers: last.headers, text: last.body || '', body: body.ok ? body.value : last.body, status: last.status } : {}) },
+    checks: [{ label: `Received ${wanted}`, passed, actual: found.length, expected: wanted, ...(passed ? {} : { message: `${ep.name} received ${found.length === 0 ? 'none' : found.length}${rows.length > found.length ? ` that match, and ${plural(rows.length - found.length)} that do not` : ''}${found.length < atLeast ? ` in ${withinMs} ms` : ''}` }) }],
+  };
+}
+
+// ---- mock ----
+function mock(step, run) {
+  const { ctx } = run;
+  const ep = endpointOf(run, step.endpoint);
+  run.touched.add(ep.id);
+  if (step.action === 'fail') { forceFailures(ctx, ep.id, step.times || 1); return { label: `${ep.name} fails the next ${step.times || 1}` }; }
+  if (step.action === 'reset') { ctx.store.resetMock(ep.id); ctx.events.broadcast('change', { entity: 'endpoint', action: 'updated', id: ep.id, endpointId: ep.id, workspaceId: run.workspaceId, actor: { kind: 'test' } }); return { label: `${ep.name} starts from the beginning` }; }
+  if (step.action === 'remember') {
+    for (const [key, value] of Object.entries(run.variables.value(step.values || {}))) if (!ctx.store.setState(ep.id, key, value)) throw new StepError(`"${key}" is too large to be remembered`);
+    return { label: `${ep.name} remembers ${Object.keys(step.values || {}).join(', ')}` };
+  }
+  if (ep.type !== 'mock' || !['http', 'graphql'].includes(ep.protocol) || ep.protocol === 'graphql') throw new StepError(`${ep.name} is not an HTTP mock, so it has no responses to choose from`);
+  const wanted = run.variables.text(step.response).trim();
+  const route = step.route ? run.variables.text(step.route).trim() : '';
+  const routes = [{ id: null, methods: allowedMethods(ep), path: ep.path || '/', name: '', scenarios: ep.scenarios }, ...ep.routes];
+  const [, method, path] = /^(?:([A-Z]+)\s+)?(\/.*)$/.exec(route) || [];
+  const among = !route ? routes : routes.filter((item) => item.id === route || same(item.name, route) || (path && item.path === path && (!method || !item.methods.length || item.methods.includes(method))));
+  if (!among.length) throw new StepError(`${ep.name} has no route "${route}"`);
+  const by = (test) => among.flatMap((item) => item.scenarios.filter(test).map((scenario) => ({ route: item, scenario })))[0];
+  const hit = by((s) => s.id === wanted || same(s.name, wanted)) || by((s) => String(s.status) === wanted);
+  if (!hit) throw new StepError(`${ep.name} has no response "${wanted}". There is: ${among.flatMap((item) => item.scenarios.map((s) => s.name)).slice(0, 10).join(', ') || 'none'}`);
+  forceScenario(ctx, ep.id, hit.route.id, hit.scenario.id);
+  return { label: `${ep.name} answers “${hit.scenario.name}”` };
+}
+
+// ---- websocket ----
+async function websocket(step, run) {
+  let url = run.variables.text(step.url).trim();
+  if (!/^wss?:\/\//i.test(url)) url = `ws://127.0.0.1:${run.ctx.ingestPort}/${endpointOf(run, url).slug}`;
+  const problem = targetProblem(url.replace(/^ws/i, 'http'), { adminPort: run.ctx.adminPort });
+  if (problem) throw new StepError(problem.replace('http and https', 'ws and wss'));
+  const headers = run.variables.map(step.headers);
+  const socket = new WebSocket(url, { headers, handshakeTimeout: 10_000, maxPayload: 5 * 1024 * 1024 });
+  const received = [];
+  const log = [];
+  let taken = 0;
+  let closed = null;
+  let wake = () => {};
+  const say = () => wake();
+  socket.on('message', (data) => { const text = data.toString(); received.push(text); if (log.length < 500) log.push({ from: 'server', text: shownBody(text).body }); say(); });
+  socket.on('close', (code) => { closed ??= `closed with code ${code}`; say(); });
+  const done = (extra = {}) => {
+    const last = received.at(-1);
+    const all = received.map((text) => { const value = tryParse(text); return value.ok ? value.value : text; });
+    return { request: { method: 'WS', url, headers: shownHeaders(headers) }, messages: log, subject: { count: received.length, text: last || '', body: all.at(-1), result: all }, ...extra };
+  };
+  try {
+    const open = await orStop(new Promise((resolve) => { socket.once('open', () => resolve(null)); socket.on('error', (error) => { closed ??= error.message; resolve(error.message); say(); }); }), run.signal);
+    if (open) return { request: { method: 'WS', url }, message: `Could not connect to ${url}: ${open}` };
+    for (const [i, message] of (step.messages || []).entries()) {
+      if (message.send) {
+        const text = run.variables.text(message.send, { json: looksJson(message.send) });
+        socket.send(text);
+        log.push({ from: 'test', text: shownBody(text).body });
+      }
+      if (message.expect) {
+        const wanted = run.variables.value(message.expect);
+        const pattern = typeof wanted === 'string' ? tryParse(wanted) : { ok: true, value: wanted };
+        const fits = (text) => { const value = tryParse(text); return pattern.ok && pattern.value && typeof pattern.value === 'object' ? value.ok && difference(pattern.value, value.value) === null : text.includes(String(wanted)); };
+        const until = Date.now() + (message.withinMs ?? 5000);
+        let hit = -1;
+        for (;;) {
+          hit = received.findIndex((text, at) => at >= taken && fits(text));
+          if (hit >= 0 || closed || Date.now() >= until) break;
+          const changed = new Promise((resolve) => { wake = resolve; });
+          const timer = new AbortController();
+          try { await Promise.race([changed, pause(until - Date.now(), AbortSignal.any([run.signal, timer.signal]))]); } finally { timer.abort(new Error('done')); }
+        }
+        const text = typeof wanted === 'string' ? wanted : JSON.stringify(wanted);
+        if (hit < 0) return done({ message: `Message ${i + 1}: nothing like ${text.replace(/\s+/g, ' ').slice(0, 200)} arrived${closed ? ` (${closed})` : ` in ${message.withinMs ?? 5000} ms`}` });
+        taken = hit + 1;
+      }
+    }
+    return done();
+  } finally { socket.removeAllListeners('message'); socket.close(); setTimeout(() => socket.terminate(), 1000).unref(); }
+}
+
+// ---- small ones ----
+async function wait(step, run) { await pause(step.ms, run.signal); return {}; }
+function set(step, run) {
+  const saved = {};
+  for (const [name, value] of Object.entries(step.values || {})) { saved[name] = run.variables.value(value); run.variables.set(name, saved[name]); }
+  return { saved, subject: {} };
+}
+const check = () => ({ subject: {} });
+
+export const ACTIONS = { request, event, expect, mock, websocket, wait, set, check };

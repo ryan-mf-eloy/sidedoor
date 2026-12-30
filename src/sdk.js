@@ -9,10 +9,20 @@
 import { readFileSync } from 'node:fs';
 import { createApp } from './server.js';
 import { callRoute } from './api/call.js';
+import { lines, titleOf } from './tests/report.js';
 
 let names = 0;
 export class VerificationError extends Error {
   constructor(message, result) { super(message); this.name = 'VerificationError'; this.result = result; }
+}
+
+// A run with a test that failed. `run.results` has everything that happened.
+export class TestRunError extends Error {
+  constructor(run) {
+    super(run.results.filter((result) => result.status === 'failed').map((result) => [`${titleOf(result)}: ${result.message}`, ...lines(result).map((line) => `  ${line}`)].join('\n')).join('\n\n') || run.message || `The run was ${run.status}`);
+    this.name = 'TestRunError';
+    this.run = run;
+  }
 }
 
 class Endpoint {
@@ -61,6 +71,15 @@ class Sidegate {
   }
   endpoint(slug) { const row = this.app.store.getEndpointBySlug(slug); return row ? new Endpoint(this, row) : null; }
   simulate(options) { return this.call('POST', '/events/simulate', { body: options }); }
+  // Runs a test written here, in the same words as in sidegate.yaml.
+  test(definition, options = {}) { return this.runTests({ ...options, definition }); }
+  // Runs stored tests: { names, suites, tags, environment, variables }.
+  async runTests(options = {}) {
+    const run = await this.call('POST', '/test-runs', { body: { ...options, wait: true } });
+    run.results = this.app.ctx.tests.store.results(run.id, true);
+    if (run.status !== 'passed') throw new TestRunError(run);
+    return run;
+  }
   stop() { return this.app.close(); }
   [Symbol.asyncDispose]() { return this.stop(); }
 }

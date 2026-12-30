@@ -18,6 +18,15 @@ export interface Endpoint {
   failNext(times?: number): Promise<unknown>;
   reset(): Promise<unknown>;
 }
+export type StepStatus = 'passed' | 'failed' | 'skipped' | 'not_run';
+export interface CheckResult { label: string; passed: boolean; op?: string; actual?: unknown; expected?: unknown; message?: string }
+export interface StepResult { name: string; type: string; status: StepStatus; durationMs?: number; message?: string; checks?: CheckResult[]; saved?: Record<string, unknown>; request?: { method: string; url: string; headers?: Record<string, string>; body?: string | null }; response?: { status: number; headers: Record<string, string>; body: string | null; timeMs: number }; children?: StepResult[]; [key: string]: unknown }
+export interface TestResult { id: string; name: string; suite: string; row: string | null; status: 'passed' | 'failed' | 'not_run' | 'canceled'; message: string | null; durationMs: number; steps: StepResult[]; cleanup: StepResult[] }
+export interface TestRun { id: string; status: 'passed' | 'failed' | 'canceled'; passed: number; failed: number; total: number; durationMs: number; environment: string | null; results: TestResult[] }
+/** A test in the words of sidegate.yaml, see docs/testing.md. */
+export interface TestDefinition { name: string; variables?: Record<string, unknown>; data?: Record<string, unknown>[]; timeout?: string; retries?: number; steps: Record<string, unknown>[]; cleanup?: Record<string, unknown>[]; [key: string]: unknown }
+export interface RunOptions { environment?: string; variables?: Record<string, unknown>; bail?: boolean }
+export class TestRunError extends Error { run: TestRun }
 export interface Sidegate {
   readonly url: string;
   mock(route?: Route & { slug?: string; routes?: Route[] }): Promise<Endpoint>;
@@ -27,6 +36,10 @@ export interface Sidegate {
   apply(file: string, variables?: Record<string, string>): Promise<Sidegate>;
   endpoint(slug: string): Endpoint | null;
   simulate(options: ProviderEvent & { endpointId?: string; target?: string; copies?: number; duplicates?: number; shuffle?: boolean; concurrency?: number; retries?: number; retryDelayMs?: number; badSignatures?: number }): Promise<{ events: number; delivered: number; sends: number; retried: number; badSignaturesAccepted: number }>;
+  /** Runs one test. Rejects with TestRunError when it fails. */
+  test(definition: TestDefinition, options?: RunOptions): Promise<TestRun>;
+  /** Runs stored tests, all of them when nothing is chosen. */
+  runTests(options?: RunOptions & { names?: string[]; suites?: string[]; tags?: string[] }): Promise<TestRun>;
   stop(): Promise<void>;
   [Symbol.asyncDispose](): Promise<void>;
 }

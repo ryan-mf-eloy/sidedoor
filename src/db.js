@@ -108,6 +108,29 @@ const MIGRATIONS = {
     db.exec('CREATE INDEX IF NOT EXISTS idx_scenarios_route ON scenarios(endpoint_id, route_id, position)');
   },
   11: (db) => addColumns(db, 'agent_approvals', { arguments: 'TEXT', repeatable: 'INTEGER NOT NULL DEFAULT 0' }),
+  // Tests, the environments they run in, and what happened each time.
+  12: (db) => db.exec(`
+    CREATE TABLE IF NOT EXISTS tests (
+      id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE, name TEXT NOT NULL, suite TEXT NOT NULL DEFAULT '',
+      definition TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1, every_minutes INTEGER, next_run_at INTEGER, position INTEGER NOT NULL DEFAULT 0,
+      version INTEGER NOT NULL DEFAULT 1, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, UNIQUE (workspace_id, name)
+    );
+    CREATE TABLE IF NOT EXISTS test_environments (
+      id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE, name TEXT NOT NULL, variables TEXT NOT NULL,
+      position INTEGER NOT NULL DEFAULT 0, UNIQUE (workspace_id, name)
+    );
+    CREATE TABLE IF NOT EXISTS test_runs (
+      id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE, trigger TEXT NOT NULL, label TEXT, status TEXT NOT NULL,
+      environment TEXT, message TEXT, started_at INTEGER NOT NULL, finished_at INTEGER, duration_ms INTEGER
+    );
+    CREATE INDEX IF NOT EXISTS idx_test_runs ON test_runs(workspace_id, started_at);
+    CREATE TABLE IF NOT EXISTS test_results (
+      id TEXT PRIMARY KEY, run_id TEXT NOT NULL REFERENCES test_runs(id) ON DELETE CASCADE, test_id TEXT, name TEXT NOT NULL, suite TEXT NOT NULL DEFAULT '', row_label TEXT,
+      position INTEGER NOT NULL, status TEXT NOT NULL, message TEXT, tries INTEGER NOT NULL DEFAULT 0, started_at INTEGER, duration_ms INTEGER, detail TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_test_results_run ON test_results(run_id, position);
+    CREATE INDEX IF NOT EXISTS idx_test_results_test ON test_results(test_id, started_at);
+  `),
 };
 const SCHEMA_VERSION = Math.max(...Object.keys(MIGRATIONS).map(Number));
 const KEPT_BACKUPS = 3;

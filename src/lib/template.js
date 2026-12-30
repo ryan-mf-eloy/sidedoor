@@ -99,6 +99,7 @@ function variable(name, context) {
     return own(context[root], [section, ...rest].join('.')) ? context[root][[section, ...rest].join('.')] : lookup(context[root], [section, ...rest]);
   }
   if (root === 'counter' && section === undefined) return context.counter;
+  if (context.find && root !== 'request' && root !== 'response') return context.find(name);
   if (root !== 'request' && root !== 'response') throw new TemplateError(`Unknown template variable "${name}"`);
   const data = context[root] || {};
   if (section === 'body') return rest.length ? lookup(data.bodyJson, rest) : data.body;
@@ -116,6 +117,8 @@ export function evaluate(expression, context) {
   if (!head) throw new TemplateError('Empty template expression');
   let value;
   if ('literal' in head) value = head.literal;
+  // Where variables have names of their own (tests), they come before functions.
+  else if (context.find && !args.length && context.find(head.word) !== undefined) value = context.find(head.word);
   else if (Object.hasOwn(FUNCTIONS, head.word)) value = FUNCTIONS[head.word](args.map((a) => argument(a, context)), context);
   else {
     if (args.length) throw new TemplateError(`Unknown function "${head.word}"`);
@@ -159,7 +162,8 @@ function* stringState(source) {
 // value outside quotes keeps its type.
 // strict: a missing value is an error (callbacks); otherwise it renders empty and
 // is reported in `warnings` (responses).
-export function render(template, context, { json = false, strict = false, warnings = [] } = {}) {
+// open: other braces are part of the text (GraphQL, templates of the reader).
+export function render(template, context, { json = false, strict = false, open = false, warnings = [] } = {}) {
   let source = template == null ? '' : String(template);
   if (!source.includes('{{')) return source;
   if (json) source = source.replace(/"\{\{([^{}]*\|\s*(?:number|raw)\s*)\}\}"/g, (_all, inner) => `{{${inner.replace(/\\"/g, '"')}}}`);
@@ -177,7 +181,7 @@ export function render(template, context, { json = false, strict = false, warnin
       return whole;
     }
     if (value === undefined) {
-      if (strict) throw new TemplateError(`Unknown template variable "${expression.trim()}"`);
+      if (strict) throw new TemplateError(context.find ? `"${expression.trim()}" has no value` : `Unknown template variable "${expression.trim()}"`);
       warnings.push(`{{${expression.trim()}}} has no value in this request`);
     }
     if (!json) return asText(value);
@@ -187,7 +191,8 @@ export function render(template, context, { json = false, strict = false, warnin
     if (typeof value === 'string' && /^\s*(params|request\.(query|params|headers))\.[\w-]+\s*$/.test(expression) && /^-?(0|[1-9]\d{0,14})(\.\d+)?$/.test(value)) return value;
     return value === undefined ? 'null' : JSON.stringify(value);
   });
-  if (strict && /\{\{|\}\}/.test(source.replace(TOKEN, ''))) throw new TemplateError('Invalid template syntax');
+  // Compact JSON ends nested objects with the same braces.
+  if (strict && !open && (json ? /\{\{/ : /\{\{|\}\}/).test(source.replace(TOKEN, ''))) throw new TemplateError('Invalid template syntax');
   return out;
 }
 
