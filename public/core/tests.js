@@ -22,6 +22,9 @@ export async function loadTestRuns(testId) {
   if (workspace === state.workspace) set({ testRuns: { testId: testId || null, runs } });
 }
 
+// Said with each run: the choice above may still be on its way.
+const chosen = () => ({ environmentId: (state.tests && state.tests.environmentId) || null });
+
 // ---------------- one test ----------------
 // The view of a test follows one run of it: the last one when it is opened, then
 // each one that is started from there.
@@ -50,7 +53,7 @@ async function follow(runId, wanted) {
 export const showRow = (id) => mutate(() => follow(state.testView.run.id, id));
 export async function runDraft(test, definition) {
   const view = state.testView;
-  const run = await api.post('/test-runs', { definition: { ...definition, id: test.id }, workspaceId: test.workspaceId, label: definition.name });
+  const run = await api.post('/test-runs', { definition: { ...definition, id: test.id }, workspaceId: test.workspaceId, label: definition.name, ...chosen() });
   if (state.testView !== view) return run;
   Object.assign(view, { run, rows: [], result: null, live: new Map() });
   update();
@@ -69,7 +72,7 @@ export function stepOutcome(id) {
 
 // ---------------- runs ----------------
 export async function runTests(selection, { open = false } = {}) {
-  const run = await mutate(() => api.post('/test-runs', { workspaceId: state.workspace, ...selection }));
+  const run = await mutate(() => api.post('/test-runs', { workspaceId: state.workspace, ...chosen(), ...selection }));
   if (!run) return null;
   onRun(run);
   if (open) go('test-run', { run: run.id });

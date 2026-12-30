@@ -28,17 +28,17 @@ export function testScreen() {
   if (!catalog) { catalog = []; api.get('/events/catalog').then((list) => { catalog = list; update(); }, () => {}); }
   const part = PARTS().some(([id]) => id === state.route.params.part) ? state.route.params.part : '';
   const entry = form(formKey(test), testDraft(test));
-  const save = () => submit(entry, async (draft) => {
+  const save = () => { entry.notRun = false; return submit(entry, async (draft) => {
     const saved = await api.patch(`/tests/${test.id}`, { ...testForApi(draft), baseVersion: test.version });
     state.test = saved;
     loadTests().catch(() => {});
     return testDraft(saved);
-  });
+  }); };
   const view = state.testView && state.testView.testId === test.id ? state.testView : null;
   const busy = view && view.run && !finished(view.run);
   const run = () => mutate(async () => {
-    try { await runDraft(test, testForApi(entry.value)); entry.errors = {}; entry.failed = null; }
-    catch (error) { if (!error.fields || !Object.keys(error.fields).length) throw error; entry.errors = error.fields; entry.failed = t('Not run. {reason}', { reason: error.message }); }
+    try { await runDraft(test, testForApi(entry.value)); Object.assign(entry, { errors: {}, failed: null }); }
+    catch (error) { if (!error.fields || !Object.keys(error.fields).length) throw error; Object.assign(entry, { errors: error.fields, failed: error.message, notRun: true }); }
   }, { busy: `run-${test.id}` });
   return h('div', { class: 'page' },
     h('div', { class: 'page-head' },
@@ -49,7 +49,7 @@ export function testScreen() {
     h('nav', { class: 'tabs', 'aria-label': t('Parts of this test') }, PARTS().map(([id, label]) => h('a', { key: id, href: href('test', { test: test.id, part: id }), 'aria-current': id === part ? 'page' : undefined }, label))),
     part === 'runs' ? runsPart() : h('form', { class: 'stack', key: part || 'steps', onsubmit: (event) => { event.preventDefault(); save(); }, onkeydown: (event) => { if (event.key === 'Enter' && event.target.tagName === 'INPUT' && !event.defaultPrevented && !(event.ctrlKey || event.metaKey)) event.preventDefault(); } },
       part === '' && stepsPart(test, entry, view), part === 'data' && dataPart(entry), part === 'settings' && settingsPart(entry),
-      h('div', { class: 'inset' }, saveBar(entry, save))));
+      h('div', { class: 'inset' }, saveBar(entry, save, entry.notRun ? { failure: t('Not run. {reason}') } : {}))));
 }
 
 function runsPart() {

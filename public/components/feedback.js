@@ -16,7 +16,7 @@ export const loading = () => h('div', { class: 'empty', role: 'status' }, t('Loa
 
 const fieldName = (path) => path.replace(/\.(\d+)\./g, (_all, i) => ` ${Number(i) + 1} › `).replace(/\./g, ' › ');
 // Save / discard for a form, with its outcome always on screen.
-export function saveBar(entry, save, { label = t('Save changes'), always = false } = {}) {
+export function saveBar(entry, save, { label = t('Save changes'), always = false, failure = t('Not saved. {reason}') } = {}) {
   const dirty = isDirty(entry);
   // Nothing to save, nothing to show: the bar appears with the first change.
   if (!dirty && !always && !entry.saving && !entry.failed && !entry.savedAt && !entry.theirs) return null;
@@ -30,5 +30,5 @@ export function saveBar(entry, save, { label = t('Save changes'), always = false
       button(entry.saving ? t('Saving…') : label, (event) => { if (!event.currentTarget.form) save(); }, { kind: 'primary', type: 'submit', disabled: entry.saving || !dirty }),
       dirty && button(t('Discard'), () => discard(entry), { kind: 'ghost' }),
       h('span', { class: `small ${entry.failed ? 't-danger' : 'muted'}`, role: 'status' },
-        entry.failed ? t('Not saved. {reason}', { reason: listed.length ? t('Check the fields above.') : entry.failed }) : dirty ? t('Unsaved changes') : entry.savedAt ? t('Saved at {time}', { time: clock(entry.savedAt) }) : '')));
+        entry.failed ? t(failure, { reason: listed.length ? t('Check the fields above.') : entry.failed }) : dirty ? t('Unsaved changes') : entry.savedAt ? t('Saved at {time}', { time: clock(entry.savedAt) }) : '')));
 }

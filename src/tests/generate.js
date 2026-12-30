@@ -29,7 +29,7 @@ export function fromRequests(requests, endpointFor, { name } = {}) {
     const base = `/${ep.slug}`;
     const path = request.path.startsWith(base) ? request.path.slice(base.length) || '/' : request.path;
     if (ep.type === 'inspector') {
-      steps.push({ type: 'event', name: short(`Send ${request.eventLabel || 'the event'} to ${ep.name}`), provider: '', to: ep.slug, ...(path !== '/' ? { path } : {}), headers: kept(request.headers), body: request.body || '', checks: [{ on: 'status', op: 'equals', value: request.status || 200 }] });
+      steps.push({ type: 'event', name: short(`Send ${request.event || 'the event'} to ${ep.name}`), provider: '', to: ep.slug, ...(path !== '/' ? { path } : {}), headers: kept(request.headers), body: request.body || '', checks: [{ on: 'status', op: 'equals', value: request.status || 200 }] });
     } else {
       steps.push({ type: 'expect', name: short(`${ep.name} receives ${request.method} ${path}`), endpoint: ep.slug, method: request.method, path, where: body.ok && body.value ? telling(body.value).map(([key, value]) => ({ field: 'body', key, op: 'equals', value: String(value) })) : [], withinMs: 5000 });
     }

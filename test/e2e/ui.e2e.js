@@ -1013,8 +1013,21 @@ async function everyScreen() {
   await api(app, 'POST', `/endpoints/${mock.id}/match-rules`, { routeId: route.id, when: 'params', key: 'order', op: 'equals', value: '1', then: route.scenarios[1].id, conditions: { items: [{ when: 'header', key: 'x-a', op: 'exists' }] } });
   for (let i = 0; i < 2; i++) await send(hook.slug, { type: 'a.b', i });
   const [a, b] = await requestsOf(hook);
+  // Tests: one of each kind of step, with a run that failed, and an environment.
+  if (!(await api(app, 'GET', '/tests')).json.environments.length) await api(app, 'POST', '/test-environments', { name: 'Local', variables: [{ name: 'baseUrl', value: app.ingestUrl }, { name: 'key', value: 'secret-value', secret: true }] });
+  const every = [
+    { request: `POST {{baseUrl}}/${mock.slug}/v1/a`, body: { a: 1 }, headers: { 'X-A': '1' }, checks: [{ status: 201 }, { 'body.n': 1 }, { body: { matches: { n: 1 } } }], save: { id: 'body.id', code: { from: 'text', match: '(\\d)' } }, retry: '100ms', when: { 'variable.key': { exists: true } }, delay: 1, continueOnFailure: true },
+    { event: 'stripe payment_intent.succeeded', to: hook.slug, duplicates: 1, continueOnFailure: true }, { expect: mock.slug, method: 'POST', where: [{ when: 'body', key: 'a', value: '1' }, { when: 'header', key: 'x', op: 'exists' }], within: '50ms', continueOnFailure: true },
+    { mock: mock.slug, respond: 'Default', continueOnFailure: true }, { mock: mock.slug, remember: { a: 1 } }, { mock: mock.slug, fail: 1 }, { wait: 1 }, { set: { a: 1 } }, { check: { 'variable.a': 1 } }, { websocket: chat.slug, messages: [{ send: { a: 1 }, expect: { a: 1 }, within: '50ms' }], continueOnFailure: true }, { group: [{ wait: 1 }], each: [1, 2] },
+  ];
+  const suite = `Suite ${hook.slug}`;
+  const long = (await api(app, 'POST', '/tests', { name: `Every kind of step ${hook.slug}`, suite, tags: ['smoke', 'a-longer-tag'], everyMinutes: 60, variables: { x: 1 }, data: [{ name: 'first', n: 1 }, { name: 'second', n: 2 }], steps: every, cleanup: [{ wait: 1 }] })).json;
+  const short = (await api(app, 'POST', '/tests', { name: `Uses another ${hook.slug}`, suite, steps: [{ test: long.name }] })).json;
+  const { json: runs } = await api(app, 'POST', '/test-runs', { testIds: [long.id, short.id], wait: true });
+  const step = (n) => `#/tests/${long.id}?step=${long.steps[n].id}`;
+  const testing = ['#/tests', '#/test-runs', '#/test-environments', ...every.map((_item, n) => step(n)), `#/tests/${long.id}/data`, `#/tests/${long.id}/settings`, `#/tests/${long.id}/runs`, `#/tests/${short.id}`, `#/test-runs/${runs.id}`];
   const at = (ep, rest) => `#/endpoints/${ep.id}/${rest}`;
-  return ['', '#/webhooks', '#/mocks', '#/new/webhook', '#/new/mock', '#/new/import', '#/new/pack', '#/public-access', '#/agents', '#/agents/connect', '#/agents/approvals', '#/settings', at(hook, 'traffic'), at(hook, 'overview'), at(hook, 'behavior'), at(hook, 'settings'), at(hook, `requests/${a.id}`), at(hook, `compare/${a.id}/${b.id}`), at(mock, 'overview'), at(mock, 'behavior'), at(mock, `behavior?route=${route.id}`), at(mock, 'deliveries'), at(graph, 'behavior'), at(chat, 'behavior'), at(chat, 'settings')];
+  return ['', '#/webhooks', '#/mocks', '#/new/webhook', '#/new/mock', '#/new/import', '#/new/pack', '#/public-access', '#/agents', '#/agents/connect', '#/agents/approvals', '#/settings', at(hook, 'traffic'), at(hook, 'overview'), at(hook, 'behavior'), at(hook, 'settings'), at(hook, `requests/${a.id}`), at(hook, `compare/${a.id}/${b.id}`), at(mock, 'overview'), at(mock, 'behavior'), at(mock, `behavior?route=${route.id}`), at(mock, 'deliveries'), at(graph, 'behavior'), at(chat, 'behavior'), at(chat, 'settings'), ...testing];
 }
 async function visit(page, hash) {
   await page.goto(`${app.adminUrl}/${hash}`);

@@ -1,0 +1,308 @@
+// Writing and running tests in the browser, from an empty workspace to a report.
+import test, { after, before } from 'node:test';
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { api, bootTestApp } from '../helpers.js';
+
+const playwright = await import('playwright').catch(() => { try { return createRequire(import.meta.url)('playwright'); } catch { return null; } });
+const options = { skip: playwright ? false : 'playwright is not installed', concurrency: true };
+let app;
+let browser;
+let shop;
+let base;
+before(async () => {
+  if (!playwright) return;
+  app = await bootTestApp();
+  app.config.ingestPort = app.ingestServer.address().port;
+  shop = http.createServer(async (req, res) => {
+    let body = '';
+    for await (const chunk of req) body += chunk;
+    const json = (status, value) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(value)); };
+    if (req.url === '/orders') return json(201, { order: { id: 'ord_7', total: JSON.parse(body || '{}').total ?? 0 }, items: [{ sku: 'A' }], key: req.headers['x-key'] || null });
+    if (req.url === '/orders/ord_7') return json(200, { id: 'ord_7' });
+    if (req.url === '/slow') { setTimeout(() => json(200, {}), 5000).unref(); return undefined; }
+    return json(404, { error: 'not found' });
+  });
+  await new Promise((resolve) => { shop.listen(0, '127.0.0.1', resolve); });
+  base = `http://localhost:${shop.address().port}`;
+  browser = await (playwright.chromium || playwright.default.chromium).launch();
+});
+after(async () => { if (browser) await browser.close(); if (shop) { shop.close(); shop.closeAllConnections(); } if (app) await app.close(); });
+
+const ok = async (method, path, body) => { const { status, json } = await api(app, method, path, body); assert.equal(status, 200, JSON.stringify(json)); return json; };
+// Each test has a workspace to itself, so that they can run at the same time.
+async function place(name) { const { id } = await ok('POST', '/workspaces', { name, activate: false }); return id; }
+async function open(t, hash, { width = 1440, height = 900, ...context } = {}) {
+  const session = await browser.newContext({ locale: 'en-US', viewport: { width, height }, acceptDownloads: true, ...context });
+  const page = await session.newPage();
+  page.setDefaultTimeout(10_000);
+  const errors = [];
+  page.on('pageerror', (error) => errors.push(error.stack));
+  page.on('console', (message) => { if (message.type() === 'error' && !/Failed to load resource/.test(message.text())) errors.push(message.text()); });
+  t.after(async () => { await session.close(); assert.deepEqual(errors, []); });
+  await page.goto(`${app.adminUrl}/${hash}`);
+  await page.waitForSelector('#main h1');
+  return page;
+}
+async function becomes(read, expected) {
+  let last;
+  for (let i = 0; i < 80; i++) { last = await read(); if (JSON.stringify(last) === JSON.stringify(expected)) return; await new Promise((r) => { setTimeout(r, 25); }); }
+  assert.deepEqual(last, expected);
+}
+async function pick(control, option) { await control.click(); await control.page().getByRole('listbox').last().getByRole('option', { name: option }).first().click(); }
+const menuItem = (page, name) => page.getByRole('menu').getByRole('menuitem', { name });
+const steps = (page) => page.locator('.step-row');
+const signs = (page) => page.locator('.step-row .sign:last-child .sr-only').allTextContents();
+
+test('a test is written, run, corrected and kept', options, async (t) => {
+  const ws = await place('Writing');
+  const page = await open(t, `#/w/${ws}/tests`);
+  await page.getByRole('heading', { name: 'Check your app from end to end' }).waitFor();
+  await page.getByRole('button', { name: 'Start with an empty test' }).click();
+  await page.getByRole('heading', { name: 'New test', exact: true }).waitFor();
+
+  // Its request, and a first run before anything is saved.
+  await page.getByRole('link', { name: 'Variables and data' }).click();
+  await page.getByLabel('Value 1').fill(base);
+  await page.getByRole('navigation', { name: 'Parts of this test' }).getByRole('link', { name: 'Steps' }).click();
+  await pick(page.getByLabel('Method'), 'POST');
+  await page.getByLabel('Address').fill('{{baseUrl}}/orders');
+  await page.getByRole('button', { name: 'JSON', exact: true }).click();
+  await page.locator('sd-json-editor textarea').first().fill('{ "total": 4990 }');
+  await page.getByRole('button', { name: 'Run without saving' }).click();
+  await page.getByText('Status is 200').waitFor();
+  await page.getByText('Got 201').waitFor();
+  assert.deepEqual(await signs(page), ['Failed']);
+
+  // The answer is there to take checks and values from.
+  await page.getByLabel('Expected value').first().fill('201');
+  await page.locator('.tree').getByRole('button', { name: '"total"', exact: true }).click();
+  await menuItem(page, 'Check this value').click();
+  await page.locator('.tree').getByRole('button', { name: '"id"', exact: true }).first().click();
+  await menuItem(page, 'Save it in a variable').click();
+  await becomes(() => page.getByLabel('Expected value').nth(1).inputValue(), '4990');
+  await becomes(() => page.getByLabel('Variable 1', { exact: true }).inputValue(), 'orderId');
+
+  // Another step, with the value that was just saved.
+  await page.getByRole('button', { name: 'Add step', exact: true }).click();
+  await menuItem(page, 'Send a request').click();
+  await page.getByLabel('Address').click();
+  await page.getByLabel('Address').fill('{{baseUrl}}/orders/');
+  await page.keyboard.type('{{ord');
+  await page.getByRole('option', { name: /orderId/ }).click();
+  await becomes(() => page.getByLabel('Address').inputValue(), '{{baseUrl}}/orders/{{orderId}}');
+  await page.getByRole('button', { name: 'Run without saving' }).click();
+  await becomes(() => signs(page), ['Passed', 'Passed']);
+
+  await page.getByRole('button', { name: 'Save changes' }).click();
+  await page.getByText('Saved at').waitFor();
+  const { tests: [stored] } = await ok('GET', `/tests?workspace=${ws}`);
+  const full = await ok('GET', `/tests/${stored.id}`);
+  assert.deepEqual(full.steps.map((step) => [step.method, step.url]), [['POST', '{{baseUrl}}/orders'], ['GET', '{{baseUrl}}/orders/{{orderId}}']]);
+  assert.deepEqual(full.steps[0].checks.map(({ on, path, value }) => [on, path, value]), [['status', undefined, 201], ['body', 'order.total', 4990]]);
+  assert.deepEqual(full.steps[0].save[0], { name: 'orderId', on: 'body', path: 'order.id' });
+
+  // Mistakes are named where they are, and nothing is sent.
+  await page.getByLabel('Address').fill('');
+  await page.getByRole('button', { name: 'Run without saving' }).click();
+  await page.getByText('Not run.').first().waitFor();
+  await page.locator('.step-row', { hasText: 'Fix' }).waitFor();
+  assert.equal(await page.getByLabel('Address').getAttribute('aria-invalid'), 'true');
+  await page.getByRole('button', { name: 'Discard' }).click();
+  await becomes(() => page.getByLabel('Address').inputValue(), '{{baseUrl}}/orders/{{orderId}}');
+
+  // Leaving with changes asks first.
+  await page.getByLabel('Address').fill('/x');
+  await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Dashboard' }).click();
+  await page.getByRole('dialog').getByText('Leave without saving?').waitFor();
+  await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click();
+  await becomes(() => page.getByLabel('Address').inputValue(), '/x');
+});
+
+test('steps are grouped, moved, copied, turned off and removed', options, async (t) => {
+  const ws = await place('Steps');
+  const made = await ok('POST', '/tests', { workspaceId: ws, name: 'Many', steps: [{ name: 'One', wait: 1 }, { name: 'Two', wait: 1 }] });
+  const page = await open(t, `#/w/${ws}/tests/${made.id}`);
+  const names = () => steps(page).locator('.grow').allTextContents();
+  await becomes(names, ['One', 'Two']);
+  await steps(page).nth(1).focus();
+  await page.keyboard.press('Alt+ArrowUp');
+  await becomes(names, ['Two', 'One']);
+  await becomes(() => page.evaluate(() => document.activeElement.textContent), 'Two');
+  await page.keyboard.press('ArrowDown');
+  await page.getByRole('button', { name: 'More for this step' }).click();
+  await menuItem(page, 'Duplicate').click();
+  await becomes(names, ['Two', 'One', 'One']);
+
+  await page.getByRole('button', { name: 'Add step', exact: true }).click();
+  await menuItem(page, 'Group or loop').click();
+  await page.getByRole('button', { name: 'For each item of a list' }).click();
+  await page.getByLabel('List').fill('red, green');
+  await page.getByRole('button', { name: 'Add step inside' }).click();
+  await menuItem(page, 'Set variables').click();
+  await page.getByRole('button', { name: 'Add variable' }).click();
+  await page.getByLabel('Name 1').fill('last');
+  await page.getByLabel('Value 1').fill('{{item}}');
+  await page.getByRole('button', { name: 'Add step', exact: true }).click();
+  await menuItem(page, 'Check values').click();
+  await page.getByLabel('Name or path').fill('last');
+  await page.getByLabel('Expected value').fill('green');
+  await becomes(names, ['Two', 'One', 'One', 'For each of red, green', 'Set last', 'Check values']);
+
+  await steps(page).nth(1).click();
+  await page.getByRole('switch', { name: 'This step is on' }).click();
+  await steps(page).nth(2).click();
+  await page.getByRole('button', { name: 'More for this step' }).click();
+  await menuItem(page, 'Remove').click();
+  await becomes(names, ['Two', 'One', 'For each of red, green', 'Set last', 'Check values']);
+  await page.getByRole('button', { name: 'Run without saving' }).click();
+  await becomes(() => signs(page), ['Passed', 'Passed', 'Passed', 'Passed']);
+  // The menu of the test shows it the way it is written in a file.
+  await page.getByRole('button', { name: 'Save changes' }).click();
+  await page.getByText('Saved at').waitFor();
+  await page.getByRole('button', { name: 'More for this test' }).click();
+  await menuItem(page, 'See as text').click();
+  await page.getByRole('dialog').getByText('each: red, green').waitFor();
+});
+
+test('a mock is steered and watched from a test', options, async (t) => {
+  const ws = await place('Mocks');
+  await ok('POST', '/endpoints', { workspaceId: ws, type: 'mock', name: 'Pay', slug: 'e2e-pay', method: 'POST', path: '/charges', scenarios: [{ name: 'Approved', status: 201, body: { id: 1 } }, { name: 'Declined', status: 402, body: {} }] });
+  const made = await ok('POST', '/tests', { workspaceId: ws, name: 'Steer', steps: [{ request: 'POST {{sidegate}}/e2e-pay/charges', body: { amount: 5 }, checks: [{ status: 402 }] }] });
+  const page = await open(t, `#/w/${ws}/tests/${made.id}`);
+  await page.getByRole('button', { name: 'Add step', exact: true }).click();
+  await menuItem(page, 'Change a mock').click();
+  await page.getByLabel('Mock', { exact: true }).click();
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Enter');
+  await becomes(() => page.getByLabel('Mock', { exact: true }).inputValue(), 'e2e-pay');
+  await page.getByLabel('Response').click();
+  await page.keyboard.press('ArrowDown');
+  await page.getByRole('option', { name: /Declined/ }).click();
+  await page.keyboard.press('Escape');
+  await page.locator('.step-row').nth(1).focus();
+  await page.keyboard.press('Alt+ArrowUp');
+  await page.getByRole('button', { name: 'Add step', exact: true }).click();
+  await menuItem(page, 'Expect a call').click();
+  await page.getByLabel('Which mock or webhook').fill('e2e-pay');
+  await pick(page.getByLabel('Must be called'), 'exactly');
+  await page.getByRole('button', { name: 'Add condition' }).click();
+  await page.locator('[id$=where-0-key]').fill('amount');
+  await page.locator('[id$=where-0-value]').fill('6');
+  await page.getByLabel('Wait up to').fill('0.2');
+  await page.getByRole('button', { name: 'Run without saving' }).click();
+  await page.getByText('Closest calls').waitFor();
+  await becomes(() => signs(page), ['Passed', 'Passed', 'Failed']);
+  await page.locator('[id$=where-0-value]').fill('5');
+  await page.getByRole('button', { name: 'Run without saving' }).click();
+  await becomes(() => signs(page), ['Passed', 'Passed', 'Passed']);
+  await page.getByRole('link', { name: 'Open the captured request' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Leave' }).click();
+  await page.getByText('Declined').first().waitFor();
+});
+
+test('environments hold addresses and secrets, and the chosen one is used', options, async (t) => {
+  const ws = await place('Environments');
+  const made = await ok('POST', '/tests', { workspaceId: ws, name: 'Env', steps: [{ request: 'POST {{baseUrl}}/orders', headers: { 'X-Key': '{{apiKey}}' }, checks: [{ 'body.key': { not_empty: true } }] }] });
+  const page = await open(t, `#/w/${ws}/test-environments`);
+  await page.getByRole('button', { name: 'New environment' }).click();
+  await page.getByLabel('Value of variable 1').fill(base);
+  await page.getByRole('button', { name: 'Add variable' }).click();
+  await page.getByLabel('Name of variable 2').fill('apiKey');
+  await page.getByLabel('Value of variable 2').fill('sk_very_secret');
+  await page.getByLabel('Secret').nth(1).check();
+  await page.getByRole('button', { name: 'Save changes' }).click();
+  await page.getByText('Saved at').waitFor();
+  await becomes(() => page.getByLabel('Value of variable 2').inputValue(), '••••••••');
+  // Changed next to it, the secret stays.
+  await page.getByLabel('Name', { exact: true }).fill('My computer');
+  await page.getByRole('button', { name: 'Save changes' }).click();
+  await page.getByText('Saved at').waitFor();
+  assert.equal(app.ctx.tests.store.environments(ws)[0].variables[1].value, 'sk_very_secret');
+
+  await page.goto(`${app.adminUrl}/#/w/${ws}/tests/${made.id}`);
+  await page.getByRole('button', { name: 'Run', exact: true }).click();
+  await becomes(() => signs(page), ['Passed']);
+  assert.ok(!(await page.content()).includes('sk_very_secret'));
+  await pick(page.getByLabel('Environment'), 'None');
+  await page.getByRole('button', { name: 'Run', exact: true }).click();
+  await page.getByText('"apiKey" has no value').first().waitFor();
+});
+
+test('tests are imported, run together, followed live and reported', options, async (t) => {
+  const ws = await place('Import');
+  const page = await open(t, `#/w/${ws}/tests`);
+  await page.getByRole('button', { name: 'Import tests' }).click();
+  const request = (name, path, status) => ({ name, request: { method: path === '/orders' ? 'POST' : 'GET', url: `{{host}}${path}` }, event: [{ listen: 'test', script: { exec: [`pm.response.to.have.status(${status});`, 'strange(1);'] } }] });
+  await page.getByLabel('Paste it here').fill(JSON.stringify({ info: { name: 'Shop' }, variable: [{ key: 'host', value: base }], item: [{ name: 'Good', item: [request('Create', '/orders', 201)] }, { name: 'Bad', item: [request('Miss', '/nope', 200)] }, { name: 'Unwanted', item: [request('X', '/x', 200)] }] }));
+  await page.getByRole('button', { name: 'Read it', exact: true }).click();
+  await page.getByText('3 lines of script could not be turned into checks').waitFor();
+  await page.getByLabel('Unwanted').uncheck();
+  await page.getByRole('button', { name: 'Create 2 tests' }).click();
+  await page.getByRole('heading', { name: 'Shop' }).waitFor();
+  await page.getByRole('button', { name: 'Run all' }).click();
+  await page.getByText('1 passed').first().waitFor();
+  await page.getByText('1 failed').first().waitFor();
+  await page.getByText('Got 404', { exact: true }).waitFor();
+  const results = page.getByRole('navigation', { name: 'Results' });
+  await results.getByRole('button', { name: /Good/ }).click();
+  await page.getByRole('heading', { name: 'Good' }).waitFor();
+  for (const [name, start] of [['Page to share', '<!doctype html>'], ['For a CI server', '<?xml'], ['All data', '{']]) {
+    await page.getByRole('button', { name: 'Report' }).click();
+    const [file] = await Promise.all([page.waitForEvent('download'), menuItem(page, name).click()]);
+    assert.ok(readFileSync(await file.path(), 'utf8').startsWith(start), name);
+  }
+  // Only what failed, and back in the list the state of each.
+  await page.getByRole('button', { name: 'Run the failed ones' }).click();
+  await page.waitForFunction(() => !document.querySelector('nav[aria-label=Results]') && document.querySelector('.results'));
+  await page.getByRole('navigation', { name: 'You are here' }).getByRole('link', { name: 'Tests' }).click();
+  await page.getByRole('button', { name: 'Failed (1)' }).click();
+  await becomes(() => page.locator('.test-row .title').allTextContents(), ['Bad']);
+  await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: /Tests.*failing/ }).waitFor();
+  await page.locator('nav.tabs').getByRole('link', { name: 'Runs' }).click();
+  await becomes(() => page.locator('.test-row').count(), 2);
+});
+
+test('a long run shows where it is and can be stopped', options, async (t) => {
+  const ws = await place('Long');
+  const made = await ok('POST', '/tests', { workspaceId: ws, name: 'Long', steps: [{ name: 'Quick', wait: 1 }, { name: 'Long', wait: '30s' }, { name: 'Never', wait: 1 }] });
+  const page = await open(t, `#/w/${ws}/tests/${made.id}`);
+  await page.getByRole('button', { name: 'Run', exact: true }).click();
+  await becomes(() => signs(page), ['Passed', 'Running']);
+  await page.getByRole('button', { name: 'Stop' }).click();
+  await becomes(() => signs(page), ['Passed', 'Failed', 'Not run']);
+  await page.getByRole('button', { name: 'Run', exact: true }).waitFor();
+});
+
+test('captured requests become a test', options, async (t) => {
+  const ws = await place('Captured');
+  const hook = await ok('POST', '/endpoints', { workspaceId: ws, type: 'inspector', name: 'Seen', slug: 'e2e-seen' });
+  for (const n of [1, 2]) await fetch(`${app.ingestUrl}/e2e-seen`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ type: `order.paid.${n}` }) });
+  const page = await open(t, `#/w/${ws}/endpoints/${hook.id}/traffic`);
+  await page.locator('#feed .feed-row .tick').nth(1).waitFor();
+  for (const n of [0, 1]) await page.locator('#feed .feed-row .tick').nth(n).click();
+  await page.getByRole('button', { name: 'Make a test' }).click();
+  await becomes(() => steps(page).locator('.grow').allTextContents(), ['Send order.paid.1 to Seen', 'Send order.paid.2 to Seen']);
+  await page.getByRole('button', { name: 'Run', exact: true }).click();
+  await becomes(() => signs(page), ['Passed', 'Passed']);
+});
+
+test('a change made elsewhere does not overwrite what is being written', options, async (t) => {
+  const ws = await place('Conflict');
+  const made = await ok('POST', '/tests', { workspaceId: ws, name: 'Shared', steps: [{ request: 'GET {{baseUrl}}/a' }] });
+  const page = await open(t, `#/w/${ws}/tests/${made.id}`);
+  await page.getByLabel('Address').fill('{{baseUrl}}/mine');
+  await ok('PATCH', `/tests/${made.id}`, { steps: [{ request: 'GET {{baseUrl}}/theirs' }] });
+  await page.getByText('This was changed somewhere else while you were editing.').waitFor();
+  assert.equal(await page.getByLabel('Address').inputValue(), '{{baseUrl}}/mine');
+  await page.getByRole('button', { name: 'Keep mine' }).click();
+  await page.getByRole('button', { name: 'Save changes' }).click();
+  await page.getByText('Saved at').waitFor();
+  assert.equal((await ok('GET', `/tests/${made.id}`)).steps[0].url, '{{baseUrl}}/mine');
+  // Untouched, it simply follows.
+  await ok('PATCH', `/tests/${made.id}`, { steps: [{ request: 'GET {{baseUrl}}/again' }] });
+  await becomes(() => page.getByLabel('Address').inputValue(), '{{baseUrl}}/again');
+  await ok('DELETE', `/tests/${made.id}`);
+});

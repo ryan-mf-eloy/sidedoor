@@ -202,14 +202,14 @@ export function shortStep(step) {
     const { endpoint, withinMs, where, ...others } = rest;
     Object.assign(out, { expect: endpoint }, without({ ...others, where: where && where.map((rule) => ({ when: rule.field, ...without({ ...rule, field: undefined }, {}) })) }, { onlyNew: false }));
     if (others.exactly === 0) out.exactly = 0;
-    if (withinMs != null) out.within = spelled(withinMs);
+    if (withinMs != null && withinMs !== 5000) out.within = spelled(withinMs);
   } else if (type === 'mock') {
     const { endpoint, action, route, response, times, values: remembered } = rest;
     Object.assign(out, { mock: endpoint }, route ? { route } : {}, { respond: { respond: response }, fail: { fail: times || 1 }, remember: { remember: remembered || {} }, reset: { reset: true } }[action]);
   } else if (type === 'wait') out.wait = spelled(rest.ms);
   else if (type === 'set') out.set = rest.values;
   else if (type === 'check') out.check = shortChecks(checked);
-  else if (type === 'websocket') Object.assign(out, { websocket: rest.url }, without({ headers: rest.headers, messages: (rest.messages || []).map(({ send, expect, withinMs }) => without({ send: send && fromJson(send), expect: expect && fromJson(expect), within: withinMs && spelled(withinMs) }, {})) }, {}));
+  else if (type === 'websocket') Object.assign(out, { websocket: rest.url }, without({ headers: rest.headers, messages: (rest.messages || []).map(({ send, expect, withinMs }) => without({ send: send && fromJson(send), expect: expect && fromJson(expect), within: withinMs && withinMs !== 5000 ? spelled(withinMs) : undefined }, {})) }, {}));
   else if (type === 'test') Object.assign(out, { test: rest.test }, without({ values: rest.values }, {}));
   else if (type === 'group') { const { steps, ...others } = rest; Object.assign(out, { group: steps.map(shortStep) }, without(others, { parallel: false, times: 1 })); }
   return {
