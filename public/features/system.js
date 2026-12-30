@@ -1,7 +1,7 @@
 // The System group: public access, agents and settings.
 import { h } from '../core/vdom.js';
 import * as api from '../core/api.js';
-import { bytes, language, languageChoice, number, plural, relative, setLanguage, stamp, t } from '../core/i18n.js';
+import { bytes, date, number, plural, relative, stamp, t } from '../core/i18n.js';
 import { setTheme, theme } from '../core/theme.js';
 import { closeDialog, edit, form, mutate, openDialog, set, state, submit, update } from '../core/store.js';
 import { go, href, refreshLists, loadAccess, loadAgents, loadApprovals, loadStorage } from '../core/data.js';
@@ -126,7 +126,7 @@ function agentList() {
           null, { label: t('Revoke…'), icon: 'trash', danger: true, run: () => revoke(agent) }])),
       pending && note('warning', h('p', {}, t('It asks to be let in. Accept only if it shows this same code:')), h('p', { class: 'stat mono', style: 'letter-spacing:.2em' }, agent.pairingCode), state.agentOptions && h('div', { style: 'max-width:420px;margin-top:8px' }, field(t('What it may do'), select(state.busy[`preset-${agent.id}`] || agent.preset, state.agentOptions.presets.map((item) => [item.id, `${t(item.name)}: ${t(item.description)}`]), (v) => { state.busy[`preset-${agent.id}`] = v; update(); }), { id: `pp-${agent.id}` })),
         h('div', { class: 'row', style: 'margin-top:8px' }, button(t('The code matches, accept'), () => mutate(async () => { await api.patch(`/agents/${agent.id}`, { approve: true, preset: state.busy[`preset-${agent.id}`] || agent.preset }); await loadAgents(); }), { kind: 'primary' }), button(t('Refuse'), () => mutate(async () => { await api.del(`/agents/${agent.id}`); await loadAgents(); })))),
-      !pending && h('div', { class: 'row wrap' }, badge(presetName(agent.preset)), badge(agent.workspaces ? plural(agent.workspaces.length, '{n} workspace', '{n} workspaces') : t('All workspaces')), agent.expiresAt && badge(t('Until {date}', { date: new Date(agent.expiresAt).toLocaleDateString(language) }))),
+      !pending && h('div', { class: 'row wrap' }, badge(presetName(agent.preset)), badge(agent.workspaces ? plural(agent.workspaces.length, '{n} workspace', '{n} workspaces') : t('All workspaces')), agent.expiresAt && badge(t('Until {date}', { date: date(agent.expiresAt) }))),
       agent.readPayload && note('', h('div', {}, t('It has read captured data, which could contain instructions meant to mislead it. Until you clear this, sending data out, deleting and changing secrets always ask you.')), h('button', { type: 'button', class: 'link', onclick: () => mutate(async () => { await api.patch(`/agents/${agent.id}`, { clearPayloadFlag: true }); await loadAgents(); }) }, t('Clear'))));
   }));
 }
@@ -155,7 +155,7 @@ function editAgent(agent) {
   openDialog({ render: (id) => {
     const entry = form(key, { name: agent.name, preset: agent.preset, scopes: agent.scopes, workspaces: agent.workspaces, days: 'same' });
     const save = async () => { if (await submit(entry, (value) => { const body = agentBody(value); if (!state.agentOptions.presets.some((item) => item.id === body.preset)) delete body.preset; return api.patch(`/agents/${agent.id}`, body).then(() => undefined); })) { closeDialog(id); await loadAgents(); } };
-    return dialogView({ id, title: named(agent, t('Permissions of {name}', { name: agent.name })), body: [field(t('Name'), input(entry.value.name, (v) => edit(entry, (f) => { f.name = v; })), { error: entry.errors.name, id: 'ag-name' }), permissionFields(entry.value, (change) => edit(entry, change)), field(t('Access ends'), select(entry.value.days, [['same', agent.expiresAt ? t('Keep: {date}', { date: new Date(agent.expiresAt).toLocaleDateString(language) }) : t('Keep: never')], ...EXPIRY()], (v) => edit(entry, (f) => { f.days = v; })), { id: 'ag-days' }), saveBar(entry, save, { always: true })] });
+    return dialogView({ id, title: named(agent, t('Permissions of {name}', { name: agent.name })), body: [field(t('Name'), input(entry.value.name, (v) => edit(entry, (f) => { f.name = v; })), { error: entry.errors.name, id: 'ag-name' }), permissionFields(entry.value, (change) => edit(entry, change)), field(t('Access ends'), select(entry.value.days, [['same', agent.expiresAt ? t('Keep: {date}', { date: date(agent.expiresAt) }) : t('Keep: never')], ...EXPIRY()], (v) => edit(entry, (f) => { f.days = v; })), { id: 'ag-days' }), saveBar(entry, save, { always: true })] });
   } });
 }
 function showToken({ agent, token }) {
@@ -274,8 +274,7 @@ export function settingsScreen() {
   const save = () => submit(entry, async (value) => { const fresh = await api.patch('/storage/retention', value); await loadStorage(); state.retention = state.storage.retention; return { ...value, ...(fresh && fresh.maxAgeDays !== undefined ? fresh : {}) }; });
   return h('div', { class: 'page narrow' }, h('h1', {}, t('Settings')),
     h('section', { class: 'card stack' }, h('h2', {}, t('Appearance')),
-      h('div', { class: 'row wrap' }, h('span', { class: 'grow' }, t('Theme')), segmented(t('Theme'), theme(), [['system', t('Like the system')], ['light', t('Light')], ['dark', t('Dark')]], (value) => { setTheme(value); update(); })),
-      h('div', { class: 'row wrap' }, h('span', { class: 'grow' }, t('Language')), segmented(t('Language'), languageChoice, [['auto', t('Like the browser')], ['en', 'English'], ['pt-BR', 'Português']], (value) => { setLanguage(value); update(); }))),
+      h('div', { class: 'row wrap' }, h('span', { class: 'grow' }, t('Theme')), segmented(t('Theme'), theme(), [['system', t('Like the system')], ['light', t('Light')], ['dark', t('Dark')]], (value) => { setTheme(value); update(); }))),
     configFile(),
     !storage ? loading() : [
       h('form', { class: 'card stack', onsubmit: (event) => { event.preventDefault(); save(); } }, h('div', {}, h('h2', {}, t('How long history is kept')), h('p', { class: 'small muted' }, t('The oldest requests above any of these limits are deleted. 0 means no limit. Pinned requests are always kept.'))),

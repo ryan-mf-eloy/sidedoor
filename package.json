@@ -1,14 +1,37 @@
 {
   "name": "sidegate",
   "version": "1.0.0",
-  "description": "Sidegate: a local-first webhook inspector, API mock server, and realtime protocol test harness.",
+  "description": "Webhook inspector, API mock server and realtime test harness on your own computer, with an MCP server for AI agents.",
   "license": "MIT",
   "type": "module",
-  "private": true,
   "repository": {
     "type": "git",
-    "url": "https://github.com/ryan-mf-eloy/sidedoor.git"
+    "url": "git+https://github.com/ryan-mf-eloy/sidedoor.git"
   },
+  "homepage": "https://github.com/ryan-mf-eloy/sidedoor#readme",
+  "bugs": {
+    "url": "https://github.com/ryan-mf-eloy/sidedoor/issues"
+  },
+  "author": "Ryan Eloy (https://github.com/ryan-mf-eloy)",
+  "keywords": [
+    "webhook",
+    "webhooks",
+    "webhook-tester",
+    "mock",
+    "mock-server",
+    "api-mock",
+    "mcp",
+    "mcp-server",
+    "ai-agents",
+    "websocket",
+    "socket.io",
+    "graphql",
+    "openapi",
+    "stripe",
+    "pix",
+    "testing",
+    "local-first"
+  ],
   "engines": {
     "node": ">=24.2.0"
   },
@@ -26,7 +49,8 @@
     "reset": "node --disable-warning=ExperimentalWarning src/seed.js --reset",
     "test": "node --disable-warning=ExperimentalWarning --test test/*.test.js",
     "lint": "eslint .",
-    "test:e2e": "node --disable-warning=ExperimentalWarning --test test/e2e/ui.e2e.js"
+    "test:e2e": "node --disable-warning=ExperimentalWarning --test test/e2e/ui.e2e.js",
+    "prepublishOnly": "npm run lint && npm test"
   },
   "dependencies": {
     "@modelcontextprotocol/server": "2.6.0",
@@ -52,6 +76,10 @@
     "public/",
     "README.md",
     "LICENSE",
-    "CHANGELOG.md"
-  ]
+    "CHANGELOG.md",
+    "THIRD_PARTY.md"
+  ],
+  "publishConfig": {
+    "access": "public"
+  }
 }

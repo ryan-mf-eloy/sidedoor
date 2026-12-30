@@ -112,12 +112,12 @@ test('the Pix pack plays a payment from charge to refund', async (t) => {
   assert.equal(status, 201, JSON.stringify(charge));
   assert.deepEqual([charge.status, charge.valor.original, charge.calendario.expiracao, charge.devedor.nome, charge.solicitacaoPagador], ['ATIVA', '12.50', 60, 'Zé "Q"', null]);
   assert.deepEqual((await call('GET', `/v2/cob/${txid}`))[1], charge);
-  const [, paid] = await call('POST', `/simular/pagar/${txid}`);
+  const [, paid] = await call('POST', `/simulate/pay/${txid}`);
   assert.equal(paid.status, 'CONCLUIDA');
   const e2e = paid.pix[0].endToEndId;
   const notice = JSON.parse((await hook.waitFor({ path: '/pix-webhook/pix' })).body);
   assert.deepEqual(notice.pix, paid.pix);
-  assert.equal((await call('POST', `/simular/pagar/${txid}`))[0], 409);
+  assert.equal((await call('POST', `/simulate/pay/${txid}`))[0], 409);
   const [, refund] = await call('PUT', `/v2/pix/${e2e}/devolucao/1`, { valor: '12.50' });
   assert.equal(refund.status, 'EM_PROCESSAMENTO');
   const [, later] = await call('GET', `/v2/pix/${e2e}/devolucao/1`);

@@ -12,7 +12,7 @@ import { ROUTES } from '../src/api/specs.js';
 import { TOOLS } from '../src/mcp/tools.js';
 import { NOT_FOR_AGENTS } from '../src/mcp/server.js';
 import { PRESETS, SCOPE_IDS, decide, scopesFor } from '../src/mcp/policy.js';
-import { removeEntry, setEntry } from '../src/mcp/clients.js';
+import { launch, removeEntry, setEntry } from '../src/mcp/clients.js';
 
 const boot = async (t, overrides) => { const app = await bootTestApp(overrides); t.after(() => app.close()); return app; };
 const make = async (app, body) => { const { status, json } = await api(app, 'POST', '/endpoints', body); assert.equal(status, 200, JSON.stringify(json)); return json; };
@@ -348,4 +348,11 @@ test('installing edits only our entry and can be undone', async (t) => {
   assert.ok(!written.includes('sdmcp_'));
   assert.equal(readFileSync(`${file}.before-sidegate`, 'utf8'), original);
   assert.notEqual(JSON.parse(readFileSync(join(home, 'data', 'agents', 'cursor.json'), 'utf8')).token, token);
+});
+
+test('an agent connected from npx finds the program again later', () => {
+  const args = ['mcp', '--client', 'cursor'];
+  assert.deepEqual(launch('cursor', { bin: '/usr/lib/node_modules/sidegate/bin/sidegate.js' }), { command: process.execPath, args: ['/usr/lib/node_modules/sidegate/bin/sidegate.js', ...args] });
+  assert.deepEqual(launch('cursor', { bin: '/home/a/.npm/_npx/1f/node_modules/sidegate/bin/sidegate.js', platform: 'linux' }), { command: 'npx', args: ['-y', 'sidegate', ...args] });
+  assert.deepEqual(launch('cursor', { bin: 'C:\\Users\\a\\npm-cache\\_npx\\1f\\node_modules\\sidegate\\bin\\sidegate.js', platform: 'win32' }), { command: 'cmd', args: ['/c', 'npx', '-y', 'sidegate', ...args] });
 });

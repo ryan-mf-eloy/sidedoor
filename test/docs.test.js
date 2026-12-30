@@ -11,6 +11,7 @@ import { EVENT_CATALOG } from '../src/lib/eventCatalog.js';
 import { HMAC_PRESETS } from '../src/lib/hmac.js';
 import { TOOLS } from '../src/mcp/tools.js';
 
+const HERE = 'https://raw.githubusercontent.com/ryan-mf-eloy/sidedoor/main/';
 const guides = ['README.md', ...readdirSync('docs').filter((name) => name.endsWith('.md')).map((name) => `docs/${name}`)];
 const text = Object.fromEntries(guides.map((file) => [file, readFileSync(file, 'utf8').replaceAll('\r\n', '\n')]));
 const withoutCode = (source) => source.replace(/```[\s\S]*?```/g, '').replace(/`[^`\n]*`/g, '');
@@ -23,7 +24,9 @@ test('every link and picture of the documentation leads somewhere', () => {
   for (const [file, source] of Object.entries(text)) {
     const plain = withoutCode(source);
     const targets = [...plain.matchAll(/\]\(([^)\s]+)\)/g), ...plain.matchAll(/(?:href|src|srcset)="([^"]+)"/g)].map((found) => found[1]);
-    for (const target of targets) {
+    for (const found of targets) {
+      // The README is also shown by npm, which has no copy of the pictures.
+      const target = found.replace(HERE, '');
       if (/^https?:/.test(target)) continue;
       const [path, hash] = target.split('#');
       const to = path ? relative('.', join(dirname(file), path)).replaceAll('\\', '/') : file;

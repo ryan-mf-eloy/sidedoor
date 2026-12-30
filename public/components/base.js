@@ -1,6 +1,6 @@
 // Building blocks shared by all screens.
 import { h } from '../core/vdom.js';
-import { t, clock, language } from '../core/i18n.js';
+import { t, clock } from '../core/i18n.js';
 import { closeDialog, copyText, discard, dismissToast, isDirty, keepMine, openDialog, state, update, updateNow } from '../core/store.js';
 import { icons } from './icons.js';
 import { codeStatus, escCode, highlightCode } from '../code-format.js';
@@ -108,9 +108,9 @@ export function codeEditor(value, oninput, { language = 'json', rows = 6, label 
 let translated = {};
 export function templateSuggestions(context) {
   const source = (state.templates[context] && state.templates[context].suggestions) || [];
-  if (!translated[context] || translated[context].source !== source || translated[context].language !== language) {
+  if (!translated[context] || translated[context].source !== source) {
     const list = source.map((item) => ({ ...item, label: t(item.label), description: t(item.description), group: t(item.group), ...(item.dynamicLabel ? { dynamicLabel: t(item.dynamicLabel), dynamicKind: t(item.dynamicKind) } : {}) }));
-    translated = { ...translated, [context]: { source, language, list } };
+    translated = { ...translated, [context]: { source, list } };
   }
   return translated[context].list;
 }

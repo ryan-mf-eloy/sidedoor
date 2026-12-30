@@ -121,7 +121,7 @@ function methodPicker(value, onchange) {
 }
 // The names of the parts that change, and an address with something in them.
 export const paramsOf = (path) => [...String(path || '').matchAll(/:([\w-]+)|\{([\w-]+)\}/g)].map((found) => found[1] || found[2]);
-export const examplePath = (path) => String(path || '').replace(/:([\w-]+)|\{([\w-]+)\}/g, (_all, a, b) => (/txid/i.test(a || b) ? 'exemplo00000000000000000000001' : '123')).replace(/\/\*$/, '/123');
+export const examplePath = (path) => String(path || '').replace(/:([\w-]+)|\{([\w-]+)\}/g, (_all, a, b) => (/txid/i.test(a || b) ? 'example00000000000000000000001' : '123')).replace(/\/\*$/, '/123');
 export function pathHint(path) {
   const [name] = paramsOf(path);
   return name ? t('In the answer, write {value} where it should appear.', { value: `{{params.${name}}}` }) : t('Use :id for a part that changes, as in /orders/:id.');
@@ -143,7 +143,7 @@ export function exampleBody(route) {
   for (const found of text.matchAll(/request\.body\.([\w.]+)/g)) names.add(found[1]);
   for (const rule of route.matchRules || []) for (const item of [rule, ...((rule.conditions && rule.conditions.items) || [])]) if (item.when === 'body' && item.key) names.add(item.key);
   if (!names.size) return null;
-  const value = (name) => (/valor|amount|price|original|total/i.test(name) ? (/original/.test(name) ? '10.00' : 10) : /expira/i.test(name) ? 3600 : /chave|email/i.test(name) ? 'ana@example.com' : /devedor|customer|cliente/i.test(name) ? { nome: 'Ana Lima', cpf: '12345678909' } : /webhookUrl|url/i.test(name) ? 'http://localhost:3000/webhook' : 'exemplo');
+  const value = (name) => (/valor|amount|price|original|total/i.test(name) ? (/original/.test(name) ? '10.00' : 10) : /expira/i.test(name) ? 3600 : /chave|email/i.test(name) ? 'ana@example.com' : /devedor|customer|cliente/i.test(name) ? { nome: 'Ana Lima', cpf: '12345678909' } : /webhookUrl|url/i.test(name) ? 'http://localhost:3000/webhook' : 'example');
   const out = {};
   for (const name of [...names].sort((a, b) => a.length - b.length)) {
     const parts = name.split('.');
