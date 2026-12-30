@@ -150,7 +150,7 @@ test('a line from a test to a mock is a new step, changed and saved beside the c
   await card(page, 'Shop').waitFor();
   await drag(page, card(page, 'Report').locator('.board-handle'), card(page, 'Shop').locator('.board-title'));
   await page.getByRole('menuitem', { name: /^Call it/ }).click();
-  await page.locator('#step-panel').getByRole('heading', { name: 'Send a request' }).waitFor();
+  await page.locator('#step-panel').getByRole('heading', { name: 'Request', exact: true }).first().waitFor();
   assert.equal(await page.locator('.line.call').count(), 1);
   // It checks for anything below 400; made stricter here.
   const side = page.locator('#canvas-side');

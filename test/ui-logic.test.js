@@ -167,7 +167,7 @@ test('only the rows on screen are drawn, whatever the length of the list', () =>
 
 
 test('a test survives the editor: what is loaded and saved unchanged stays the same', async () => {
-  const { copyOf, findStep, pathsOf, resultsById, rowsFromCsv, stepTitle, testDraft, testForApi, valueOf, variablesBefore, freshStep, STEP_TYPES } = await import('../public/core/test-drafts.js');
+  const { copyOf, pathsOf, resultsById, rowsFromCsv, stepTitle, testDraft, testForApi, valueOf, variablesBefore, freshStep, STEP_TYPES } = await import('../public/core/test-drafts.js');
   const { normalize } = await import('../src/tests/definition.js');
   const { value: stored } = normalize({
     name: 'All', suite: 'S', tags: ['a'], variables: { n: 1, text: '007', list: [1, { a: 2 }] }, data: [{ name: 'x', big: '12345678901234567890' }], timeout: '5s', retries: 1, every: '1h',

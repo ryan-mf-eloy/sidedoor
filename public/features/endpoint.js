@@ -224,7 +224,7 @@ function rateLimit(endpoint) {
 }
 const LIMITS = ['maxAgeDays', 'maxRequests', 'maxMegabytes'];
 export function retentionFields(value, errors, change, prefix = '') {
-  return h('div', { class: 'grid3' }, [[t('Days'), LIMITS[0]], [t('Requests'), LIMITS[1]], [t('Megabytes'), LIMITS[2]]].map(([label, name]) => field(label, input(value[name], change(name), { type: 'number', min: 0 }), { id: `keep-${name}`, error: errorAt(errors, prefix + name, name), hint: value[name] === 0 ? t('No limit') : undefined })));
+  return h('div', { class: 'grid3' }, [[t('Days'), LIMITS[0]], [t('Requests'), LIMITS[1]], [t('Megabytes'), LIMITS[2]]].map(([label, name]) => field(label, input(value[name], change(name), { type: 'number', min: 0 }), { id: `keep-${name}`, error: errorAt(errors, prefix + name, name), hint: value[name] === 0 ? [t('No limit')] : undefined })));
 }
 function retention(endpoint) {
   const { entry, value, errors, save } = part(endpoint, 'retention', (e) => ({ own: !!e.retention, ...Object.fromEntries(LIMITS.map((name) => [name, (e.retention || state.retention)[name] ?? 0])) }), ({ own, ...limits }) => ({ retention: own ? limits : null }));

@@ -246,7 +246,7 @@ function stepPanel(test, entry, { step, path, list, index }, run) {
   return [
     h('section', { class: 'card stack' },
       h('div', { class: 'row step-head' }, h('span', { class: 'sign step-icon', title: kindOf(step) }, icon(iconOf(step), { w: 17 })), h('h2', { class: 'sr-only' }, kindOf(step)),
-        h('input', { class: 'input step-title', id: `st-${step.id}-name`, value: step.name, placeholder: stepTitle({ ...step, name: '' }), 'aria-label': t('Name of the step'), 'aria-invalid': E('name') ? 'true' : undefined, autocomplete: 'off', spellcheck: 'false', oninput: (event) => put('name')(event.target.value) }),
+        h('input', { type: 'text', class: 'input step-title', id: `st-${step.id}-name`, value: step.name, placeholder: stepTitle({ ...step, name: '' }), 'aria-label': t('Name of the step'), 'aria-invalid': E('name') ? 'true' : undefined, autocomplete: 'off', spellcheck: 'false', oninput: (event) => put('name')(event.target.value) }),
         miniToggle(t('This step is on'), step.enabled, () => put('enabled')(!step.enabled)),
         h('span', { class: 'step-more' }, moreMenu(t('More for this step'), [
           { label: t('Run up to here'), icon: 'play', run: () => run(step.id) }, null,
@@ -423,7 +423,7 @@ const EDITORS = {
     const ep = endpointOf(step.endpoint);
     const routes = ep && ep.type === 'mock' ? [...new Set(routesOf(ep).map((route) => route.path))] : [];
     return h('div', { class: 'stack' },
-      endpointField(t('Which mock or webhook'), step.endpoint, put('endpoint'), state.endpoints.filter((item) => ['http', 'graphql'].includes(item.protocol)), { id: `${id}-endpoint`, error: E('endpoint'), hint: ep ? ep.name : step.endpoint && !step.endpoint.includes('{{') ? t('There is none with this name yet.') : undefined }),
+      endpointField(t('Which mock or webhook'), step.endpoint, put('endpoint'), state.endpoints.filter((item) => ['http', 'graphql'].includes(item.protocol)), { id: `${id}-endpoint`, error: E('endpoint'), hint: ep ? undefined : step.endpoint && !step.endpoint.includes('{{') ? [t('There is none with this name yet.')] : undefined }),
       h('div', { class: 'grid3' }, field(t('Must be called'), select(step.count, [['atLeast', t('at least')], ['exactly', t('exactly')], ['atMost', t('at most')], ['between', t('between')], ['none', t('not at all')]], (v) => change((s) => { s.count = v; if (v === 'between' && s.most === '') s.most = s.number + 1; if (v !== 'none' && !s.number) s.number = 1; })), { id: `${id}-count` }),
         step.count !== 'none' && field(step.count === 'between' ? t('From') : t('Times'), input(step.number, put('number', numeric), { type: 'number', min: 0 }), { id: `${id}-number`, error: E('exactly') || E('atLeast') || E('atMost') }), step.count === 'between' && field(t('To'), input(step.most, put('most', numeric), { type: 'number', min: 0 }), { id: `${id}-most` }),
         seconds(step.count === 'none' ? t('Watch for') : t('Wait up to'), step.withinMs, put('withinMs'), { id: `${id}-within`, error: E('withinMs') }),
@@ -439,7 +439,7 @@ const EDITORS = {
     const label = (route) => `${route.methods.join(', ')} ${route.path}`;
     const answers = routes.filter((route) => !step.route || label(route) === step.route || `${route.methods[0]} ${route.path}` === step.route).flatMap((route) => route.scenarios.map((item) => ({ id: item.name, label: item.name, hint: `${item.status}${routes.length > 1 ? ` · ${label(route)}` : ''}` })));
     return h('div', { class: 'stack' },
-      endpointField(t('Mock'), step.endpoint, put('endpoint'), step.action === 'respond' ? mocks() : state.endpoints, { id: `${id}-endpoint`, error: E('endpoint'), hint: ep ? ep.name : undefined }),
+      endpointField(t('Mock'), step.endpoint, put('endpoint'), step.action === 'respond' ? mocks() : state.endpoints, { id: `${id}-endpoint`, error: E('endpoint') }),
       segmented(t('What to do'), step.action, [['respond', t('Choose its answer')], ['fail', t('Make it fail')], ['remember', t('Give it values')], ['reset', t('Start over')]], put('action')),
       step.action === 'respond' && h('div', { class: 'grid2' }, routes.length > 1 && field(t('Route'), select(step.route, [['', t('Any with this response')], ...routes.map((route) => [`${route.methods[0]} ${route.path}`, label(route)])], put('route')), { id: `${id}-route` }), field(t('Response'), suggest(step.response, put('response'), answers), { id: `${id}-response`, error: E('response'), hint: t('Its name. It answers with it until the test ends, whatever its rules say.') })),
       step.action === 'fail' && h('div', { class: 'grid2' }, field(t('How many calls'), input(step.times, put('times', numeric), { type: 'number', min: 1 }), { id: `${id}-times`, error: E('times') }), field(t('Status'), input(step.status, put('status', numeric), { type: 'number', min: 200, max: 599 }), { id: `${id}-status`, error: E('status') })),

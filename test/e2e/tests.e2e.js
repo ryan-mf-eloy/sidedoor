@@ -52,8 +52,19 @@ async function becomes(read, expected) {
   assert.deepEqual(last, expected);
 }
 async function pick(control, option) { await control.click(); await control.page().getByRole('listbox').last().getByRole('option', { name: option }).first().click(); }
-const menuItem = (page, name) => page.getByRole('menu').getByRole('menuitem', { name });
+const menuItem = (page, name, more = {}) => page.getByRole('menu').getByRole('menuitem', { name, ...more });
 const steps = (page) => page.locator('.step-row');
+// Carries one step to a part of another: x and y go from 0 to 1.
+async function carry(page, from, to, x, y, { drop = true } = {}) {
+  await from.scrollIntoViewIfNeeded();
+  const start = await from.boundingBox();
+  await page.mouse.move(start.x + start.width / 2, start.y + start.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(start.x + start.width / 2 + 9, start.y + start.height / 2, { steps: 2 });
+  const end = await to.boundingBox();
+  await page.mouse.move(end.x + end.width * x, end.y + end.height * y, { steps: 4 });
+  if (drop) await page.mouse.up();
+}
 const signs = (page) => page.locator('.step-row .sign:last-child .sr-only').allTextContents();
 
 test('a test is written, run, corrected and kept', options, async (t) => {
@@ -87,7 +98,7 @@ test('a test is written, run, corrected and kept', options, async (t) => {
 
   // Another step, with the value that was just saved.
   await page.getByRole('button', { name: 'Add step', exact: true }).click();
-  await menuItem(page, 'Send a request').click();
+  await menuItem(page, 'Request').click();
   await page.getByLabel('Address').click();
   await page.getByLabel('Address').fill('{{baseUrl}}/orders/');
   await page.keyboard.type('{{ord');
@@ -130,18 +141,18 @@ test('steps are grouped, moved, copied, turned off and removed', options, async 
   await steps(page).nth(1).focus();
   await page.keyboard.press('Alt+ArrowUp');
   await becomes(names, ['Two', 'One']);
-  await becomes(() => page.evaluate(() => document.activeElement.textContent), 'Two');
+  await becomes(() => page.evaluate(() => document.activeElement.querySelector('.step-name').textContent), 'Two');
   await page.keyboard.press('ArrowDown');
   await page.getByRole('button', { name: 'More for this step' }).click();
   await menuItem(page, 'Duplicate').click();
   await becomes(names, ['Two', 'One', 'One']);
 
   await page.getByRole('button', { name: 'Add step', exact: true }).click();
-  await menuItem(page, 'Group or loop').click();
-  await page.getByRole('button', { name: 'For each item of a list' }).click();
+  await menuItem(page, 'Loop').click();
+  await page.getByRole('button', { name: 'For each', exact: true }).click();
   await page.getByLabel('List').fill('red, green');
   await page.getByRole('button', { name: 'Add step inside' }).click();
-  await menuItem(page, 'Set variables').click();
+  await menuItem(page, 'Set values').click();
   await page.getByRole('button', { name: 'Add variable' }).click();
   await page.getByLabel('Name 1').fill('last');
   await page.getByLabel('Value 1').fill('{{item}}');
@@ -160,12 +171,12 @@ test('steps are grouped, moved, copied, turned off and removed', options, async 
   await page.getByRole('button', { name: 'Run without saving' }).click();
   await becomes(() => signs(page), ['Passed', 'Passed', 'Passed', 'Passed']);
   // Dragged to another place, and one put in between.
-  await steps(page).nth(1).dragTo(steps(page).nth(0), { targetPosition: { x: 40, y: 4 } });
+  await carry(page, steps(page).nth(1), steps(page).nth(0), 0.5, 0.1);
   await becomes(names, ['One', 'Two', 'For each of red, green', 'Set last', 'Check values']);
   await steps(page).nth(1).click();
   await page.getByRole('button', { name: 'More for this step' }).click();
-  await menuItem(page, 'Add a step before').click();
-  await menuItem(page, /^Wait A fixed/).click();
+  await menuItem(page, 'Add before…').click();
+  await menuItem(page, 'Wait', { exact: true }).click();
   await becomes(names, ['One', 'Wait 1 s', 'Two', 'For each of red, green', 'Set last', 'Check values']);
   await page.getByRole('button', { name: 'More for this step' }).click();
   await menuItem(page, 'Run up to here').click();
@@ -179,6 +190,80 @@ test('steps are grouped, moved, copied, turned off and removed', options, async 
   await page.getByRole('button', { name: 'More for this test' }).click();
   await menuItem(page, 'See as text').click();
   await page.getByRole('dialog').getByText('each: red, green').waitFor();
+});
+
+test('steps run at the same time: put side by side, with a rule for who may win', options, async (t) => {
+  const ws = await place('Together');
+  const buy = (name) => ({ name, request: `POST ${base}/orders`, body: { total: 1 }, checks: [{ status: 201 }] });
+  const made = await ok('POST', '/tests', { workspaceId: ws, name: 'Race', steps: [buy('Ana'), buy('Bo'), { name: 'Pause', wait: 1 }] });
+  const page = await open(t, `#/w/${ws}/tests/${made.id}`);
+  // Each lane from left to right, with what is in it from top to bottom.
+  const lanes = () => page.locator('.lane').evaluateAll((all) => all.map((lane) => [...lane.querySelectorAll('.step-name')].map((el) => el.textContent)));
+  await steps(page).nth(2).waitFor();
+  // Shown while it is carried, given up with Escape, done when it is let go.
+  await carry(page, steps(page).nth(1), steps(page).nth(0), 0.92, 0.5, { drop: false });
+  await page.locator('.carried[data-side=right]').waitFor();
+  await page.keyboard.press('Escape');
+  await page.mouse.up();
+  assert.deepEqual(await lanes(), []);
+  await carry(page, steps(page).nth(1), steps(page).nth(0), 0.92, 0.5);
+  await becomes(lanes, [['Ana'], ['Bo']]);
+  await carry(page, steps(page).nth(3), page.locator('.lane').nth(1).locator('.step-row'), 0.5, 0.9);
+  await becomes(lanes, [['Ana'], ['Bo', 'Pause']]);
+
+  // Another lane from the head of the block; the keyboard moves between and along them.
+  await page.getByRole('button', { name: 'Add another lane' }).click();
+  await menuItem(page, 'Wait', { exact: true }).click();
+  await becomes(lanes, [['Ana'], ['Bo', 'Pause'], ['Wait 1 s']]);
+  await page.locator('.lane').nth(2).locator('.step-row').focus();
+  await page.keyboard.press('Alt+ArrowLeft');
+  await becomes(lanes, [['Ana'], ['Wait 1 s'], ['Bo', 'Pause']]);
+  await page.keyboard.press('Alt+ArrowDown');
+  await becomes(lanes, [['Ana'], ['Bo', 'Pause']]);
+  await becomes(() => page.evaluate(() => document.activeElement.querySelector('.step-name').textContent), 'Wait 1 s');
+
+  // One of the two may win. Both do here, so it says that this is wrong.
+  await page.locator('.fork .pill').click();
+  await page.getByRole('group', { name: 'Must pass' }).getByRole('button', { name: 'Exactly' }).click();
+  assert.equal(await page.getByLabel('How many must pass').inputValue(), '1');
+  await page.getByRole('button', { name: 'Run without saving' }).click();
+  await page.locator('#step-panel').getByText('2 of 2 passed, but it should be exactly 1').waitFor();
+  await becomes(() => page.locator('.waterfall-row').count(), 3);
+  await page.getByRole('group', { name: 'Must pass' }).getByRole('button', { name: 'Any' }).click();
+  await page.getByRole('group', { name: 'Ends when' }).getByRole('button', { name: 'One passes' }).waitFor();
+  await page.getByRole('button', { name: 'Run without saving' }).click();
+  await becomes(async () => (await signs(page))[0], 'Passed');
+  // A bar of the picture leads to its step.
+  await page.locator('button.waterfall-row').first().click();
+  await becomes(() => page.getByLabel('Name of the step').inputValue(), 'Ana');
+
+  // Out again, also from the menu.
+  await page.getByRole('button', { name: 'More for this step' }).click();
+  await menuItem(page, 'Run before the others').click();
+  await becomes(lanes, []);
+  await page.getByRole('button', { name: 'Save changes' }).click();
+  await page.getByText('Saved at').waitFor();
+  assert.deepEqual((await ok('GET', `/tests/${made.id}`)).steps.map((step) => step.name || step.type), ['Ana', 'Bo', 'Pause', 'wait']);
+});
+
+test('a step that uses what another one saves at the same time is marked', options, async (t) => {
+  const ws = await place('Clash');
+  const made = await ok('POST', '/tests', { workspaceId: ws, name: 'Clash', steps: [{ together: [{ name: 'Makes it', request: `POST ${base}/orders`, body: {}, save: { orderId: 'body.order.id' } }, { name: 'Reads it', request: `GET ${base}/orders/{{orderId}}` }] }] });
+  const page = await open(t, `#/w/${ws}/tests/${made.id}`);
+  const marks = page.locator('.step-row .t-warning');
+  await marks.first().waitFor();
+  assert.equal(await page.locator('.step-row', { has: page.locator('.t-warning') }).locator('.step-name').textContent(), 'Reads it');
+  // What a sign means is said when it is pointed at, without the browser's own help.
+  await marks.first().hover();
+  await page.locator('.tooltip', { hasText: 'Uses {{orderId}}, which “Makes it” saves at the same time' }).waitFor();
+  await page.locator('.step-row', { hasText: 'Reads it' }).focus();
+  await page.keyboard.press('Alt+ArrowDown');
+  await becomes(() => marks.count(), 0);
+  // An explanation behind its sign, for a finger and a keyboard too.
+  await page.locator('#step-panel .headed .tip').first().click();
+  await page.locator('.tooltip', { hasText: 'What must be true for the answer.' }).waitFor();
+  await page.keyboard.press('Escape');
+  await page.locator('.tooltip').waitFor({ state: 'detached' });
 });
 
 test('a mock is steered and watched from a test', options, async (t) => {

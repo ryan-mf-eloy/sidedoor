@@ -147,7 +147,7 @@ function editEndpoint(endpoint) {
     };
     return dialogView({ id, title: t('Edit {name}', { name: endpoint.name }), dirty: () => isDirty(entry), body: h('form', { class: 'stack', onsubmit: (event) => { event.preventDefault(); save(); } },
       field(t('Name'), input(value.name, (v) => edit(entry, (f) => { f.name = v; })), { error: errors.name }),
-      field(t('Address'), input(value.slug, (v) => edit(entry, (f) => { f.slug = v; }), { mono: true, onblur: () => edit(entry, (f) => { f.slug = slugify(f.slug); }) }), { error: errors.slug, hint: `${state.baseUrls.local}/${slugify(value.slug)}` }),
+      field(t('Address'), input(value.slug, (v) => edit(entry, (f) => { f.slug = v; }), { mono: true, onblur: () => edit(entry, (f) => { f.slug = slugify(f.slug); }) }), { error: errors.slug, hint: [`${state.baseUrls.local}/${slugify(value.slug)}`] }),
       value.slug !== endpoint.slug && h('p', { class: 'small t-warning' }, t('The old address stops working as soon as you save.')),
       projectSelect(value.projectName, (v) => edit(entry, (f) => { f.projectName = v; })),
       saveBar(entry, save, { always: true })) });
@@ -234,9 +234,9 @@ export function createScreen() {
     h('form', { class: 'stack loose', onsubmit: save },
       mock && h('div', { class: 'field' }, h('span', { class: 'label' }, t('Protocol')), h('div', { class: 'grid2', role: 'radiogroup', 'aria-label': t('Protocol') }, [['http', 'HTTP', t('Fixed answers for a method and path')], ['websocket', 'WebSocket', t('Scripted conversations')], ['socketio', 'Socket.IO', t('Events and acknowledgements')], ['graphql', 'GraphQL', t('A schema with example answers')]].map(([id, label, text]) => h('button', { key: id, type: 'button', role: 'radio', 'aria-checked': value.protocol === id ? 'true' : 'false', class: 'choice', onclick: () => change('protocol')(id) }, h('span', {}, h('span', { class: 'strong' }, label), h('br', {}), h('span', { class: 'muted small' }, text)))))),
       field(t('Name'), input(value.name, change('name'), { autofocus: true, placeholder: mock ? t('e.g. Payments API') : t('e.g. Stripe'), mount: (el) => el.focus() }), { error: errors.name }),
-      field(t('Address'), input(value.touched ? value.slug : slug, (v) => edit(entry, (f) => { f.slug = v; f.touched = true; }), { mono: true, onblur: () => edit(entry, (f) => { if (f.touched) f.slug = slugify(f.slug); }) }), { error: errors.slug, hint: address }),
+      field(t('Address'), input(value.touched ? value.slug : slug, (v) => edit(entry, (f) => { f.slug = v; f.touched = true; }), { mono: true, onblur: () => edit(entry, (f) => { if (f.touched) f.slug = slugify(f.slug); }) }), { error: errors.slug, hint: [address] }),
       mock && http && [
-        h('div', { class: 'grid2' }, field(t('Method'), select(value.method, METHODS, change('method'))), field(t('Path'), input(value.path, change('path'), { mono: true }), { error: errors.path, hint: pathHint(value.path) })),
+        h('div', { class: 'grid2' }, field(t('Method'), select(value.method, METHODS, change('method'))), field(t('Path'), input(value.path, change('path'), { mono: true }), { error: errors.path, hint: [pathHint(value.path)] })),
         field(t('Status'), input(value.status, change('status'), { type: 'number', min: 200, max: 599 }), { error: errors.status }),
         h('div', { class: 'field' }, h('span', { class: 'label' }, t('Response body')), codeEditor(value.body, change('body'), { key: `nb-${paramsOf(value.path).join()}`, label: t('Response body'), suggestions: suggestionsFor(value.path) }), bareName(value.body), errors.body && h('div', { class: 'error', role: 'alert' }, t(errors.body))),
         fold(t('Authentication and path options'), h('div', { class: 'stack' },
@@ -248,7 +248,7 @@ export function createScreen() {
       mock && value.protocol === 'graphql' && h('div', { class: 'field' }, h('span', { class: 'label' }, t('Schema')), codeEditor(value.sdl, (v, editor) => { change('sdl')(v); sdlCheck(v, editor); }, { language: 'graphql', rows: 9, label: t('Schema'), onready: (editor) => sdlCheck(editor.value, editor) }), errors.sdl && h('div', { class: 'error', role: 'alert' }, errors.sdl)),
       !mock && [
         toggle(t('Verify signatures'), value.validate, () => change('validate')(!value.validate), { hint: t('Refuse requests the provider did not sign.') }),
-        value.validate && h('div', { class: 'grid2' }, field(t('Provider'), select(value.provider, PROVIDERS, change('provider'))), field(t('Signing secret'), input(value.hmacSecret, change('hmacSecret'), { mono: true, type: 'password', autocomplete: 'new-password' }), { hint: t('You can add it later, once the provider shows it. Until then every request is refused.') })),
+        value.validate && h('div', { class: 'grid2' }, field(t('Provider'), select(value.provider, PROVIDERS, change('provider'))), field(t('Signing secret'), input(value.hmacSecret, change('hmacSecret'), { mono: true, type: 'password', autocomplete: 'new-password' }), { hint: [t('You can add it later. Until then every request is refused.')] })),
         field(t('Forward to'), input(value.forwardTarget, change('forwardTarget'), { mono: true, placeholder: 'http://localhost:3000/webhook' }), { error: errors.forwardTarget, hint: t('Optional. Your app receives every request too.') }),
       ],
       projectSelect(value.projectName, change('projectName')),

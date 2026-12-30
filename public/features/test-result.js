@@ -92,7 +92,7 @@ export function stepDetail(step, id, actions) {
   const links = (step.requestIds || []).slice(0, 5);
   return h('div', { class: 'stack' },
     // Of a group the step that failed says why, unless it is the number of them that is wrong.
-    step.message && !failing && (step.type !== 'group' || (step.children || []).some((child) => child.excused)) && note(step.status === 'failed' ? 'danger' : '', h('span', { class: 'break' }, step.message)),
+    step.message && !failing && !(step.children || []).some((child) => child.status === 'failed' && !child.excused) && note(step.status === 'failed' ? 'danger' : '', h('span', { class: 'break' }, step.message)),
     step.checks && step.checks.length > 0 && checksView(step.checks),
     step.hint && note('warning', h('span', { class: 'break' }, step.hint)),
     step.near && step.near.length > 0 && note('', h('div', { class: 'stack tight' }, h('strong', {}, t('Closest calls')), step.near.map((item, i) => h('div', { key: i, class: 'small' }, h('code', {}, item.request), ` — ${item.differences.join('; ')}`)))),

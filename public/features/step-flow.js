@@ -3,7 +3,7 @@
 // below a card is before and after it, at its sides is together with it.
 import { h } from '../core/vdom.js';
 import { duration, plural, t } from '../core/i18n.js';
-import { edit, state, update } from '../core/store.js';
+import { edit, state, update, updateNow } from '../core/store.js';
 import { replaceQuery } from '../core/data.js';
 import { carry } from '../core/carry.js';
 import { environmentOf, stepOutcome } from '../core/tests.js';
@@ -82,8 +82,9 @@ function keys(event, step, entry) {
   const key = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right' }[event.key];
   if (!key) return;
   event.preventDefault();
-  const focus = (id, click) => requestAnimationFrame(() => { const el = document.getElementById(`step-${id}`); if (el) { el.focus(); if (click) el.click(); } });
-  if (event.altKey) { edit(entry, (draft) => { nudge(draft, step.id, key); }); focus(step.id); return; }
+  const focus = (id, click) => { const el = document.getElementById(`step-${id}`); if (el) { el.focus(); if (click) el.click(); } };
+  // Drawn at once: a card that moves loses the focus, and the next key may be on its way.
+  if (event.altKey) { edit(entry, (draft) => { nudge(draft, step.id, key); }); updateNow(); focus(step.id); return; }
   const lane = event.currentTarget.closest('.lane');
   if (key === 'left' || key === 'right') { const next = lane && (key === 'left' ? lane.previousElementSibling : lane.nextElementSibling); const to = next && next.querySelector('.step-row'); if (to) focus(to.id.slice(5), true); return; }
   const all = [...document.querySelectorAll('.step-row')];

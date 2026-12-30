@@ -156,7 +156,7 @@ export function exampleBody(route) {
   }
   return JSON.stringify(out, null, 2);
 }
-const pathField = (value, onchange, error, id) => field(t('Path'), input(value, onchange, { mono: true, placeholder: '/orders/:id' }), { error, id, hint: pathHint(value) });
+const pathField = (value, onchange, error, id) => field(t('Path'), input(value, onchange, { mono: true, placeholder: '/orders/:id' }), { error, id, hint: [pathHint(value)] });
 function addRoute(endpoint) {
   const key = 'new-route';
   delete state.forms[key];
@@ -403,7 +403,7 @@ function editCallback(endpoint, scenario, event = null, others = []) {
       body: h('form', { class: 'stack', onsubmit: (e) => { e.preventDefault(); save(); } },
         field(t('Name'), input(value.name, change(value, 'name'), { placeholder: t('e.g. Payment confirmed') }), { error: errors.name, id: 'ev-name' }),
         !event && others.length > 0 && toggle(t('After every response of this route'), value.everywhere, () => edit(entry, () => { value.everywhere = !value.everywhere; }), { hint: t('Off: only after “{name}”.', { name: scenario.name }) }),
-        h('div', { class: 'row top wrap' }, h('div', { style: 'width:120px' }, field(t('Method'), select(request.method, METHODS, change(request, 'method')), { id: 'ev-method' })), h('div', { style: 'flex:1 1 260px' }, field(t('Send to'), templateInput(request.url, change(request, 'url'), suggestions, { placeholder: 'http://localhost:3000/webhook' }), { error: errors['request.url'], id: 'ev-url', hint: h('span', {}, t('An address of your app, or of a webhook here to look at it.'), hooks.length > 0 && [' ', menu((props) => h('button', { type: 'button', class: 'link', ...props }, t('Choose a webhook')), hooks.map((item) => ({ label: item.name, icon: 'webhook', run: () => edit(entry, () => { request.url = item.urls.local; request.method = 'POST'; }) })))]) })), h('div', { style: 'width:130px' }, count(t('Delay (ms)'), 'delayMs'))),
+        h('div', { class: 'row top wrap' }, h('div', { style: 'width:120px' }, field(t('Method'), select(request.method, METHODS, change(request, 'method')), { id: 'ev-method' })), h('div', { style: 'flex:1 1 260px' }, field(t('Send to'), templateInput(request.url, change(request, 'url'), suggestions, { placeholder: 'http://localhost:3000/webhook' }), { error: errors['request.url'], id: 'ev-url', hint: hooks.length > 0 && h('span', {}, [menu((props) => h('button', { type: 'button', class: 'link', ...props }, t('Choose a webhook')), hooks.map((item) => ({ label: item.name, icon: 'webhook', run: () => edit(entry, () => { request.url = item.urls.local; request.method = 'POST'; }) })))]) })), h('div', { style: 'width:130px' }, count(t('Delay (ms)'), 'delayMs'))),
         hook && (asks.sign || asks.login) && note('warning', h('div', { class: 'row wrap' }, h('span', { class: 'grow' }, asks.sign ? t('{name} checks signatures and refuses what is not signed.', { name: hook.name }) : t('{name} asks for credentials.', { name: hook.name })), known && button(asks.sign ? t('Sign it as it expects') : t('Send what it expects'), comply, { small: true }))),
         h('div', { class: 'field' }, h('span', { class: 'label' }, t('Body')), codeEditor(request.payload, change(request, 'payload'), { language: languageOf(request.contentType), rows: 7, label: t('Body'), suggestions })),
         fold(t('Preview'), code(`${request.method} ${sampleOf(request.url)}\n${sampleOf(request.headersText)}\n\n${sampleOf(request.payload)}`, { language: 'http', id: 'event-preview' })),
