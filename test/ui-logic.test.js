@@ -14,6 +14,10 @@ import { PROVIDERS, slugify } from '../public/features/lists.js';
 import { explainFunnelError } from '../public/features/system.js';
 import { HMAC_PRESETS } from '../src/lib/hmac.js';
 
+import { parseTree, pathOf } from '../public/core/json-tree.js';
+import { layout, visibleLines } from '../public/core/window.js';
+import { templateSuggestions } from '../src/lib/templateCatalog.js';
+
 globalThis.requestAnimationFrame ||= (run) => setTimeout(run, 0);
 setLanguage('en');
 
@@ -140,5 +144,41 @@ test('every text of the interface has a Portuguese translation', () => {
   for (const [key, value] of Object.entries(ptBR)) assert.deepEqual((value.match(/\{\w+\}/g) || []).sort(), (key.match(/\{\w+\}/g) || []).sort(), key);
   setLanguage('pt-BR');
   assert.equal(t('Use a number from 0 to 60000'), 'Use um número de 0 a 60000');
+  setLanguage('en');
+});
+
+test('a JSON tree keeps tokens as written and refuses what is not JSON', () => {
+  const show = (node) => (node.items ? `${node.kind}${node.items.map((item) => (item.key === null ? '' : `${item.key}:`) + show(item.node)).join(',')}${node.kind === '{' ? '}' : ']'}` : node.text);
+  for (const text of ['{"a":1.10,"a":[],"b":{"c":[1,{"d":null}]},"e":"\\u00e9\\""}', '[[],{},[{}],-0.5e+10,true]', '"x"', '12345678901234567890']) assert.equal(show(parseTree(text)), text);
+  assert.equal(show(parseTree(' { "a" : [ 1 , 2 ] } \n')), '{"a":[1,2]}');
+  for (const text of ['', '{', '[1,]', '{"a"}', '{a:1}', '[1 2]', '01', '1 1', '{"a":1,}', '"\n"', 'nul', '[}']) assert.equal(parseTree(text), null, text);
+  const started = performance.now();
+  assert.ok(parseTree('['.repeat(200_000) + ']'.repeat(200_000)));
+  assert.equal(parseTree(`"${'\\\\'.repeat(200_000)}`), null);
+  assert.ok(performance.now() - started < 1500);
+  assert.equal(pathOf(['"data"', '"items"', 0, '"odd key"']), 'data.items[0]["odd key"]');
+});
+
+test('only the rows on screen are drawn, whatever the length of the list', () => {
+  const day = 86_400_000;
+  const base = new Date(2026, 0, 10, 12).getTime();
+  const items = Array.from({ length: 5000 }, (_, i) => ({ id: i, receivedAt: base - Math.floor(i / 1000) * day }));
+  const all = layout(items, { row: 36, header: 30 });
+  assert.equal(all.lines.filter((line) => line.day).length, 5);
+  assert.equal(all.height, 5000 * 36 + 5 * 30);
+  for (const top of [0, 50_000, all.height - 900, all.height + 500]) {
+    const { shown, before, after } = visibleLines(all, top, 900);
+    assert.ok(shown.length < 60);
+    assert.equal(before + shown.reduce((sum, line) => sum + line.height, 0) + after, all.height);
+  }
+  assert.deepEqual(visibleLines(layout([], { row: 36, header: 30 }), 0, 900), { shown: [], before: 0, after: 0 });
+});
+
+test('template variables and approvals are explained in Portuguese too', () => {
+  for (const context of ['event', 'mockResponse']) for (const item of templateSuggestions(context)) for (const text of [item.label, item.description, item.group, item.dynamicLabel, item.dynamicKind]) if (text) assert.ok(Object.hasOwn(ptBR, text), text);
+  setLanguage('pt-BR');
+  assert.equal(t('Turn off authentication and signature checks on Loja'), 'Desligar a autenticação e a verificação de assinaturas em Loja');
+  assert.equal(t('Delete Orders and 12 captured requests'), 'Excluir Orders e 12 requisição(ões) capturada(s)');
+  assert.equal(t('something nobody translated'), 'something nobody translated');
   setLanguage('en');
 });

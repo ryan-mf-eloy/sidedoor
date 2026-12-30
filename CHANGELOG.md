@@ -7,6 +7,8 @@ All notable changes are listed here. The format follows
 ## [Unreleased]
 
 ### Added
+- A new interface: light and dark themes, Portuguese and English, keyboard and
+  phone support, notes, selection, saved searches and a command palette.
 - Mock servers with many routes and path parameters, stored values, sequences
   per key, combined conditions, connection faults and event streams.
 - Mocks from OpenAPI, Swagger, Postman, HAR and curl, or recorded from the real

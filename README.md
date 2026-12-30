@@ -90,12 +90,13 @@ Guides: [Connecting an AI agent](docs/agents.md) · [Mock servers](docs/mocks.md
     <td width="50%"><img src="docs/screenshots/realtime-transcript.png" alt="WebSocket session transcript with redacted token"><br><sub><b>Realtime</b> — scripted WebSocket conversation with a redacted transcript.</sub></td>
   </tr>
   <tr>
-    <td width="50%"><img src="docs/screenshots/tailscale-funnel.png" alt="Tailscale Funnel control screen"><br><sub><b>Tailscale Funnel</b> — public exposure state and history.</sub></td>
+    <td width="50%"><img src="docs/screenshots/tailscale-funnel.png" alt="Public access screen"><br><sub><b>Public access</b> — what is reachable, how, and what is unprotected.</sub></td>
     <td width="50%"><img src="docs/screenshots/dashboard.png" alt="Dashboard overview"><br><sub><b>Dashboard</b> — counts, recent activity, and traffic by status class.</sub></td>
   </tr>
 </table>
 
-The screenshots use the demo data from `npm run seed`.
+The screenshots use the demo data from `npm run seed` with a few more mocks and
+callbacks. The public address shown is an example.
 
 ## Quick start
 
@@ -262,7 +263,7 @@ and API (`4600`) stay local.
    Funnel node attribute). See the
    [Funnel guide](https://tailscale.com/kb/1223/funnel).
 3. Start Sidedoor and confirm the endpoint answers locally.
-4. Turn Funnel on from the **Tailscale** screen, or run:
+4. Turn Funnel on from the **Public access** screen, or run:
 
    ```bash
    tailscale funnel --bg 4601

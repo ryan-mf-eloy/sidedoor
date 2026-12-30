@@ -1,6 +1,6 @@
 // Building blocks shared by all screens.
 import { h } from '../core/vdom.js';
-import { t, clock } from '../core/i18n.js';
+import { t, clock, language } from '../core/i18n.js';
 import { closeDialog, copyText, discard, dismissToast, isDirty, keepMine, openDialog, state, update, updateNow } from '../core/store.js';
 import { icons } from './icons.js';
 import { codeStatus, escCode, highlightCode } from '../code-format.js';
@@ -12,7 +12,7 @@ export function clientLogo(clientId, size = 32) {
   const client = state.agentOptions && state.agentOptions.clients.find((item) => item.id === clientId);
   return logoTile((client && client.logo) || '/logos/mcp.svg', size);
 }
-export const icon = (name, options = {}) => (name === 'mcp' ? logoTile('/logos/mcp.svg', (options.w || 16) + 4) : h('span', { html: icons[name]({ w: 16, ...options }), style: 'display:inline-flex', 'aria-hidden': 'true' }));
+export const icon = (name, options = {}) => (name === 'mcp' ? h('span', { style: 'display:inline-flex;margin:-2px' }, logoTile('/logos/mcp.svg', (options.w || 16) + 4)) : h('span', { html: icons[name]({ w: 16, ...options }), style: 'display:inline-flex', 'aria-hidden': 'true' }));
 
 // button('Save', save, { kind: 'primary', icon: 'check' }). With `label` the
 // button shows only its icon and the label becomes its accessible name.
@@ -100,7 +100,15 @@ export function codeEditor(value, oninput, { language = 'json', rows = 6, label 
     },
   });
 }
-export const templateSuggestions = (context) => (state.templates[context] && state.templates[context].suggestions) || [];
+let translated = {};
+export function templateSuggestions(context) {
+  const source = (state.templates[context] && state.templates[context].suggestions) || [];
+  if (!translated[context] || translated[context].source !== source || translated[context].language !== language) {
+    const list = source.map((item) => ({ ...item, label: t(item.label), description: t(item.description), group: t(item.group), ...(item.dynamicLabel ? { dynamicLabel: t(item.dynamicLabel), dynamicKind: t(item.dynamicKind) } : {}) }));
+    translated = { ...translated, [context]: { source, language, list } };
+  }
+  return translated[context].list;
+}
 export function templateInput(value, oninput, suggestions, props = {}) {
   return input(value, oninput, { mono: true, ...props, mount: (el) => attachTemplateAssist(el, suggestions, { anchor: el }) });
 }

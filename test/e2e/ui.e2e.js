@@ -83,7 +83,7 @@ test('a rejected form names the field and focuses it', options, async (t) => {
   await page.locator('[role=alert]').first().waitFor();
   await page.waitForFunction(() => document.activeElement.id === 'f-name');
   await page.getByLabel('Name').fill('Now named');
-  assert.equal(await page.locator('main [role=alert]').count(), 0);
+  await page.waitForFunction(() => !document.querySelector('main [role=alert]'));
 });
 
 test('forward target saves once, whole and validated', options, async (t) => {
@@ -252,7 +252,7 @@ test('hostile payloads neither blank nor freeze the screen', options, async (t) 
     await send(`bad-${slug}`, body, { 'content-type': 'text/plain' });
     const started = performance.now();
     const page = await open(t, `#/endpoints/${ep.id}`);
-    await page.locator('.preview pre').waitFor();
+    await page.locator('.preview pre, .preview .tree').first().waitFor();
     assert.ok(performance.now() - started < 8000, `${slug} took ${Math.round(performance.now() - started)} ms`);
     // A live event on the same screen has to stay cheap as well.
     await send(`bad-${slug}`, { type: 'after' });
@@ -353,7 +353,7 @@ test('a burst of 500 requests keeps the page quick and the list bounded', option
   for (let i = 0; i < 10; i++) await Promise.all(Array.from({ length: 50 }, (_, n) => send('burst', { type: 'burst', n: i * 50 + n })));
   await page.getByText(/of 501$/).waitFor({ timeout: 15_000 });
   const rows = await page.locator('#feed [role=option]').count();
-  assert.ok(rows <= 300, `${rows} rows`);
+  assert.ok(rows < 80, `${rows} rows in the page`);
   assert.ok(await page.evaluate(() => window.worst) < 1500, 'the page never freezes');
   // While paused, or scrolled down, nothing moves; the news are counted.
   await page.getByRole('button', { name: 'Pause' }).click();
@@ -362,8 +362,13 @@ test('a burst of 500 requests keeps the page quick and the list bounded', option
   assert.equal(await row(page, 'while.paused').count(), 0);
   await page.getByRole('button', { name: '1 new request' }).click();
   await row(page, 'while.paused').waitFor();
-  await page.getByRole('button', { name: 'Load older requests' }).click();
-  await page.waitForFunction(() => document.querySelectorAll('#feed [role=option]').length === 100);
+  // The keyboard reaches the oldest one, wherever it is, without drawing all of them.
+  await page.locator('#feed').focus();
+  await page.keyboard.press('End');
+  await page.waitForFunction(() => { const row = document.querySelector('#feed [aria-selected=true]'); return row && Number(row.getAttribute('aria-posinset')) >= 50; });
+  for (let i = 0; i < 12; i++) { await page.keyboard.press('End'); await page.waitForTimeout(60); }
+  await page.waitForFunction(() => document.querySelector('#feed [aria-selected=true]')?.innerText.includes('before'));
+  assert.ok(await page.locator('#feed [role=option]').count() < 80);
 });
 
 test('losing the server is shown, and what was missed arrives afterwards', options, async (t) => {
@@ -653,9 +658,9 @@ test('a workspace is exported, compared and applied, with its secrets asked for'
   await page.getByRole('button', { name: 'Compare' }).click();
   await page.getByText(/must start with/).waitFor();
   await text.fill('sidedoor: 1\nendpoints:\n  - { slug: filed, name: Filed, type: inspector, auth: { method: bearer, token: "${FILED_TOKEN}" } }\n  - { slug: wrong, type: mock, routes: [{ methods: [GET], path: /, scenarios: [{ name: a, status: 99999 }] }] }\n');
-  await page.getByLabel('FILED_TOKEN').fill('from-the-form');
   await page.getByRole('button', { name: 'Compare' }).click();
   await page.getByText('filed, wrong').waitFor();
+  await page.getByLabel('FILED_TOKEN').fill('from-the-form');
   await page.getByRole('button', { name: 'Apply', exact: true }).click();
   await page.getByText('Some endpoints were not changed').waitFor();
   assert.equal((await fetch(`${app.ingestUrl}/filed`, { method: 'POST', headers: { authorization: 'Bearer from-the-form' } })).status, 200);
@@ -764,6 +769,153 @@ test('GraphQL calls over HTTP are listed and read as operations', options, async
   assert.match(await page.locator('.preview').innerText(), /user[^]*"id": "7"[^]*No fixture matches/);
 });
 
+test('several requests are selected, compared or deleted together', options, async (t) => {
+  const hook = await webhook('several');
+  for (let i = 0; i < 6; i++) await send('several', { type: `n.${i}` });
+  const page = await open(t, `#/endpoints/${hook.id}`);
+  await row(page, 'n.5').waitFor();
+  await row(page, 'n.5').locator('.tick').click();
+  await page.getByText('1 selected').waitFor();
+  assert.equal(await page.getByRole('button', { name: 'Compare' }).isDisabled(), true);
+  await row(page, 'n.2').locator('.tick').click({ modifiers: ['Shift'] });
+  await page.getByText('4 selected').waitFor();
+  await page.getByRole('button', { name: 'Delete…' }).click();
+  await page.getByRole('dialog').getByText('Delete 4 requests?').waitFor();
+  await page.getByRole('button', { name: 'Delete', exact: true }).click();
+  await page.getByText('4 requests deleted').waitFor();
+  await page.waitForFunction(() => document.querySelectorAll('#feed [role=option]').length === 2);
+  assert.deepEqual((await requestsOf(hook)).map((item) => item.event), ['n.1', 'n.0']);
+});
+
+test('a large body opens as a tree that keeps every token', options, async (t) => {
+  const hook = await webhook('tree');
+  await send('tree', `{"id":12345678901234567890,"id":1.10,"list":[${Array.from({ length: 9000 }, (_, i) => `{"n":${i}}`).join(',')}],"last":{"odd key":"x"}}`);
+  const page = await open(t, `#/endpoints/${hook.id}`);
+  const tree = page.locator('.preview .tree');
+  await tree.waitFor();
+  const text = await tree.innerText();
+  assert.match(text, /12345678901234567890/);
+  assert.match(text, /1\.10/);
+  await tree.getByRole('button', { name: 'Unfold "list"' }).click();
+  await tree.getByRole('button', { name: /^Show more \(8,900 left\)/ }).click();
+  await tree.getByRole('button', { name: /^Show more \(8,400 left\)/ }).waitFor();
+  await tree.getByRole('button', { name: '"odd key"' }).click();
+  await page.getByText('Copied: last["odd key"]').waitFor();
+});
+
+test('open endpoints are protected in one go, with tokens that work', options, async (t) => {
+  // An app of its own: it changes every endpoint.
+  const own = await bootTestApp();
+  t.after(() => own.close());
+  for (const slug of ['a', 'b']) await api(own, 'POST', '/endpoints', { type: 'inspector', name: `Hook ${slug}`, slug });
+  const session = await browser.newContext({ locale: 'en-US' });
+  t.after(() => session.close());
+  const page = await session.newPage();
+  page.setDefaultTimeout(10_000);
+  await page.goto(`${own.adminUrl}/#/public-access`);
+  await page.getByRole('button', { name: 'Require authentication on all' }).click();
+  await page.getByRole('button', { name: 'Require tokens' }).click();
+  await page.getByRole('dialog', { name: 'The new tokens' }).waitFor();
+  const tokens = await page.locator('dialog .list-row code').allInnerTexts();
+  assert.equal(new Set(tokens).size, 2);
+  assert.ok(tokens.every((token) => /^[\w-]{32}$/.test(token)));
+  const names = await page.locator('dialog .list-row .strong').allInnerTexts();
+  const call = (slug, token) => fetch(`${own.ingestUrl}/${slug}`, { method: 'POST', headers: { authorization: `Bearer ${token}` }, body: '{}' }).then((res) => res.status);
+  for (const [i, name] of names.entries()) assert.equal(await call(name.at(-1), tokens[i]), 200);
+  assert.equal(await call('a', 'guess'), 401);
+});
+
+test('the Tailscale checklist says what is missing', options, async (t) => {
+  const page = await open(t);
+  await page.route('**/__sd/api/v1/funnel', async (route) => { const response = await route.fetch(); await route.fulfill({ response, json: { ...(await response.json()), setup: { installed: true, connected: false, https: null, funnel: null } } }); });
+  await page.evaluate(() => { location.hash = '#/public-access'; });
+  await page.getByRole('heading', { name: 'Before turning it on' }).waitFor();
+  await page.getByText('tailscale up', { exact: true }).waitFor();
+  assert.equal(await page.getByText('tailscale funnel status').count(), 0, 'one step at a time');
+});
+
+test('GraphQL calls and subscriptions are in one list', options, async (t) => {
+  const graph = await create({ type: 'mock', protocol: 'graphql', name: 'Both', slug: 'both', sdl: 'type Query { a: Int } type Subscription { b: Int }' });
+  await api(app, 'POST', `/endpoints/${graph.id}/graphql/fixtures`, { name: 'Forty two', operationType: 'query', response: { data: { a: 42 } } });
+  await fetch(`${app.ingestUrl}/both`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"query":"{a}"}' });
+  const socket = new WebSocket(`${app.ingestUrl.replace('http', 'ws')}/both`, 'graphql-transport-ws');
+  await new Promise((resolve, reject) => { socket.onopen = resolve; socket.onerror = reject; });
+  t.after(() => socket.close());
+  socket.send('{"type":"connection_init"}');
+  const page = await open(t, `#/endpoints/${graph.id}/traffic`);
+  await page.waitForFunction(() => document.querySelectorAll('#feed [role=option]').length === 2);
+  await page.locator('#feed').focus();
+  await page.keyboard.press('Home');
+  await page.locator('.preview').getByText('connection_init').first().waitFor();
+  await page.keyboard.press('ArrowDown');
+  await page.locator('.preview').getByText('Answered by the example “Forty two”').waitFor();
+});
+
+test('an empty app can be filled with sample data', options, async (t) => {
+  const own = await bootTestApp();
+  t.after(() => own.close());
+  own.config.ingestPort = own.ingestServer.address().port;
+  const session = await browser.newContext({ locale: 'en-US' });
+  t.after(() => session.close());
+  const page = await session.newPage();
+  page.setDefaultTimeout(10_000);
+  await page.goto(own.adminUrl);
+  await page.getByRole('button', { name: 'Load sample data' }).click();
+  await page.getByText('Sample data added.').waitFor();
+  const all = (await api(own, 'GET', '/activity?limit=20')).json;
+  assert.ok(all.length >= 3);
+  assert.ok(all.every((item) => item.status < 400 || item.outcome === 'forward_failed'), JSON.stringify(all.map((item) => [item.path, item.status])));
+});
+
+// Only keys from here on: Tab to where the focus has to be, then act.
+async function tabTo(page, name) {
+  for (let i = 0; i < 90; i++) {
+    const at = await page.evaluate(() => { const el = document.activeElement; if (el === document.body) return ''; return (el.getAttribute('aria-label') || (el.labels && el.labels[0] && el.labels[0].textContent) || el.textContent || '').trim(); });
+    if (typeof name === 'string' ? at === name : name.test(at)) return;
+    await page.keyboard.press('Tab');
+  }
+  assert.fail(`Tab never reached ${name}`);
+}
+test('approving an agent works with the keyboard alone', options, async (t) => {
+  const { json: { agent } } = await api(app, 'POST', '/agents', { name: 'Keys', client: 'zed', preset: 'ask' });
+  const request = app.ctx.agents.requestApproval(agent, 'delete_endpoint', { n: 'keys' }, { title: 'Delete Orders', summary: 'x', effects: [], destination: null });
+  const page = await open(t, `#/agents/approvals/${request.id}`);
+  await page.getByText('Keys wants to').waitFor();
+  await tabTo(page, 'Allow this time');
+  await page.keyboard.press('Enter');
+  await page.waitForFunction(() => !document.body.innerText.includes('Keys wants to'));
+  assert.equal(app.ctx.agents.getApproval(request.id).status, 'approved');
+});
+test('adding a route works with the keyboard alone', options, async (t) => {
+  const mock = await create({ type: 'mock', name: 'Route keys', slug: 'route-keys', method: 'GET', path: '/' });
+  const page = await open(t, `#/endpoints/${mock.id}/behavior`);
+  await page.getByRole('heading', { name: '1 route' }).waitFor();
+  await tabTo(page, 'Add route');
+  await page.keyboard.press('Enter');
+  await tabTo(page, 'DELETE');
+  await page.keyboard.press('Space');
+  await tabTo(page, 'Path');
+  await page.keyboard.press('Control+a');
+  await page.keyboard.type('/typed/:id');
+  await page.keyboard.press('Enter');
+  await page.getByRole('heading', { name: 'GET, DELETE /typed/:id' }).waitFor();
+  assert.equal((await fetch(`${app.ingestUrl}/route-keys/typed/1`, { method: 'DELETE' })).status, 200);
+});
+test('importing a document works with the keyboard alone', options, async (t) => {
+  const page = await open(t, '#/new/import');
+  await tabTo(page, 'Paste OpenAPI, Postman, HAR or a curl command');
+  await page.keyboard.insertText('openapi: 3.0.0\ninfo: { title: Typed API }\npaths:\n  /one: { get: { responses: { 200: { description: ok } } } }\n  /two: { get: { responses: { 200: { description: ok } } } }\n');
+  await tabTo(page, 'Read');
+  await page.keyboard.press('Enter');
+  await page.getByText('OpenAPI: 2 routes').waitFor();
+  await tabTo(page, /\/two/);
+  await page.keyboard.press('Space');
+  await tabTo(page, 'Create mock');
+  await page.keyboard.press('Enter');
+  await page.getByRole('heading', { name: 'Typed API' }).waitFor();
+  assert.equal((await fetch(`${app.ingestUrl}/typed-api/two`)).status, 404);
+});
+
 // Every screen, for the checks of layout, names and contrast.
 async function everyScreen() {
   const hook = await create({ type: 'inspector', name: 'Screens hook', slug: `screens-${Math.random().toString(36).slice(2, 8)}`, validate: true, provider: 'stripe', hmacSecret: 'x' });
@@ -781,9 +933,38 @@ async function everyScreen() {
 }
 async function visit(page, hash) {
   await page.goto(`${app.adminUrl}/${hash}`);
-  await page.waitForTimeout(150);
+  await page.waitForTimeout(70);
   await page.waitForFunction(() => document.querySelector('#main h1') && !document.querySelector('#main .empty[role=status]'));
 }
+
+const readingProblems = (page) => page.evaluate(() => {
+  const found = [];
+  const canvas = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+  const rgba = (css) => { canvas.clearRect(0, 0, 1, 1); canvas.fillStyle = css; canvas.fillRect(0, 0, 1, 1); const [r, g, b, a] = canvas.getImageData(0, 0, 1, 1).data; return [r, g, b, a / 255]; };
+  const over = (top, under) => [0, 1, 2].map((i) => top[i] * top[3] + under[i] * (1 - top[3]));
+  const light = ([r, g, b]) => { const [x, y, z] = [r, g, b].map((v) => { const s = v / 255; return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4; }); return 0.2126 * x + 0.7152 * y + 0.0722 * z; };
+  const ratio = (a, b) => { const [x, y] = [light(a), light(b)].sort((m, n) => n - m); return (x + 0.05) / (y + 0.05); };
+  const background = (el) => { const layers = []; for (let node = el; node; node = node.parentElement) { const color = rgba(getComputedStyle(node).backgroundColor); layers.push(color); if (color[3] === 1) break; } return layers.reverse().reduce((under, top) => over(top, under), [255, 255, 255]); };
+  const describe = (el) => `${el.tagName}.${el.className} "${(el.textContent || '').trim().slice(0, 40)}"`;
+  const modal = [...document.querySelectorAll('dialog[open]')].at(-1);
+  for (const el of (modal || document.body).querySelectorAll('*')) {
+    if (!el.checkVisibility({ visibilityProperty: true }) || el.closest('svg, :disabled, option, .sr-only')) continue;
+    const text = [...el.childNodes].some((node) => node.nodeType === 3 && node.data.trim());
+    if (text) {
+      const style = getComputedStyle(el);
+      const under = background(el);
+      const color = rgba(style.color);
+      // The editor paints its text in a layer behind a transparent field.
+      if (color[3] > 0) { const got = ratio(over(color, under), under); const large = parseFloat(style.fontSize) >= 24; if (got < (large ? 3 : 4.5)) found.push(`contrast ${got.toFixed(2)} ${describe(el)}`); }
+      if (parseFloat(style.fontSize) < 11) found.push(`too small ${describe(el)}`);
+    }
+    if (el.matches('button, a[href], [role=button], [role=switch], [role=option]') && !(el.getAttribute('aria-label') || el.textContent.trim() || (el.getAttribute('aria-labelledby') && document.getElementById(el.getAttribute('aria-labelledby'))))) found.push(`no name ${el.outerHTML.slice(0, 120)}`);
+    if (el.matches('input:not([type=hidden]), select, textarea') && !(el.getAttribute('aria-label') || (el.labels && el.labels.length))) found.push(`no label ${el.outerHTML.slice(0, 160)}`);
+  }
+  const ids = [...document.querySelectorAll('[id]')].map((el) => el.id);
+  for (const id of new Set(ids.filter((value, i) => ids.indexOf(value) !== i))) found.push(`repeated id ${id}`);
+  return found;
+});
 
 test('every control has a name and every text enough contrast, in both themes', options, async (t) => {
   const screens = await everyScreen();
@@ -791,34 +972,38 @@ test('every control has a name and every text enough contrast, in both themes', 
     const page = await open(t, '', { colorScheme });
     for (const hash of screens) {
       await visit(page, hash);
-      const problems = await page.evaluate(() => {
-        const found = [];
-        const canvas = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
-        const rgba = (css) => { canvas.clearRect(0, 0, 1, 1); canvas.fillStyle = css; canvas.fillRect(0, 0, 1, 1); const [r, g, b, a] = canvas.getImageData(0, 0, 1, 1).data; return [r, g, b, a / 255]; };
-        const over = (top, under) => [0, 1, 2].map((i) => top[i] * top[3] + under[i] * (1 - top[3]));
-        const light = ([r, g, b]) => { const [x, y, z] = [r, g, b].map((v) => { const s = v / 255; return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4; }); return 0.2126 * x + 0.7152 * y + 0.0722 * z; };
-        const ratio = (a, b) => { const [x, y] = [light(a), light(b)].sort((m, n) => n - m); return (x + 0.05) / (y + 0.05); };
-        const background = (el) => { const layers = []; for (let node = el; node; node = node.parentElement) { const color = rgba(getComputedStyle(node).backgroundColor); layers.push(color); if (color[3] === 1) break; } return layers.reverse().reduce((under, top) => over(top, under), [255, 255, 255]); };
-        const describe = (el) => `${el.tagName}.${el.className} "${(el.textContent || '').trim().slice(0, 40)}"`;
-        for (const el of document.querySelectorAll('body *')) {
-          if (!el.checkVisibility({ visibilityProperty: true }) || el.closest('svg, :disabled, option, .sr-only')) continue;
-          const text = [...el.childNodes].some((node) => node.nodeType === 3 && node.data.trim());
-          if (text) {
-            const style = getComputedStyle(el);
-            const under = background(el);
-            const color = rgba(style.color);
-            // The editor paints its text in a layer behind a transparent field.
-            if (color[3] > 0) { const got = ratio(over(color, under), under); const large = parseFloat(style.fontSize) >= 24; if (got < (large ? 3 : 4.5)) found.push(`contrast ${got.toFixed(2)} ${describe(el)}`); }
-            if (parseFloat(style.fontSize) < 11) found.push(`too small ${describe(el)}`);
-          }
-          if (el.matches('button, a[href], [role=button], [role=switch], [role=option]') && !(el.getAttribute('aria-label') || el.textContent.trim() || (el.getAttribute('aria-labelledby') && document.getElementById(el.getAttribute('aria-labelledby'))))) found.push(`no name ${el.outerHTML.slice(0, 120)}`);
-          if (el.matches('input:not([type=hidden]), select, textarea') && !(el.getAttribute('aria-label') || (el.labels && el.labels.length))) found.push(`no label ${el.outerHTML.slice(0, 160)}`);
-        }
-        const ids = [...document.querySelectorAll('[id]')].map((el) => el.id);
-        for (const id of new Set(ids.filter((value, i) => ids.indexOf(value) !== i))) found.push(`repeated id ${id}`);
-        return found;
-      });
+      const problems = await readingProblems(page);
       assert.deepEqual(problems, [], `${colorScheme} ${hash}`);
+    }
+  }));
+});
+
+test('dialogs can be read and named as well, in both themes and on a phone', options, async (t) => {
+  const screens = await everyScreen();
+  const at = (part) => screens.find((hash) => hash.includes(part));
+  const more = (page) => page.locator('.page-head').getByRole('button', { name: /^More actions for/ }).click();
+  const dialogs = [
+    [at('/traffic'), async (page) => { await more(page); await page.getByRole('menuitem', { name: 'Edit name and address' }).click(); }],
+    [at('/traffic'), async (page) => { await more(page); await page.getByRole('menuitem', { name: 'Clear history…' }).click(); }],
+    [at('/traffic'), async (page) => { await page.getByRole('button', { name: 'Send an event' }).click(); await page.locator('#se-provider').waitFor(); await page.getByText('Many, as on a bad day').click(); await page.locator('dialog .btn.primary').click(); await page.getByText('Every send, in order').click(); }],
+    [at('behavior?route='), async (page) => { await page.getByRole('button', { name: 'Add route' }).click(); }],
+    [at('behavior?route='), async (page) => { await page.getByRole('button', { name: 'Remembered values' }).click(); }],
+    [at('behavior?route='), async (page) => { await page.getByRole('button', { name: 'Add callback' }).click(); await page.getByRole('switch', { name: 'Send credentials' }).click(); await page.getByRole('switch', { name: 'Sign the body' }).click(); await page.getByText('Preview with sample values').click(); }],
+    ['#/public-access', async (page) => { await page.getByRole('button', { name: 'Turn on…' }).click(); }],
+    ['', async (page) => { await page.keyboard.press('Control+k'); await page.keyboard.type('a.b'); await page.waitForTimeout(350); }],
+    ['', async (page) => { await page.keyboard.press('?'); }],
+  ];
+  await Promise.all([['dark', 1440, 900], ['light', 1440, 900], ['dark', 390, 844]].map(async ([colorScheme, width, height]) => {
+    const page = await open(t, '', { colorScheme, width, height });
+    for (const [hash, show] of dialogs) {
+      await page.goto('about:blank');
+      await visit(page, hash);
+      await show(page);
+      await page.locator('dialog[open]').waitFor();
+      await page.waitForTimeout(250);
+      assert.deepEqual(await readingProblems(page), [], `${colorScheme} ${width} ${hash} ${show}`);
+      const wide = await page.evaluate(() => { const box = [...document.querySelectorAll('dialog[open]')].at(-1); return box.scrollWidth - box.clientWidth; });
+      assert.equal(wide, 0, `${width} ${show}`);
     }
   }));
 });

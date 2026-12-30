@@ -21,12 +21,26 @@ export const PROVIDERS = [['custom', 'Custom'], ['stripe', 'Stripe'], ['github',
 export const slugify = (text) => String(text || '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
 
 // ---------------- dashboard ----------------
+// The Pix pack, with one charge created and paid, so that every screen has something.
+async function loadSample() {
+  const done = await mutate(async () => {
+    const { created } = await api.post('/packs/pix', { workspaceId: state.workspace });
+    const pix = created.find((item) => item.slug === 'pix');
+    const call = (method, path, body) => api.post('/events/send', { endpointId: pix.id, method, path, body: body ? JSON.stringify(body) : '{}' });
+    const txid = Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join('');
+    await call('PUT', `/v2/cob/${txid}`, { calendario: { expiracao: 3600 }, valor: { original: '129.90' }, chave: 'loja@example.com' });
+    await call('POST', `/simular/pagar/${txid}`);
+    await call('GET', `/v2/cob/${txid}`);
+    return created;
+  }, { busy: 'sample', done: t('Sample data added. Everything in it can be deleted.') });
+  if (done) await Promise.all([loadEndpoints(), loadState(), loadDashboard()]);
+}
 function onboarding() {
   const { endpoints, activity } = state;
   const first = endpoints[0];
   const step = (done, title, ...content) => h('li', { class: done ? 'done' : '' }, h('div', { class: 'stack tight grow' }, h('h3', {}, title), content));
   return h('section', { class: 'card stack' },
-    h('div', {}, h('h2', {}, t('Start in three steps')), h('p', { class: 'muted small' }, t('Everything stays on this computer.'))),
+    h('div', {}, h('h2', {}, t('Start in three steps')), h('p', { class: 'muted small' }, t('Everything stays on this computer. '), !first && h('button', { type: 'button', class: 'link', disabled: state.busy.sample, onclick: loadSample }, state.busy.sample ? t('Adding…') : t('Load sample data')))),
     h('ol', { class: 'steps' },
       step(!!first, t('Create an endpoint'), !first && h('div', { class: 'grid2' },
         h('a', { class: 'choice', href: href('new', { kind: 'webhook' }) }, icon('webhook', { w: 20 }), h('span', {}, h('span', { class: 'strong' }, t('Receive webhooks')), h('br', {}), h('span', { class: 'muted small' }, t('See what a provider sends you, and forward it to your app.')))),
@@ -63,7 +77,7 @@ export function dashboard() {
       h('div', { class: 'row wrap small' }, h('span', { class: 'strong' }, plural(overview.total, '{n} request', '{n} requests')), badge(`2xx ${number(overview.statusBreakdown.ok)}`, 'success'), badge(`4xx ${number(overview.statusBreakdown.clientError)}`, 'warning'), badge(`5xx ${number(overview.statusBreakdown.serverError)}`, 'danger'))),
     activity.length > 0 && h('section', { class: 'stack tight' }, h('h2', {}, t('Latest requests')),
       h('div', { class: 'card flush' }, activity.map((item) => h('a', { key: item.id, class: 'list-row', href: href('request', { id: item.endpointId, request: item.id }, { from: 'dashboard' }) },
-        method(item.method), h('span', { class: 'grow ellipsis' }, item.event || item.path), h('span', { class: 'muted small ellipsis', style: 'max-width:28%' }, item.epName), outcome(item), status(item.status), h('span', { class: 'muted small nowrap' }, relative(item.receivedAt)))))));
+        method(item.method), h('span', { class: 'grow ellipsis' }, item.event || item.path), h('span', { class: 'muted small ellipsis wide-only', style: 'max-width:28%' }, item.epName), outcome(item), status(item.status), h('span', { class: 'muted small nowrap wide-only' }, relative(item.receivedAt)))))));
 }
 
 // ---------------- lists ----------------

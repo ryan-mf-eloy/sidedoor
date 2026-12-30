@@ -1,7 +1,7 @@
 // Autocomplete for template variables in plain inputs and code editors. It works
 // on real DOM nodes because it follows the caret of whatever field it is given.
 import { activeTemplateAt, contextualTemplateSuggestions, insertTemplateSuggestion } from '../template-assist.js';
-import { t } from '../core/i18n.js';
+import { language, t } from '../core/i18n.js';
 
 // ---- DOM builder ----
 function h(tag, props, ...children) {
@@ -216,7 +216,7 @@ function templatePanelRow(suggestion, selected, onPick) {
     onclick: (event) => { event.stopPropagation(); onPick(suggestion); },
   },
   h('span', { style: "min-width:0;flex:1;font-family:'IBM Plex Mono',monospace;font-size:12px;line-height:1.45;color:var(--code-template);overflow:hidden;text-overflow:ellipsis;white-space:nowrap" }, suggestion.token),
-  h('span', { style: 'width:42%;min-width:0;font-size:12px;line-height:1.35;color:var(--text-3);overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical' }, suggestion.description || suggestion.label || ''));
+  h('span', { style: 'width:42%;min-width:0;font-size:12px;line-height:1.35;color:var(--text-3);overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical' }, t(suggestion.description || suggestion.label || '')));
   row.addEventListener('mouseenter', () => { if (!selected) row.style.background = 'var(--surface-3)'; });
   row.addEventListener('mouseleave', () => { if (!selected) row.style.background = 'transparent'; });
   return row;
@@ -227,10 +227,8 @@ function templateDynamicHint(suggestions) {
     .map((suggestion) => suggestion && suggestion.dynamicKind)
     .filter(Boolean))];
   if (!kinds.length) return '';
-  const names = kinds.length === 1 ? kinds[0]
-    : kinds.length === 2 ? `${kinds[0]} or ${kinds[1]}`
-      : `${kinds.slice(0, -1).join(', ')}, or ${kinds.at(-1)}`;
-  return `Type after the final dot to use any ${names} that is not listed.`;
+  const names = new Intl.ListFormat(language, { type: 'disjunction' }).format(kinds);
+  return t('Type after the final dot to use any {names} that is not listed.', { names });
 }
 
 // Attaches contextual autocomplete to a native input or textarea. Catalog data

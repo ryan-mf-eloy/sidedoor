@@ -61,11 +61,11 @@ export function endpointScreen(endpoint) {
   const crumb = h('a', { class: 'sr-only', href: href(list[0]) }, list[1]);
   if (tab === 'traffic') {
     const both = endpoint.protocol === 'graphql';
-    const view = both ? state.busy.transport || 'http' : endpoint.protocol === 'http' ? 'http' : 'sessions';
+    const view = both ? state.busy.transport || 'all' : endpoint.protocol === 'http' ? 'http' : 'sessions';
     return h('div', { class: 'traffic-page' }, h('div', { class: 'page' }, crumb, head,
-      both && h('div', {}, segmented(t('Transport'), view, [['http', t('HTTP requests')], ['sessions', t('Subscriptions')]], (value) => { state.busy.transport = value; update(); })),
+      both && h('div', {}, segmented(t('Transport'), view, [['all', t('Everything')], ['sessions', plural(state.sessions.length, '{n} subscription', '{n} subscriptions')]], (value) => { state.busy.transport = value; update(); })),
       endpoint.protocol === 'http' && h('div', { key: 'url' }, urlBox(endpoint.urls.public || endpoint.urls.local, 'traffic-url', endpoint.urls.public ? t('Public') : t('Local')))),
-    view === 'http' ? traffic(endpoint) : h('div', { class: 'page', style: 'overflow:auto;padding-bottom:40px;flex:1' }, sessions(endpoint)));
+    view !== 'sessions' ? traffic(endpoint) : h('div', { class: 'page', style: 'overflow:auto;padding-bottom:40px;flex:1' }, sessions(endpoint)));
   }
   const body = { overview, behavior, deliveries, settings }[tab];
   return h('div', { class: 'page' }, crumb, head, body && endpointTabs(endpoint).some(([id]) => id === tab) ? h('div', { key: tab, class: 'stack loose' }, body(endpoint)) : empty(t('This page does not exist'), null, linkButton(t('Open the overview'), href('endpoint', { id: endpoint.id, tab: 'overview' }))));

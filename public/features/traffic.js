@@ -3,10 +3,13 @@ import { h, memo } from '../core/vdom.js';
 import * as api from '../core/api.js';
 import { bytes, clock, day, duration, language, number, plural, relative, stamp, t } from '../core/i18n.js';
 import { closeDialog, copyText, edit, form, mutate, openDialog, set, state, submit, throttle, toast, update } from '../core/store.js';
-import { go, href, loadFeed, openRequest, replaceQuery, showPreview } from '../core/data.js';
+import { go, href, loadFeed, openRequest, openSession, replaceQuery, showPreview } from '../core/data.js';
 import { button, code, confirm, copyButton, copyIcon, dialogView, empty, field, icon, input, linkButton, loading, menu, method, moreMenu, note, outcome, OUTCOME_LIST, saveBar, select, status, textarea } from '../components/base.js';
 import { sampleCurl } from './lists.js';
 import { openSendEvent } from './events.js';
+import { sessionBadge, transcript } from './realtime.js';
+import { layout, visibleLines } from '../core/window.js';
+import { parseTree, pathOf } from '../core/json-tree.js';
 
 const REASONS = {
   'no-secret-configured': 'Verification is on but no signing secret is saved.', 'missing-signature': 'The signature header is missing.', 'missing-timestamp': 'The timestamp header is missing.',
@@ -38,6 +41,7 @@ export function diagnose(request, endpoint) {
   if (kind === 'handshake') return { tone: 'info', title: t('Address confirmed with the provider'), text: '' };
   if (kind === 'tag') return { tone: 'info', title: t('Tagged: {tag}', { tag: detail }), text: '' };
   if (/^not recorded: /.test(request.note || '')) return { tone: 'warning', title: t('The answer was not kept'), text: request.note.replace(/^not recorded: /, '') };
+  if (/^fixture: /.test(request.note || '')) return { tone: 'info', title: t('Answered by the example “{name}”', { name: request.note.slice(9) }), text: '', fix: behavior };
   if (request.note === 'simulated failure') return { tone: 'info', title: t('Failed on purpose'), text: t('You ordered this failure.') };
   return null;
 }
@@ -90,41 +94,97 @@ function copyMenu(request, endpoint) {
 // ---------------- feed ----------------
 function setFilter(key, value) { state.feed.filters[key] = value; replaceQuery({ ...state.feed.filters }); state.feed.fresh = 0; update(); reload(); }
 const reload = throttle(() => loadFeed(), 200);
-function select_(id) {
-  replaceQuery({ ...state.feed.filters, selected: id });
-  showPreview(id);
-  requestAnimationFrame(() => { const row = document.getElementById(`r-${id}`); if (row) row.scrollIntoView({ block: 'nearest' }); });
+// Both kinds of GraphQL traffic are in one list: calls and connections.
+function entriesOf(endpoint) {
+  const { feed, sessions } = state;
+  if (!endpoint || endpoint.protocol !== 'graphql' || !sessions.length || Object.values(feed.filters).some(Boolean)) return feed.items;
+  if (feed.merged && feed.merged.items === feed.items && feed.merged.sessions === sessions) return feed.merged.list;
+  const oldest = feed.cursor && feed.items.length ? feed.items.at(-1).receivedAt : 0;
+  const list = [...feed.items, ...sessions.filter((item) => item.connectedAt >= oldest).map((session) => ({ id: session.id, session, receivedAt: session.connectedAt }))].sort((x, y) => y.receivedAt - x.receivedAt);
+  feed.merged = { items: feed.items, sessions, list };
+  return list;
+}
+// Heights set in styles.css.
+const heights = () => (matchMedia('(max-width: 640px)').matches ? { row: 60, header: 30 } : { row: 36, header: 30 });
+function linesOf(entries) {
+  const { feed } = state;
+  const size = heights();
+  if (!feed.layout || feed.layout.entries !== entries || feed.layout.row !== size.row) feed.layout = { entries, row: size.row, ...layout(entries, size) };
+  return feed.layout;
+}
+function scrollToEntry(entry) {
+  const list = document.getElementById('feed');
+  const line = list && linesOf(entriesOf(state.endpoint)).lines.find((item) => item.item === entry);
+  if (!line) return;
+  if (line.offset < list.scrollTop) list.scrollTop = line.offset - 30;
+  else if (line.offset + line.height > list.scrollTop + list.clientHeight) list.scrollTop = line.offset + line.height - list.clientHeight;
+}
+function select_(entry) {
+  scrollToEntry(entry);
+  if (entry.session) { Object.assign(state.feed, { previewId: entry.id, preview: null }); update(); mutate(() => openSession(entry.id)); return; }
+  replaceQuery({ ...state.feed.filters, selected: entry.id });
+  showPreview(entry.id);
 }
 function feedKeys(event) {
-  const { items, previewId } = state.feed;
-  if (!items.length || event.ctrlKey || event.metaKey || event.altKey) return;
-  const at = items.findIndex((item) => item.id === previewId);
-  const to = { ArrowDown: at + 1, j: at + 1, ArrowUp: at - 1, k: at - 1, Home: 0, End: items.length - 1 }[event.key];
-  if (to !== undefined) { event.preventDefault(); select_(items[Math.max(0, Math.min(items.length - 1, to))].id); }
-  else if ((event.key === 'Enter' || event.key === 'o') && at >= 0) { event.preventDefault(); go('request', { id: state.feed.endpointId, request: previewId }); }
-  else if (event.key === 'x' && at >= 0) mark(previewId);
+  const { previewId } = state.feed;
+  const entries = entriesOf(state.endpoint);
+  if (!entries.length || event.ctrlKey || event.metaKey || event.altKey) return;
+  const at = entries.findIndex((item) => item.id === previewId);
+  const page = Math.max(1, Math.floor(event.currentTarget.clientHeight / heights().row) - 1);
+  const to = { ArrowDown: at + 1, j: at + 1, ArrowUp: at - 1, k: at - 1, PageDown: at + page, PageUp: at - page, Home: 0, End: entries.length - 1 }[event.key];
+  if (to !== undefined) { event.preventDefault(); select_(entries[Math.max(0, Math.min(entries.length - 1, to))]); return; }
+  if (at < 0 || entries[at].session) return;
+  if (event.key === 'Enter' || event.key === 'o') { event.preventDefault(); go('request', { id: state.feed.endpointId, request: previewId }); }
+  else if (event.key === 'x') mark(previewId);
 }
-function mark(id) {
-  const chosen = state.selection.includes(id) ? state.selection.filter((item) => item !== id) : [...state.selection, id].slice(-2);
-  set({ selection: chosen });
+let lastMarked = null;
+function mark(id, { range = false } = {}) {
+  const { selection } = state;
+  const ids = state.feed.items.map((item) => item.id);
+  const [from, to] = [ids.indexOf(lastMarked), ids.indexOf(id)].sort((x, y) => x - y);
+  if (range && from >= 0) set({ selection: [...new Set([...selection, ...ids.slice(from, to + 1)])] });
+  else set({ selection: selection.includes(id) ? selection.filter((item) => item !== id) : [...selection, id] });
+  lastMarked = id;
 }
-function feedRow(request) {
-  const selected = state.feed.previewId === request.id;
-  const chosen = state.selection.includes(request.id);
-  return memo(request.id, [request, selected, chosen, language], () => h('div', { id: `r-${request.id}`, class: 'feed-row', role: 'option', 'aria-selected': String(selected), onclick: () => select_(request.id), ondblclick: () => go('request', { id: request.endpointId, request: request.id }) },
-    h('span', { class: 'time mono muted' }, clock(request.receivedAt)), method(request.method),
-    h('span', { class: 'ellipsis' }, request.pinned && [icon('pin', { w: 12 }), ' '], chosen && h('span', { class: 't-info' }, '✓ '), request.event || request.path),
-    status(request.status), h('span', { class: 'outcome ellipsis' }, outcome(request)), h('span', { class: 'size mono muted' }, bytes(request.size))));
+function deleteSelection(endpoint) {
+  const ids = state.selection;
+  confirm({ title: plural(ids.length, 'Delete {n} request?', 'Delete {n} requests?'), text: t('This cannot be undone.'), action: t('Delete'), danger: true, run: async () => {
+    const done = await mutate(async () => { for (let i = 0; i < ids.length; i += 1000) await api.post(`/endpoints/${endpoint.id}/requests/delete`, { ids: ids.slice(i, i + 1000) }); }, { done: plural(ids.length, '{n} request deleted', '{n} requests deleted') });
+    if (!done) return;
+    state.selection = [];
+    if (ids.includes(state.feed.previewId)) Object.assign(state.feed, { preview: null, previewId: null });
+    await loadFeed();
+  } });
 }
-function feedRows(items) {
-  const rows = [];
-  let last = '';
-  for (const item of items) {
-    const label = day(item.receivedAt);
-    if (label !== last) { rows.push(h('div', { key: `d-${label}`, class: 'feed-day', role: 'presentation' }, label)); last = label; }
-    rows.push(feedRow(item));
+function feedRow(entry, position, total) {
+  const selected = state.feed.previewId === entry.id;
+  const chosen = state.selection.includes(entry.id);
+  const common = { id: `r-${entry.id}`, class: 'feed-row', role: 'option', 'aria-selected': String(selected), 'aria-posinset': position, 'aria-setsize': total };
+  if (entry.session) {
+    const { session } = entry;
+    return memo(entry.id, [session, session.messageCount, selected, position, total, language], () => h('div', { ...common, onclick: () => select_(entry) }, h('span', {}), h('span', { class: 'time mono muted' }, clock(entry.receivedAt)), h('span', { class: 'mono strong t-purple' }, 'WS'), h('span', { class: 'ellipsis' }, t('Subscriptions'), ' · ', plural(session.messageCount, '{n} message', '{n} messages')), h('span', {}), h('span', { class: 'outcome' }, sessionBadge(session)), h('span', { class: 'size' })));
   }
-  return rows;
+  return memo(entry.id, [entry, selected, chosen, position, total, language], () => h('div', { ...common, 'aria-checked': String(chosen), onclick: (event) => (event.shiftKey || event.ctrlKey || event.metaKey ? mark(entry.id, { range: event.shiftKey }) : select_(entry)), ondblclick: () => go('request', { id: entry.endpointId, request: entry.id }) },
+    h('span', { class: 'tick', title: t('Select'), onclick: (event) => { event.stopPropagation(); mark(entry.id, { range: event.shiftKey }); } }, chosen && icon('check', { w: 11 })),
+    h('span', { class: 'time mono muted' }, clock(entry.receivedAt)), method(entry.method),
+    h('span', { class: 'ellipsis' }, entry.pinned && [icon('pin', { w: 12 }), ' '], entry.event || entry.path),
+    status(entry.status), h('span', { class: 'outcome ellipsis' }, outcome(entry)), h('span', { class: 'size mono muted' }, bytes(entry.size))));
+}
+function feedRows(entries) {
+  const { feed } = state;
+  const all = linesOf(entries);
+  const { shown, before, after } = visibleLines(all, feed.top || 0, feed.viewport || 900);
+  const first = entries.indexOf((shown.find((line) => line.item) || {}).item);
+  let position = first;
+  return [h('div', { key: 'before', style: `height:${before}px` }), shown.map((line) => (line.item ? feedRow(line.item, ++position, entries.length) : h('div', { key: `d-${line.day}`, class: 'feed-day', role: 'presentation' }, day(line.day)))), h('div', { key: 'after', style: `height:${after}px` })];
+}
+const watchSize = (el) => { const measure = () => { state.feed.viewport = el.clientHeight; update(); }; measure(); el._watch = new ResizeObserver(measure); el._watch.observe(el); };
+function onScroll(event) {
+  const { feed } = state;
+  const { scrollTop, scrollHeight, clientHeight } = event.currentTarget;
+  feed.scrolled = scrollTop > 60;
+  if (Math.abs(scrollTop - (feed.top || 0)) > 100 || scrollTop < 100) { feed.top = scrollTop; update(); }
+  if (feed.cursor && !feed.loading && scrollHeight - scrollTop - clientHeight < 300) loadFeed({ more: true });
 }
 // Searches kept under a name, for one endpoint or for all.
 function savedSearches(endpoint, filtered) {
@@ -148,6 +208,7 @@ export function traffic(endpoint) {
   const { feed } = state;
   const filtered = Object.values(feed.filters).some(Boolean);
   const [a, b] = state.selection;
+  const entries = entriesOf(endpoint);
   const clearFilters = () => { for (const key of Object.keys(feed.filters)) feed.filters[key] = ''; replaceQuery({}); loadFeed(); };
   return [
     h('div', { class: 'filters', key: 'filters', role: 'search' },
@@ -157,17 +218,20 @@ export function traffic(endpoint) {
       select(feed.filters.status, [['', t('Any status')], '2xx', '3xx', '4xx', '5xx'], (v) => setFilter('status', v), { 'aria-label': t('Status') })(),
       h('span', { class: 'small muted nowrap', role: 'status' }, t('{shown} of {total}', { shown: number(feed.items.length), total: number(feed.total) })),
       h('span', { class: 'grow' }), savedSearches(endpoint, filtered),
-      state.selection.length > 0 && button(b ? t('Compare the two') : t('Choose one more to compare'), () => go('compare', { id: endpoint.id, a, b }), { small: true, icon: 'compare', disabled: !b }),
-      state.selection.length > 0 && button('', () => set({ selection: [] }), { small: true, kind: 'ghost', icon: 'x', label: t('Cancel comparison') }),
+      state.selection.length > 0 && [
+        h('span', { class: 'small strong', role: 'status' }, plural(state.selection.length, '{n} selected', '{n} selected')),
+        button(t('Compare'), () => go('compare', { id: endpoint.id, a, b }), { small: true, icon: 'compare', disabled: state.selection.length !== 2, title: t('Select two requests to compare them') }),
+        button(t('Delete…'), () => deleteSelection(endpoint), { small: true, kind: 'danger', icon: 'trash' }),
+        button('', () => set({ selection: [] }), { small: true, kind: 'ghost', icon: 'x', label: t('Clear the selection') })],
       button(feed.paused ? t('Resume') : t('Pause'), () => { feed.paused = !feed.paused; if (!feed.paused) loadFeed(); update(); }, { small: true, icon: feed.paused ? 'play' : 'pause' })),
     h('div', { class: `traffic ${feed.previewId ? 'open' : ''}`, key: 'traffic' },
       h('div', { class: 'feed-panel' },
-        h('div', { class: 'feed-row feed-head', 'aria-hidden': 'true' }, h('span', {}, t('Time')), h('span', {}, t('Method')), h('span', {}, t('Event')), h('span', {}, t('Status')), h('span', {}, t('Result')), h('span', { class: 'size' }, t('Size'))),
-        feed.fresh > 0 && button(plural(feed.fresh, '{n} new request', '{n} new requests'), () => { feed.paused = false; feed.scrolled = false; const list = document.getElementById('feed'); if (list) list.scrollTop = 0; loadFeed(); }, { small: true, kind: 'primary fresh', icon: 'up' }),
-        h('div', { id: 'feed', class: 'feed', role: 'listbox', tabindex: '0', 'aria-label': t('Captured requests'), 'aria-activedescendant': feed.previewId ? `r-${feed.previewId}` : undefined, onkeydown: feedKeys, onscroll: (event) => { feed.scrolled = event.currentTarget.scrollTop > 60; } },
-          feedRows(feed.items),
+        h('div', { class: 'feed-row feed-head', 'aria-hidden': 'true' }, h('span', {}), h('span', { class: 'time' }, t('Time')), h('span', {}, t('Method')), h('span', {}, t('Event')), h('span', {}, t('Status')), h('span', {}, t('Result')), h('span', { class: 'size' }, t('Size'))),
+        feed.fresh > 0 && button(plural(feed.fresh, '{n} new request', '{n} new requests'), () => { feed.paused = false; feed.scrolled = false; feed.top = 0; const list = document.getElementById('feed'); if (list) list.scrollTop = 0; loadFeed(); }, { small: true, kind: 'primary fresh', icon: 'up' }),
+        h('div', { id: 'feed', class: 'feed', role: 'listbox', tabindex: '0', 'aria-label': t('Captured requests'), 'aria-activedescendant': feed.previewId ? `r-${feed.previewId}` : undefined, 'aria-multiselectable': 'true', onkeydown: feedKeys, onscroll: onScroll, mount: watchSize, unmount: (el) => el._watch.disconnect() },
+          entries.length > 0 && feedRows(entries),
           feed.cursor && h('div', { key: 'more', style: 'padding:14px;text-align:center' }, button(feed.loading ? t('Loading…') : t('Load older requests'), () => loadFeed({ more: true }), { small: true, disabled: feed.loading })),
-          !feed.items.length && h('div', { key: 'empty' }, feed.loading ? loading() : feed.error ? empty(t('The requests could not be loaded'), feed.error, button(t('Try again'), () => loadFeed())) : filtered
+          !entries.length && h('div', { key: 'empty' }, feed.loading ? loading() : feed.error ? empty(t('The requests could not be loaded'), feed.error, button(t('Try again'), () => loadFeed())) : filtered
             ? empty(t('No request matches these filters'), null, button(t('Clear filters'), clearFilters))
             : h('div', { class: 'empty' }, h('div', { class: 'strong' }, t('Waiting for the first request')), h('p', { class: 'small' }, t('Send one from a terminal, or point the provider at the address above.')), h('div', { style: 'text-align:left;width:min(560px,100%)' }, code(sampleCurl(endpoint), { language: 'shell', id: 'sample' })), h('div', { class: 'row wrap' }, copyButton(() => sampleCurl(endpoint), 'sample', { label: t('Copy command'), small: false }), endpoint.protocol === 'http' && button(t('Send a test request'), () => openSendEvent(endpoint), { kind: 'primary', icon: 'play' })))))),
       preview(endpoint)),
@@ -175,6 +239,7 @@ export function traffic(endpoint) {
 }
 function preview(endpoint) {
   const { preview: request, previewId } = state.feed;
+  if (!request && state.session && state.session.id === previewId) return h('section', { class: 'preview', 'aria-label': t('Selected request') }, button(t('Back to the list'), () => { state.feed.previewId = null; update(); }, { small: true, kind: 'ghost back', icon: 'chevLeft' }), transcript(state.session, endpoint));
   if (!request) return h('section', { class: 'preview', 'aria-label': t('Selected request') }, previewId ? loading() : h('p', { class: 'muted small' }, t('Select a request to see it here. Use the arrow keys to move and Enter to open.')));
   return h('section', { class: 'preview', 'aria-label': t('Selected request') },
     button(t('Back to the list'), () => { Object.assign(state.feed, { preview: null, previewId: null }); replaceQuery({ ...state.feed.filters }); update(); }, { small: true, kind: 'ghost back', icon: 'chevLeft' }),
@@ -184,7 +249,7 @@ function preview(endpoint) {
 }
 function requestMenu(request, endpoint) {
   return moreMenu(`req-${request.id}`, t('More actions'), [
-    { label: state.selection.includes(request.id) ? t('Remove from comparison') : t('Choose for comparison'), icon: 'compare', run: () => mark(request.id) },
+    { label: state.selection.includes(request.id) ? t('Unselect') : t('Select'), icon: 'check', run: () => mark(request.id) },
     { label: request.pinned ? t('Unpin') : t('Pin: never clean up'), icon: 'pin', run: async () => { const fresh = await mutate(() => api.patch(`/requests/${request.id}`, { pinned: !request.pinned })); if (!fresh) return; state.feed.items = state.feed.items.map((item) => (item.id === fresh.id ? { ...item, pinned: fresh.pinned } : item)); if (state.feed.previewId === fresh.id) state.feed.preview = fresh; if (state.request && state.request.id === fresh.id) state.request = fresh; update(); } },
     { label: t('Download'), icon: 'download', run: () => mutate(() => api.download(`/requests/${request.id}/export`, 'request.json')) },
     null,
@@ -208,6 +273,32 @@ function operationOf(request) {
   if (request.outcome !== 'graphql' || !request.body) return null;
   try { const { query, variables, operationName } = JSON.parse(request.body); return typeof query === 'string' ? { query, variables, operationName } : null; } catch { return null; }
 }
+// Large bodies are read once and shown folded; nodes open as they are needed.
+const TREE_LIMIT = 4_000_000;
+let lastTree = { text: null, tree: null };
+function treeOf(text) {
+  if (!text || text.length > TREE_LIMIT || !/^\s*[[{]/.test(text)) return null;
+  if (lastTree.text !== text) lastTree = { text, tree: parseTree(text), open: new Map(), more: new Map() };
+  return lastTree.tree;
+}
+const TOKEN_KIND = (text) => (text[0] === '"' ? 'string' : /^[-\d]/.test(text) ? 'number' : 'word');
+function treeView(root, id) {
+  const { open, more } = lastTree;
+  const branch = (node, steps, depth) => {
+    const limit = more.get(node) || 100;
+    return h('ul', {}, node.items.slice(0, limit).map((item, i) => line(item, i, [...steps, item.key === null ? i : item.key], depth, node.kind)),
+      node.items.length > limit && h('li', {}, h('button', { type: 'button', class: 'link', onclick: () => { more.set(node, limit + 500); update(); } }, t('Show more ({n} left)', { n: number(node.items.length - limit) }))));
+  };
+  const line = ({ key, node }, i, steps, depth) => {
+    const name = h('button', { type: 'button', class: 'key', title: t('Copy path'), onclick: () => copyText(pathOf(steps), 'path').then(() => toast(t('Copied: {text}', { text: pathOf(steps) }))) }, key === null ? String(i) : key);
+    if (!node.items) return h('li', { key: i }, h('span', { class: 'fold' }), name, h('span', { class: TOKEN_KIND(node.text) }, node.text.length > 2000 ? `${node.text.slice(0, 2000)}…` : node.text));
+    const isOpen = open.has(node) ? open.get(node) : depth < 2 && node.items.length <= 100;
+    const [left, right] = node.kind === '{' ? ['{', '}'] : ['[', ']'];
+    return h('li', { key: i }, node.items.length ? h('button', { type: 'button', class: 'fold', 'aria-expanded': String(isOpen), 'aria-label': isOpen ? t('Fold {name}', { name: key || i }) : t('Unfold {name}', { name: key || i }), onclick: () => { open.set(node, !isOpen); update(); } }, isOpen ? '▾' : '▸') : h('span', { class: 'fold' }), name,
+      h('span', { class: 'muted' }, node.items.length ? `${left}${isOpen ? '' : `…${right}`} ${number(node.items.length)}` : `${left}${right}`), isOpen && node.items.length > 0 && branch(node, steps, depth + 1));
+  };
+  return h('div', { key: `tree-${id}`, class: 'tree', tabindex: '0', role: 'group', 'aria-label': t('Tree') }, branch(root, [], 0));
+}
 function bodyView(request, id) {
   const operation = operationOf(request);
   if (operation && !state.busy[`json-${id}`]) return h('div', { class: 'stack tight' },
@@ -215,16 +306,17 @@ function bodyView(request, id) {
     code(operation.query, { language: 'graphql', id: `op-${id}` }), operation.variables && Object.keys(operation.variables).length > 0 && [h('h3', {}, t('Variables')), code(JSON.stringify(operation.variables), { language: 'json', id: `vars-${id}` })],
     id === 'preview' && request.responseBody && [h('h3', {}, t('Response')), code(request.responseBody, { id: `resp-${id}`, short: true })]);
   const isForm = /x-www-form-urlencoded/i.test(request.contentType || '');
-  const mode = state.busy[`mode-${id}`] || (isForm ? 'form' : 'formatted');
+  const tree = treeOf(request.body);
+  const mode = state.busy[`mode-${id}`] || (isForm ? 'form' : tree && request.body.length > 50_000 ? 'tree' : 'formatted');
   const choose = (value) => () => { state.busy[`mode-${id}`] = value; update(); };
   if (request.body == null && request.bodyBase64) return note('', h('div', { class: 'strong' }, t('Binary body, {size}', { size: bytes(request.size) })), h('div', { style: 'margin-top:8px' }, button(t('Download the original'), () => mutate(() => api.download(`/requests/${request.id}/body`, 'body.bin')), { small: true, icon: 'download' })));
   if (!request.body) return h('p', { class: 'muted small' }, request.outcome === 'rate_limited' ? t('The body was not stored.') : t('No body.'));
   const large = /\d{17,}/.test(request.body.slice(0, 50_000));
   return h('div', { class: 'stack tight' },
-    h('div', { class: 'row wrap' }, h('h3', { class: 'grow' }, t('Body')), h('div', { class: 'segmented', role: 'group', 'aria-label': t('View') }, [isForm && ['form', t('Form')], ['formatted', t('Formatted')], ['raw', t('Raw')]].filter(Boolean).map(([value, label]) => h('button', { key: value, type: 'button', 'aria-pressed': String(mode === value), onclick: choose(value) }, label))), copyButton(request.body, `body-${id}`)),
+    h('div', { class: 'row wrap' }, h('h3', { class: 'grow' }, t('Body')), h('div', { class: 'segmented', role: 'group', 'aria-label': t('View') }, [isForm && ['form', t('Form')], ['formatted', t('Formatted')], tree && ['tree', t('Tree')], ['raw', t('Raw')]].filter(Boolean).map(([value, label]) => h('button', { key: value, type: 'button', 'aria-pressed': String(mode === value), onclick: choose(value) }, label))), copyButton(request.body, `body-${id}`)),
     request.bodyBase64 && h('p', { class: 'small muted' }, t('Decompressed for reading. '), h('button', { class: 'link', type: 'button', onclick: () => mutate(() => api.download(`/requests/${request.id}/body`, 'body.bin')) }, t('Download the original'))),
-    large && mode === 'formatted' && h('p', { class: 'small muted' }, t('Numbers are shown exactly as received. JavaScript would round the long ones.')),
-    mode === 'form' ? fields(formEntries(request.body), `form-${id}`) : code(request.body, { id: `body-${id}`, raw: mode === 'raw' }));
+    large && mode !== 'raw' && h('p', { class: 'small muted' }, t('Numbers are shown exactly as received. JavaScript would round the long ones.')),
+    mode === 'form' ? fields(formEntries(request.body), `form-${id}`) : mode === 'tree' && tree ? treeView(tree, request.id) : code(request.body, { id: `body-${id}`, raw: mode === 'raw' }));
 }
 function headerEntries(request) { return request.rawHeaders || Object.entries(request.headers || {}); }
 function responseView(request) {

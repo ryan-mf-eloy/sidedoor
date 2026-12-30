@@ -136,7 +136,7 @@ function signIn() {
     await start();
     if (state.signIn) { state.signIn.failed = true; update(); }
   };
-  return h('main', { class: 'page narrow', style: 'padding-top:14vh' }, h('form', { class: 'card stack', onsubmit: send }, h('h1', {}, t('Sign in to Sidedoor')), h('p', { class: 'muted' }, t('This Sidedoor asks for the admin token. It is the value of ADMIN_TOKEN on the computer where it runs.')),
+  return h('main', { class: 'page narrow', style: 'padding-top:14vh' }, h('form', { class: 'card stack', onsubmit: send }, h('h1', {}, t('Sign in to Sidedoor')), h('p', { class: 'muted' }, t('This Sidedoor asks for the admin token. It is the value of SIDEDOOR_ADMIN_TOKEN on the computer where it runs.')),
     h('div', { class: 'field' }, h('label', { for: 'token' }, t('Admin token')), input(state.signIn.value, (v) => { state.signIn.value = v; }, { type: 'password', autocomplete: 'current-password', mount: (el) => el.focus() })({ id: 'token', 'aria-invalid': state.signIn.failed ? 'true' : undefined })), state.signIn.failed && h('div', { class: 'error', role: 'alert' }, t('This token was not accepted.')), h('div', {}, h('button', { type: 'submit', class: 'btn primary', disabled: state.signIn.busy }, t('Sign in')))));
 }
 

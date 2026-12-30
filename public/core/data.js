@@ -5,7 +5,7 @@ import { emptyFeed, forgetForms, set, state, throttle, toast, update, describe }
 import { t } from './i18n.js';
 
 const FEED_PAGE = 50;
-const FEED_LIMIT = 300; // rows kept while requests stream in
+const FEED_LIMIT = 5000; // summaries kept in memory while requests stream in
 const query = (values) => new URLSearchParams(Object.entries(values).filter(([, v]) => v != null && v !== '')).toString();
 
 // ---------------- app-wide ----------------

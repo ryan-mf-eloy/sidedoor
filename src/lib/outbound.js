@@ -97,7 +97,9 @@ export function buildOutboundEventRequest(event, context, now = Date.now()) {
 function safeError(error, timedOut, unsafeUrl = '', safeUrl = '') {
   if (timedOut) return 'Request timed out';
   if (error && error.name === 'AbortError') return 'Request aborted';
-  let message = String(error && error.message || error || 'Request failed');
+  // fetch only says "fetch failed"; the reason is one level down.
+  const cause = error && error.cause;
+  let message = String(cause && (cause.code || cause.message) || error && error.message || error || 'Request failed');
   if (unsafeUrl) message = message.split(unsafeUrl).join(safeUrl || '[redacted URL]');
   return message.slice(0, 1_000);
 }

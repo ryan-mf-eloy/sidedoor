@@ -29,7 +29,8 @@ export function sessions(endpoint) {
       chosen ? transcript(chosen, endpoint) : h('p', { class: 'muted small' }, t('Select a session to read its messages.'))),
   ];
 }
-function transcript(session, endpoint) {
+export const sessionBadge = (session) => { const [label, tone] = SESSION[session.state] || [session.state, '']; return badge(t(label), tone); };
+export function transcript(session, endpoint) {
   const messages = session.messages || [];
   const shown = messages.slice(-300);
   return h('div', { class: 'stack tight' },
