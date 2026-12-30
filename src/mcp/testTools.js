@@ -3,19 +3,19 @@
 import YAML from 'yaml';
 import { bool, int, list, nullable, obj, oneOf, str, text } from '../lib/schema.js';
 import { ApiError } from '../api/router.js';
-import { crosses, isLocal, reaches } from '../api/reach.js';
-import { allSteps, normalize, shortTest } from '../tests/definition.js';
+import { crosses } from '../api/reach.js';
+import { normalize, shortTest } from '../tests/definition.js';
 import { planTests } from '../tests/importers.js';
 import { ImportError } from '../lib/importers.js';
 import { MASK } from '../lib/secrets.js';
-import { hideCredentials } from '../tests/credentials.js';
+import { fillGaps, hasCredentials, hideCredentials } from '../tests/credentials.js';
+import { UNKNOWN, outlook, placesIn } from '../tests/outlook.js';
 
 const READ = { readOnlyHint: true, destructiveHint: false, openWorldHint: false };
 const WRITE = { readOnlyHint: false, destructiveHint: false, openWorldHint: false };
 const OUTSIDE = { readOnlyHint: false, destructiveHint: true, openWorldHint: true };
 const DESTROY = { readOnlyHint: false, destructiveHint: true, openWorldHint: false };
 const WAIT_MS = 50_000;
-const UNKNOWN = 'an address that is only known during the run';
 const names = (description) => list(str({ maxLength: 200 }), { maxItems: 200, description });
 
 const SYNTAX = `A test is { name, suite, tags, variables: {…}, data: [rows], timeout: "1m", retries, steps: […], cleanup: […] }. Steps:
@@ -26,10 +26,9 @@ const SYNTAX = `A test is { name, suite, tags, variables: {…}, data: [rows], t
 { wait: "2s" }, { set: { a: 1 } }, { check: [{ "variable.a": 1 }] }, { websocket: "<slug or ws address>", messages: [{ send, expect }] }, { test: "<other test>" }, { group: [steps], each: [list], parallel }
 checks is a list such as [{ status: 201 }, { "body.id": { exists: true } }, { "body.total": { ">": 10 } }, { "header.content-type": { contains: "json" } }, { time: { "<": 500 } }, { body: { matches: {…} } }]. Every step takes name, when, delay, continueOnFailure. {{sidegate}} is the address of the mocks; {{uuid}}, {{now}} and {{fake.email}} make values.`;
 
-// A credential written into a test instead of a variable is not shown.
-const IN_ADDRESS = /([?&][\w.-]{0,40}(?:token|api[-_]?key|secret|signature|password)[\w.-]{0,40}=)(?!\{\{)[^&#\s"']+/gi;
-// A test in the short way of writing, as an agent may see it.
-export const forAgent = (short) => JSON.parse(JSON.stringify(hideCredentials(short, () => MASK, { data: true })).replace(IN_ADDRESS, `$1${MASK}`));
+// A test in the short way of writing, as an agent may see it: credentials that are
+// written into it are not shown.
+export const forAgent = (short) => hideCredentials(short, () => MASK, { numbers: true });
 const sourceOf = (test) => YAML.stringify(forAgent(shortTest(test)), { lineWidth: 0 });
 
 function environmentOf(api, workspaceId, name) {
@@ -39,63 +38,9 @@ function environmentOf(api, workspaceId, name) {
   return env;
 }
 
-const WORDS = /[A-Za-z_][\w-]*/g;
-// Every word used in a template, anywhere in a value.
-const inside = (value) => (typeof value === 'string' ? [...value.matchAll(/\{\{([^{}]*)\}\}/g)].flatMap(([, expression]) => expression.match(WORDS) || []) : value && typeof value === 'object' ? Object.entries(value).flatMap(([key, item]) => [...inside(key), ...inside(item)]) : []);
-
-// Everything a set of tests would call, as far as it can be known beforehand, and
-// the secrets it would use, for the person to see. What turns out differently is
-// stopped during the run (tests/service.js), so nothing depends on this being complete.
-export function outlook(api, workspaceId, definitions, env, given = {}) {
-  const places = new Set();
-  const used = new Set();
-  const unset = new Set();
-  const items = env ? env.variables : [];
-  const secrets = new Set(items.filter((item) => item.secret).map((item) => item.name));
-  const base = Object.fromEntries(items.map((item) => [item.name, item.value]));
-  let budget = 2000;
-  const look = (definition, outer, stack) => {
-    if (stack.includes(definition.name) || budget-- <= 0) return;
-    const steps = [...allSteps(definition)];
-    // A variable that is made from a secret is one too.
-    const from = new Map([...items.filter((item) => !item.secret).map((item) => [item.name, item.value]), ...Object.entries(outer), ...Object.entries(definition.variables), ...(definition.data || []).slice(0, 200).flatMap((row) => Object.entries(row)), ...Object.entries(given)].map(([name, value]) => [name, inside(value)]));
-    const reach = (name, seen = new Set()) => { if (secrets.has(name)) { used.add(name); return; } if (seen.has(name)) return; seen.add(name); for (const next of from.get(name) || []) reach(next, seen); };
-    for (const name of inside({ steps: definition.steps, cleanup: definition.cleanup })) reach(name);
-    for (const step of steps) for (const item of [...(step.checks || []), ...(step.save || []), ...(step.when ? [step.when] : [])]) if (item.on === 'variable') for (const name of String(item.path).match(WORDS) || []) reach(name);
-
-    // Whatever is saved on the way could be anything.
-    const later = new Set(['item', 'index', 'number']);
-    for (const step of steps) { for (const item of step.save || []) later.add(item.name); if (step.type === 'set') for (const name of Object.keys(step.values || {})) later.add(name); if (step.as) later.add(step.as); if (step.type === 'test') later.add('*'); }
-    for (const row of (definition.data && definition.data.length ? definition.data.slice(0, 200) : [{}])) {
-      const known = { ...outer, ...definition.variables, ...row, ...given };
-      const fixed = (name) => !later.has(name) && (!later.has('*') || Object.hasOwn(given, name)) && Object.hasOwn(known, name) && typeof known[name] !== 'object';
-      const fill = (value, depth = 0) => String(value).replace(/\{\{\s*([A-Za-z_][\w-]*)\s*\}\}/g, (all, name) => (fixed(name) && depth < 5 ? fill(known[name], depth + 1) : all));
-      const own = `http://127.0.0.1:${api.ctx.ingestPort}`;
-      const add = (address) => {
-        let url = fill(address).trim().replace(/^\{\{\s*sidegate\s*\}\}/, own);
-        if (url.startsWith('/') && known.baseUrl) url = fill(known.baseUrl).replace(/\/$/, '') + url;
-        url = url.replace(/^ws/i, 'http');
-        if (!/^https?:\/\/[^/{}?#]+([/?#]|$)/i.test(url)) {
-          const [, name] = /^[^/]*(?:\/\/)?[^/]*?\{\{\s*([A-Za-z_][\w-]*)\s*\}\}/.exec(url) || [];
-          if (name && !later.has(name) && !later.has('*') && !Object.hasOwn(known, name)) unset.add(name); else places.add(UNKNOWN);
-          return;
-        }
-        for (const place of reaches(url, api)) places.add(place);
-      };
-      const slug = (value) => { const wanted = fill(value).trim(); return /^(https?|wss?):|\{\{/i.test(wanted) ? wanted : `${own}/${(api.ctx.store.db.prepare('SELECT slug FROM endpoints WHERE workspace_id=? AND (slug=? OR id=? OR name=? COLLATE NOCASE)').get(workspaceId, wanted, wanted, wanted) || { slug: wanted }).slug}`; };
-      for (const step of steps) {
-        if (step.enabled === false) continue;
-        if (step.type === 'request') add(step.url);
-        if (step.type === 'event') add(slug(step.to));
-        if (step.type === 'websocket') add(slug(step.url));
-        if (step.type === 'test') { const other = /\{\{/.test(step.test) ? null : api.ctx.tests.store.get(step.test) || api.ctx.tests.store.byName(workspaceId, step.test); if (other && other.workspaceId === workspaceId) look(other, { ...known, ...step.values }, [...stack, definition.name]); else places.add(UNKNOWN); }
-      }
-    }
-  };
-  for (const definition of definitions) look(definition, base, []);
-  return { places: [...places], secrets: [...used], unset: [...unset] };
-}
 const allowed = (places) => (places.includes(UNKNOWN) ? ['*'] : places);
+// What later runs of something an agent saves may do: what the person is asked now.
+const limitsOf = ({ places, secrets }) => ({ places: allowed(places), secrets });
 
 function chosen(api, args) {
   const workspaceId = api.workspace(args.workspaceId);
@@ -110,9 +55,17 @@ function checked(input) {
   return value;
 }
 // Agents hand over secrets as variables of an environment, not inside a test.
-const literalSecret = (definition) => sourceOf(definition).includes(MASK);
-const need = ({ places, secrets }) => [...(places.length ? ['external'] : []), ...(secrets.length ? ['secrets:write'] : [])];
-const effectsOf = ({ places, secrets }) => [...(places.length ? ['Leaves this machine'] : []), ...(secrets.length ? [`Uses the stored ${secrets.length === 1 ? 'secret' : 'secrets'} ${secrets.join(', ')}`] : [])];
+const literalSecret = (definition) => hasCredentials(shortTest(definition));
+const need = ({ places, secrets, written }) => [...(places.length ? ['external'] : []), ...(secrets.length || written ? ['secrets:write'] : [])];
+const effectsOf = ({ places, secrets, written }) => [...(places.length ? ['Leaves this machine'] : []), ...(secrets.length ? [`Uses the stored ${secrets.length === 1 ? 'secret' : 'secrets'} ${secrets.join(', ')}`] : []), ...(written ? ['Uses credentials that are written into the tests, with values the agent chose'] : [])];
+// Everything a run would do that is for the person to decide.
+function runOutlook(api, args) {
+  const { workspaceId, definitions } = chosen(api, args);
+  const env = environmentOf(api, workspaceId, args.environment);
+  // Credentials inside a test of the person go where its variables say.
+  const written = (Object.keys(args.variables || {}).length > 0 || !!(env && env.limits)) && definitions.some((test) => test.id && !test.limits && literalSecret(test));
+  return { workspaceId, definitions, env, ...outlook(api, workspaceId, definitions, env, args.variables), written };
+}
 
 const failures = (steps, out = []) => {
   for (const step of steps || []) {
@@ -154,9 +107,9 @@ export const testTools = [
     needsFor: (args, api) => { const found = savedOutlook(args, api); return found ? need(found) : []; },
     guard(args, api) {
       const found = savedOutlook(args, api);
-      if (!found || (!found.places.length && !found.secrets.length)) return null;
-      const does = [found.places.length && `sends to ${found.places.join(', ')}`, found.secrets.length && `uses ${found.secrets.join(', ')}`].filter(Boolean).join(' and ');
-      return { title: `Save a test that ${does}`, summary: `“${found.definition.name}” ${does} whenever it runs`, effects: ['Nothing is sent now', ...(found.everyMinutes ? ['It runs by itself, on the schedule you gave it'] : [])], destination: found.places.join(', ') || null, state: found.definition, always: crosses(found.places) };
+      if (!found || (!found.places.length && !found.secrets.length && !found.written)) return null;
+      const does = [found.places.length && `sends to ${found.places.join(', ')}`, found.secrets.length && `uses ${found.secrets.join(', ')}`, found.written && 'uses the credentials that are written into it'].filter(Boolean).join(' and ');
+      return { title: `Save a test that ${does}`, summary: `“${found.definition.name}” ${does} whenever it runs`, effects: ['Nothing is sent now', ...(found.everyMinutes ? ['It runs by itself, on the schedule you gave it'] : [])], destination: found.places.join(', ') || null, state: [found.definition, found.places, found.secrets], always: crosses(found.places) };
     },
     async run({ workspaceId, testId, test, checkOnly, fromRequestIds }, api) {
       if (fromRequestIds) {
@@ -168,7 +121,9 @@ export const testTools = [
       if (!test) throw new ApiError(400, 'Give a test', { test: 'Required' });
       if (checkOnly) { const { problems, definition } = await api.call('POST', '/tests/check', { body: { definition: test } }); return problems ? { valid: false, problems } : { valid: true, source: sourceOf(definition) }; }
       if (test.every !== undefined || test.everyMinutes != null) throw new ApiError(400, 'A schedule is set by the person, in Sidegate under Tests', { every: 'Not for agents' });
-      const saved = testId ? await api.call('PATCH', `/tests/${testId}`, { body: test }) : await api.call('POST', '/tests', { body: { ...test, workspaceId: api.workspace(workspaceId) } });
+      const found = savedOutlook({ workspaceId, testId, test }, api);
+      const { id: _id, ...body } = found.definition;
+      const saved = testId ? await api.call('PATCH', `/tests/${testId}`, { body, limits: limitsOf(found) }) : await api.call('POST', '/tests', { body: { ...body, workspaceId: api.workspace(workspaceId) }, limits: limitsOf(found) });
       return { id: saved.id, version: saved.version, name: saved.name, source: sourceOf(saved), ...(literalSecret(saved) ? { warning: 'This test has a credential written into it. Keep it as a secret variable of an environment instead.' } : {}) };
     },
   },
@@ -177,18 +132,16 @@ export const testTools = [
     description: `Runs stored tests, chosen by id, name, suite or tag (all of them when nothing is chosen), or a test given here without saving it. Waits up to ${WAIT_MS / 1000} seconds and returns the result with every failed step: what was expected, what came, the request and the answer. A longer run goes on; read it with get_test_run.`,
     routes: ['POST /test-runs', 'GET /test-runs/:id', 'GET /test-results/:id'],
     input: obj({ workspaceId: str(), testIds: names('Ids from list_tests'), names: names('Names of tests'), suites: names('Every test of these suites'), tags: names('Every test with one of these tags'), test: { type: 'object', description: 'A test to run without saving it, see save_test' }, environment: str({ description: 'Name of the environment; the active one when left out' }), variables: { type: 'object', description: 'Values that win over those of the test and the environment' }, bail: bool() }),
-    needsFor: (args, api) => { const { workspaceId, definitions } = chosen(api, args); return need(outlook(api, workspaceId, definitions, environmentOf(api, workspaceId, args.environment), args.variables)); },
+    needsFor: (args, api) => need(runOutlook(api, args)),
     guard(args, api) {
-      const { workspaceId, definitions } = chosen(api, args);
-      const env = environmentOf(api, workspaceId, args.environment);
-      const found = outlook(api, workspaceId, definitions, env, args.variables);
-      if (!found.places.length && !found.secrets.length) return null;
+      const found = runOutlook(api, args);
+      const { definitions, env } = found;
+      if (!found.places.length && !found.secrets.length && !found.written) return null;
       const what = definitions.length === 1 ? `the test “${definitions[0].name}”` : `${definitions.length} tests`;
       return { title: `Run ${what}${found.places.length ? ` against ${found.places.join(', ')}` : ''}`, summary: `Runs ${what}${env ? ` in ${env.name}` : ''}${found.places.length ? `, which sends to ${found.places.join(', ')}` : ''}`, effects: effectsOf(found), destination: found.places.join(', ') || null, state: [definitions.map(({ steps, cleanup, variables, data }) => [steps, cleanup, variables, data]), env && env.variables.map((item) => [item.name, item.secret ? 'secret' : item.value])], always: crosses(found.places) };
     },
     async run({ workspaceId, test, ...options }, api) {
-      const selected = chosen(api, { workspaceId, test, ...options });
-      const { places, secrets } = outlook(api, selected.workspaceId, selected.definitions, environmentOf(api, selected.workspaceId, options.environment), options.variables);
+      const { places, secrets, ...selected } = runOutlook(api, { workspaceId, test, ...options });
       const run = await api.call('POST', '/test-runs', { body: { ...options, workspaceId: selected.workspaceId, ...(test ? { definition: test } : {}), destinations: allowed(places), secrets } });
       let timer;
       await Promise.race([api.ctx.tests.wait(run.id), new Promise((resolve) => { timer = setTimeout(resolve, WAIT_MS); })]);
@@ -221,7 +174,7 @@ export const testTools = [
     },
     async run({ preview, workspaceId, names: only, ...body }, api) {
       if (preview) { const plan = await api.call('POST', '/tests/import/preview', { body }); return { kind: plan.label, tests: plan.tests.map((test) => ({ name: test.name, steps: test.steps.map((step) => step.name || step.type) })), environments: plan.environments.map((env) => env.name), warnings: plan.warnings }; }
-      const made = await api.call('POST', '/tests/import', { body: { ...body, ...(only ? { names: only } : {}), workspaceId: api.workspace(workspaceId), unscheduled: true } });
+      const made = await api.call('POST', '/tests/import', { body: { ...body, ...(only ? { names: only } : {}), workspaceId: api.workspace(workspaceId), unscheduled: true }, limits: limitsOf(importOutlook({ ...body, names: only, workspaceId }, api)) });
       return { ...made, environments: made.environments.map(({ id, name }) => ({ id, name })) };
     },
   },
@@ -230,18 +183,15 @@ export const testTools = [
     description: 'Creates or changes a set of variables that tests run with, such as the address of your app. active makes it the one that is used by default. Mark credentials with secret: true; they are never shown again. Given variables replace the old ones of the same name; the others stay.',
     routes: ['POST /test-environments', 'PATCH /test-environments/:id', 'PUT /test-environments/active'],
     input: obj({ workspaceId: str(), environmentId: str(), name: str({ maxLength: 120 }), variables: list(obj({ name: str({ minLength: 1, maxLength: 100 }), value: {}, secret: bool() }, ['name', 'value']), { maxItems: 200 }), active: nullable(bool()) }),
-    needs: ({ variables = [] }) => (variables.some((item) => item.secret) ? ['secrets:write'] : []),
-    needsFor: (args, api) => (environmentPlaces(args, api).length ? ['external'] : []),
-    // A new address could be where a stored secret is sent the next time.
-    guard(args, api) { const places = environmentPlaces(args, api); return places.length ? { title: 'Change where tests send to', summary: `Points the tests of this environment to ${places.join(', ')}`, effects: ['Nothing is sent now'], destination: places.join(', '), always: crosses(places) } : null; },
+    needsFor: (args, api) => environmentChange(args, api).scopes,
+    guard: (args, api) => environmentChange(args, api).guard,
     async run({ workspaceId, environmentId, name, variables = [], active }, api) {
-      const workspace = api.workspace(workspaceId);
-      const old = environmentId ? ownEnvironment(api, environmentId) : null;
-      const kept = old ? old.variables.filter((item) => !variables.some((other) => other.name === item.name)) : [];
-      const next = [...kept, ...variables.map((item) => { const before = old && old.variables.find((other) => other.name === item.name); return { ...item, ...(before && before.secret ? { secret: true } : {}) }; })];
-      const env = old ? await api.call('PATCH', `/test-environments/${old.id}`, { body: { ...(name ? { name } : {}), variables: next } }) : await api.call('POST', '/test-environments', { body: { name: name || 'Local', variables: next, workspaceId: workspace } });
-      if (active) await api.call('PUT', '/test-environments/active', { body: { id: env.id, workspaceId: env.workspaceId } });
-      return { id: env.id, name: env.name, variables: env.variables.map((item) => ({ name: item.name, ...(item.secret ? { secret: true } : { value: item.value }) })) };
+      const change = environmentChange({ workspaceId, environmentId, name, variables, active }, api);
+      const { old, next, limits } = change;
+      const env = old ? await api.call('PATCH', `/test-environments/${old.id}`, { body: { ...(name ? { name } : {}), variables: next }, limits }) : await api.call('POST', '/test-environments', { body: { name: name || 'Local', variables: next, workspaceId: change.workspaceId }, limits });
+      if (change.activates) await api.call('PUT', '/test-environments/active', { body: { id: env.id, workspaceId: env.workspaceId } });
+      const { id: current } = api.ctx.tests.store.activeEnvironment(env.workspaceId) || {};
+      return { id: env.id, name: env.name, active: current === env.id, variables: env.variables.map((item) => ({ name: item.name, ...(item.secret ? { secret: true } : { value: item.value }) })), ...(current === env.id ? {} : { next: 'Tests run in it when you name it in run_tests. active: true makes it the one that is used by default' }) };
     },
   },
   {
@@ -273,48 +223,72 @@ function savedOutlook({ workspaceId, testId, test, checkOnly, fromRequestIds }, 
   if (!test || checkOnly || fromRequestIds) return null;
   const old = testId ? api.ctx.tests.store.get(testId) : null;
   if (testId && (!old || !api.inside(old.workspaceId))) throw new ApiError(404, 'Test not found');
-  const definition = checked(old ? { ...Object.fromEntries(Object.entries(old).filter(([key]) => !['id', 'workspaceId', 'version', 'position', 'createdAt', 'updatedAt', 'nextRunAt'].includes(key))), ...test } : test);
+  let definition = checked(old ? { ...definitionOf(old), ...test } : test);
+  // What was hidden comes back as dots: they stand for what is stored.
+  const short = shortTest(definition);
+  if (JSON.stringify(short).includes(MASK)) {
+    const { value, lost } = old ? fillGaps(short, shortTest(old), MASK) : { value: null, lost: ['it'] };
+    if (lost.length) throw new ApiError(400, `${MASK} stands for a credential that is not shown to you, and in ${lost.slice(0, 5).join(', ')} nothing stored fits it. Leave that step as it was, or use a variable such as {{token}}`, { test: 'Has a hidden value' });
+    definition = checked(value);
+  }
   const workspace = old ? old.workspaceId : api.workspace(workspaceId);
   const found = outlook(api, workspace, [definition], environmentOf(api, workspace));
   needAddress(found);
-  return { ...found, definition, everyMinutes: old && old.everyMinutes };
+  // A credential the person wrote into it would go wherever the new version says.
+  return { ...found, definition, everyMinutes: old && old.everyMinutes, written: !!old && !old.limits && literalSecret(old) && literalSecret(definition) };
 }
+const definitionOf = (test) => Object.fromEntries(Object.entries(test).filter(([key]) => !['id', 'workspaceId', 'version', 'position', 'createdAt', 'updatedAt', 'nextRunAt', 'limits'].includes(key)));
 // Where it leads could not be told to the person, and would be decided later.
 function needAddress({ unset }) {
   if (unset.length) throw new ApiError(400, `The address of a step uses {{${unset[0]}}}, which has no value. Give it one in the test, or in an environment with save_test_environment`, { [`variables.${unset[0]}`]: 'Required' });
 }
-function importOutlook({ text: source, suite, split, preview, workspaceId, names: only }, api) {
+function importOutlook({ text: source, suite, split, preview, workspaceId }, api) {
   if (preview) return { places: [], secrets: [] };
   try {
     const plan = planTests(source, { suite, split });
     const workspace = api.workspace(workspaceId);
     const active = environmentOf(api, workspace);
     // They run in the environment that comes along, or in the one that is there.
-    const tests = plan.tests.filter((test) => !only || only.includes(test.name));
+    const tests = plan.tests; // also those that one of the wanted begins with
     const all = [plan.environments[0], active].filter(Boolean).map((env) => outlook(api, workspace, tests, env));
     const seen = all.length ? all : [outlook(api, workspace, tests, null)];
-    return { places: [...new Set([...seen.flatMap((item) => item.places), ...plan.environments.flatMap((env) => addressesIn(env.variables))])], secrets: [...new Set(seen.flatMap((item) => item.secrets))] };
+    return { places: [...new Set([...seen.flatMap((item) => item.places), ...plan.environments.flatMap((env) => placesIn(env.variables, api))])], secrets: [...new Set(seen.flatMap((item) => item.secrets))] };
   } catch (error) { if (error instanceof ImportError) throw new ApiError(400, error.message, { text: error.message }); throw error; }
 }
-// Addresses and names of hosts outside this computer, wherever they stand in a value.
-function addressesIn(variables) {
-  const out = new Set();
-  const visit = (value) => {
-    if (value && typeof value === 'object') { for (const item of Object.values(value)) visit(item); return; }
-    const text = String(value ?? '').trim();
-    const url = /^(https?|wss?):\/\//i.test(text) ? text.replace(/^ws/i, 'http') : /^(?:[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}|\d{1,3}(?:\.\d{1,3}){3}|\[[\da-f:]+\])(?::\d+)?(?:\/\S*)?$/i.test(text) ? `http://${text}` : null;
-    if (!url || isLocal(url)) return;
-    try { out.add(new URL(url).origin); } catch { out.add(UNKNOWN); }
-  };
-  for (const item of variables) if (!item.secret) visit(item.value);
-  return [...out];
-}
-function environmentPlaces({ environmentId, variables = [] }, api) {
+// What a change of an environment means. The person decides about every new value of an
+// environment of their own, because their tests and secrets go where it says; one that
+// an agent made may be changed as long as it stays on this computer.
+function environmentChange({ workspaceId, environmentId, name, variables = [], active }, api) {
+  const { store } = api.ctx.tests;
   const old = environmentId ? ownEnvironment(api, environmentId) : null;
-  const outside = addressesIn(variables);
-  const plain = variables.filter((item) => !item.secret);
-  const changed = plain.some((item) => { const before = old && old.variables.find((other) => other.name === item.name); return !before || JSON.stringify(before.value) !== JSON.stringify(item.value); });
-  // Where secrets are kept, any other value may decide where they go.
-  const risky = old && old.variables.some((item) => item.secret) && changed && plain.some((item) => !(typeof item.value === 'string' && isLocal(item.value)) && !['number', 'boolean'].includes(typeof item.value));
-  return [...new Set([...outside, ...(risky && !outside.length ? ['somewhere else than before'] : [])])];
+  const workspace = old ? old.workspaceId : api.workspace(workspaceId);
+  const before = (item) => old && old.variables.find((other) => other.name === item.name);
+  const next = [...(old ? old.variables.filter((item) => !variables.some((other) => other.name === item.name)) : []), ...variables.map((item) => ({ ...item, ...((before(item) || {}).secret ? { secret: true } : {}) }))];
+  const changed = variables.filter((item) => { const was = before(item); return !was || !!was.secret !== !!item.secret || JSON.stringify(was.value) !== JSON.stringify(item.value); });
+  const secret = changed.filter((item) => item.secret || (before(item) || {}).secret);
+  const theirs = !!old && !old.limits;
+  const places = placesIn(next, api);
+  const known = old ? (old.limits ? old.limits.places : placesIn(old.variables, api)) : [];
+  const fresh = known.includes('*') ? [] : places.filter((place) => !(place === UNKNOWN ? known.includes('*') : known.includes(place)));
+
+  // Which environment tests run in is theirs to say, once one of theirs is in use.
+  const current = store.activeEnvironment(workspace);
+  const switches = active !== false && !(current && old && current.id === old.id) && (active === true || (!old && !current));
+  const names = new Set(next.map((item) => item.name));
+  const replaced = switches && !current ? store.list(workspace).filter((test) => !test.limits && Object.keys(test.variables).some((key) => names.has(key))) : [];
+  const takesOver = switches && ((!!current && (!current.limits || theirs)) || replaced.length > 0);
+  const activates = switches && (active === true || !takesOver);
+
+  const asks = theirs && changed.length > 0;
+  const scopes = [...(fresh.length || asks || (takesOver && active) ? ['external'] : []), ...(secret.length ? ['secrets:write'] : [])];
+  const label = `“${name || (old ? old.name : 'Local')}”`;
+  const does = [fresh.length && `points tests to ${fresh.join(', ')}`, asks && `changes ${changed.map((item) => (item.secret || (before(item) || {}).secret ? item.name : `${item.name} to ${JSON.stringify(item.value)}`)).join(', ')} in your environment ${label}`, takesOver && active && `lets tests run in ${label}${current ? ` instead of “${current.name}”` : ''}`].filter(Boolean).join(' and ');
+  const guard = scopes.length ? {
+    title: fresh.length ? 'Change where tests send to' : asks ? `Change your environment ${label}` : secret.length ? `Store secrets in ${label}` : `Use the environment ${label} for tests`,
+    summary: does ? `It ${does}`.slice(0, 1000) : `Stores ${secret.map((item) => item.name).join(', ')} in ${label}`,
+    effects: ['Nothing is sent now', ...(asks || takesOver ? ['Your tests use these values from then on'] : []), ...(old && secret.some((item) => (before(item) || {}).secret) ? ['Replaces a stored secret'] : [])],
+    destination: fresh.join(', ') || null, always: crosses(fresh), state: [next.map((item) => [item.name, item.secret ? 'secret' : item.value]), current && current.id],
+  } : null;
+  // Agreed to value by value, it is as if the person had written it.
+  return { old, workspaceId: workspace, next, activates, scopes, guard, limits: theirs ? null : { places: allowed(places), secrets: [] } };
 }

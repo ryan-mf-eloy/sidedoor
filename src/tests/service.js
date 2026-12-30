@@ -3,9 +3,11 @@
 import { ApiError } from '../api/router.js';
 import { release } from '../ingest/forced.js';
 import { reaches } from '../api/reach.js';
+import { outlook, placesIn } from './outlook.js';
 import { runTest } from './runner.js';
 import { StepError } from './errors.js';
-import { MASK, SENSITIVE_NAME } from './variables.js';
+import { isCredentialName } from './names.js';
+import { MASK } from './variables.js';
 import { TestStore } from './store.js';
 
 const TICK_MS = 5_000;
@@ -14,7 +16,7 @@ const MAX_ITEMS = 5_000;
 
 const text = (value) => (value && typeof value === 'object' ? JSON.stringify(value) : String(value));
 // What a row of data is called: its own "name", or its first values.
-export const rowLabel = (row, i) => (row.name ? text(row.name) : `#${i + 1} ${Object.entries(row).slice(0, 2).map(([key, value]) => `${key}=${SENSITIVE_NAME.test(key) ? MASK : text(value)}`).join(', ')}`).trim().slice(0, 120);
+export const rowLabel = (row, i) => (row.name ? text(row.name) : `#${i + 1} ${Object.entries(row).slice(0, 2).map(([key, value]) => `${key}=${isCredentialName(key) ? MASK : text(value)}`).join(', ')}`).trim().slice(0, 120);
 
 export class Tests {
   constructor(ctx) {
@@ -78,7 +80,7 @@ export class Tests {
     const run = this.store.createRun({ workspaceId, trigger, label: label || (tests.length === 1 ? tests[0].name : suites ? suites.join(', ') : tags ? tags.map((tag) => `#${tag}`).join(' ') : null), environment: env ? env.name : null, items });
     this.controllers.set(run.id, new AbortController());
     this.announce(run);
-    this.queue.push({ run, items, environment: env ? env.variables : [], variables, bail, destinations, secrets });
+    this.queue.push({ run, items, env, environment: env ? env.variables : [], variables, bail, destinations, secrets });
     if (!this.running) this.running = this.work().finally(() => { this.running = null; });
     return run;
   }
@@ -89,7 +91,8 @@ export class Tests {
     for (let job = this.queue.shift(); job; job = this.queue.shift()) { this.current = job; try { await this.execute(job); } finally { this.current = null; } }
   }
 
-  async execute({ run, items, environment, variables, bail, destinations, secrets }) {
+  async execute(job) {
+    const { run, items, environment, variables, bail } = job;
     const { signal } = this.controllers.get(run.id);
     const started = Date.now();
     let failed = 0;
@@ -106,8 +109,8 @@ export class Tests {
         do {
           tries++;
           result = await runTest(this.ctx, item.definition, {
-            workspaceId: run.workspaceId, environment, variables, row: item.values, signal, onStep: progress.step, allowedSecrets: secrets, mayReach: this.limit(run.workspaceId, destinations),
-            resolveTest: (name) => { const found = this.store.get(name) || this.store.byName(run.workspaceId, name); if (!found) throw new StepError(`There is no test called "${name}"`); return { name: found.name, definition: found }; },
+            workspaceId: run.workspaceId, environment, variables, row: item.values, signal, onStep: progress.step, bound: this.bound(job, item.definition),
+            resolveTest: (name) => { const found = this.store.get(name) || this.store.byName(run.workspaceId, name); if (!found) throw new StepError(`There is no test called "${name}"`); return { name: found.name, definition: found, bound: this.bound(job, found, true) }; },
           });
         } while (result.status === 'failed' && tries <= (item.definition.retries || 0) && !signal.aborted);
         progress.stop();
@@ -127,11 +130,34 @@ export class Tests {
     this.waiting.delete(run.id);
   }
 
-  // Holds a run to the addresses it was allowed, whatever it finds on the way.
-  limit(workspaceId, destinations) {
-    if (!destinations || destinations.includes('*')) return () => {};
+  // What a test may do, or null when that is everything. A run started by an agent is
+  // held to what was agreed for it. Later runs of what an agent wrote, a test or an
+  // environment, are held to what a person agreed to when it was saved (its limits).
+  bound({ run, env, variables, destinations, secrets }, test, reused = false) {
+    const { workspaceId } = run;
     const api = { ctx: this.ctx, inside: (id) => id === workspaceId };
-    return (url) => { const outside = reaches(url, api).find((place) => !destinations.includes(place)); if (outside) throw new StepError(`This run may not send to ${outside}`); };
+    const within = (list, place) => !list || list.includes('*') || list.includes(place);
+    if (reused && run.trigger === 'agent') return null; // what it would do was part of the question
+    const asked = !reused && (destinations || secrets);
+    const written = run.trigger !== 'agent' && test.limits;
+    const around = run.trigger !== 'agent' && !reused && env && env.limits;
+    if (!asked && !written && !around) return null;
+    // Whoever starts a run by hand chooses its environment, and with it these addresses.
+    const chosen = written && run.trigger !== 'schedule' ? placesIn([...(env && !env.limits ? env.variables : []), ...Object.entries(variables).map(([name, value]) => ({ name, value }))], api) : [];
+    let named = null;
+    // A test the person wrote may go where it says itself, whatever it runs in.
+    const itself = (place) => { if (written) return within(written.places, place); named ||= outlook(api, workspaceId, [test], null).places; return named.includes(place); };
+    const mayReach = (url) => {
+      for (const place of reaches(url, api)) {
+        if (asked && !within(destinations, place)) throw new StepError(`This run may not send to ${place}`);
+        if (written && !within(written.places, place) && !chosen.includes(place)) throw new StepError(`This may not send to ${place}: an agent wrote the test “${test.name}”. Open it under Tests and choose “Allow everything” if that is right`);
+        if (around && !within(around.places, place) && !itself(place)) throw new StepError(`This may not send to ${place}: an agent wrote the environment “${env.name}”. Open it under Tests and choose “Allow everything” if that is right`);
+      }
+    };
+    const own = env && env.limits ? env.variables.map((item) => item.name) : []; // an agent brought these itself
+    const held = asked && secrets ? { allowed: secrets, why: (name) => `This run may not use the secret "${name}"` }
+      : written ? { allowed: [...written.secrets, ...own], why: (name) => `This may not use the secret "${name}": an agent wrote the test “${test.name}”. Open it under Tests and choose “Allow everything” if that is right` } : null;
+    return { mayReach, secrets: held };
   }
 
   // Steps can be many and fast, so watchers get them in small batches.

@@ -1,4 +1,6 @@
 // Tests, environments and runs in the database.
+// limits: { places, secrets } a person agreed to for what an agent wrote; null for what
+// a person wrote, which may do everything. Whoever writes last decides.
 import { newId } from '../lib/ids.js';
 import { getAppState, setAppState } from '../db.js';
 import { MASK } from '../lib/secrets.js';
@@ -9,11 +11,11 @@ const MAX_DETAIL = 2 * 1024 * 1024;
 
 const testRow = (row) => row && {
   id: row.id, workspaceId: row.workspace_id, version: row.version, position: row.position, createdAt: row.created_at, updatedAt: row.updated_at, nextRunAt: row.next_run_at,
-  ...parse(row.definition, {}), name: row.name, suite: row.suite, enabled: !!row.enabled, everyMinutes: row.every_minutes,
+  ...parse(row.definition, {}), name: row.name, suite: row.suite, enabled: !!row.enabled, everyMinutes: row.every_minutes, limits: parse(row.limits, null),
 };
 // What a test leaves behind for the one that uses it.
 export const gives = ({ steps }) => [...new Set([...allSteps({ steps })].flatMap((step) => [...(step.save || []).map((item) => item.name), ...(step.type === 'set' ? Object.keys(step.values || {}) : [])]))];
-const environmentRow = (row) => row && { id: row.id, workspaceId: row.workspace_id, name: row.name, variables: parse(row.variables, {}).items || [] };
+const environmentRow = (row) => row && { id: row.id, workspaceId: row.workspace_id, name: row.name, variables: parse(row.variables, {}).items || [], limits: parse(row.limits, null) };
 const runRow = (row) => row && {
   id: row.id, workspaceId: row.workspace_id, trigger: row.trigger, label: row.label, status: row.status, environment: row.environment, message: row.message,
   startedAt: row.started_at, finishedAt: row.finished_at, durationMs: row.duration_ms, total: row.total ?? 0, passed: row.passed ?? 0, failed: row.failed ?? 0,
@@ -22,7 +24,7 @@ const resultRow = (row, detail = false) => row && {
   id: row.id, runId: row.run_id, testId: row.test_id, name: row.name, suite: row.suite, row: row.row_label, status: row.status, message: row.message, tries: row.tries, startedAt: row.started_at, durationMs: row.duration_ms,
   ...(detail ? { steps: [], cleanup: [], ...parse(row.detail, {}) } : {}),
 };
-export const maskEnvironment = (env) => env && { id: env.id, workspaceId: env.workspaceId, name: env.name, variables: env.variables.map((item) => (item.secret && item.value ? { ...item, value: MASK } : item)) };
+export const maskEnvironment = (env) => env && { id: env.id, workspaceId: env.workspaceId, name: env.name, limits: env.limits, variables: env.variables.map((item) => (item.secret && item.value ? { ...item, value: MASK } : item)) };
 
 const RUNS = `SELECT r.*, (SELECT COUNT(*) FROM test_results WHERE run_id=r.id) AS total, (SELECT COUNT(*) FROM test_results WHERE run_id=r.id AND status='passed') AS passed,
   (SELECT COUNT(*) FROM test_results WHERE run_id=r.id AND status='failed') AS failed FROM test_runs r`;
@@ -35,22 +37,23 @@ export class TestStore {
   get(id) { return testRow(this.db.prepare('SELECT * FROM tests WHERE id=?').get(id)); }
   byName(workspaceId, name) { return testRow(this.db.prepare('SELECT * FROM tests WHERE workspace_id=? AND name=?').get(workspaceId, name) || this.db.prepare('SELECT * FROM tests WHERE workspace_id=? AND name=? COLLATE NOCASE').get(workspaceId, name)); }
   freeName(workspaceId, name) { for (let n = 1; ; n++) { const free = n === 1 ? name : `${name.slice(0, 190)} (${n})`; if (!this.db.prepare('SELECT 1 FROM tests WHERE workspace_id=? AND name=? COLLATE NOCASE').get(workspaceId, free)) return free; } }
-  create(workspaceId, { name, suite, enabled, everyMinutes, ...definition }) {
+  create(workspaceId, { name, suite, enabled, everyMinutes, ...definition }, limits = null) {
     const id = newId('test');
     const now = Date.now();
     const position = this.db.prepare('SELECT COALESCE(MAX(position), -1) + 1 AS n FROM tests WHERE workspace_id=?').get(workspaceId).n;
-    this.db.prepare('INSERT INTO tests(id,workspace_id,name,suite,definition,enabled,every_minutes,next_run_at,position,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)')
-      .run(id, workspaceId, name, suite, JSON.stringify(definition), enabled ? 1 : 0, everyMinutes, everyMinutes ? now + everyMinutes * 60_000 : null, position, now, now);
+    this.db.prepare('INSERT INTO tests(id,workspace_id,name,suite,definition,enabled,every_minutes,next_run_at,position,created_at,updated_at,limits) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)')
+      .run(id, workspaceId, name, suite, JSON.stringify(definition), enabled ? 1 : 0, everyMinutes, everyMinutes ? now + everyMinutes * 60_000 : null, position, now, now, limits && JSON.stringify(limits));
     return this.get(id);
   }
-  update(id, { name, suite, enabled, everyMinutes, ...definition }) {
+  update(id, { name, suite, enabled, everyMinutes, ...definition }, limits = null) {
     const old = this.get(id);
     const now = Date.now();
     const next = !everyMinutes ? null : everyMinutes === old.everyMinutes && old.nextRunAt ? old.nextRunAt : now + everyMinutes * 60_000;
-    this.db.prepare('UPDATE tests SET name=?, suite=?, definition=?, enabled=?, every_minutes=?, next_run_at=?, version=version+1, updated_at=? WHERE id=?')
-      .run(name, suite, JSON.stringify(definition), enabled ? 1 : 0, everyMinutes, next, now, id);
+    this.db.prepare('UPDATE tests SET name=?, suite=?, definition=?, enabled=?, every_minutes=?, next_run_at=?, version=version+1, updated_at=?, limits=? WHERE id=?')
+      .run(name, suite, JSON.stringify(definition), enabled ? 1 : 0, everyMinutes, next, now, limits && JSON.stringify(limits), id);
     return this.get(id);
   }
+  allow(id) { this.db.prepare('UPDATE tests SET limits=NULL WHERE id=?').run(id); return this.get(id); }
   remove(id) { this.db.prepare('DELETE FROM tests WHERE id=?').run(id); }
   order(ids) { ids.forEach((id, position) => this.db.prepare('UPDATE tests SET position=? WHERE id=?').run(position, id)); }
   due(now) { return this.db.prepare('SELECT * FROM tests WHERE enabled=1 AND every_minutes IS NOT NULL AND next_run_at<=? ORDER BY workspace_id, suite, position').all(now).map(testRow); }
@@ -74,13 +77,15 @@ export class TestStore {
   environments(workspaceId) { return this.db.prepare('SELECT * FROM test_environments WHERE workspace_id=? ORDER BY position, rowid').all(workspaceId).map(environmentRow); }
   environment(id) { return environmentRow(this.db.prepare('SELECT * FROM test_environments WHERE id=?').get(id)); }
   environmentByName(workspaceId, name) { return environmentRow(this.db.prepare('SELECT * FROM test_environments WHERE workspace_id=? AND name=? COLLATE NOCASE').get(workspaceId, name)); }
-  createEnvironment(workspaceId, { name, variables }) {
+  createEnvironment(workspaceId, { name, variables }, limits = null) {
     const id = newId('env');
-    this.db.prepare('INSERT INTO test_environments(id,workspace_id,name,variables,position) VALUES(?,?,?,?,(SELECT COALESCE(MAX(position), -1) + 1 FROM test_environments WHERE workspace_id=?))').run(id, workspaceId, name, JSON.stringify({ items: variables }), workspaceId);
-    if (!this.activeEnvironment(workspaceId)) this.setActiveEnvironment(workspaceId, id);
+    this.db.prepare('INSERT INTO test_environments(id,workspace_id,name,variables,limits,position) VALUES(?,?,?,?,?,(SELECT COALESCE(MAX(position), -1) + 1 FROM test_environments WHERE workspace_id=?))').run(id, workspaceId, name, JSON.stringify({ items: variables }), limits && JSON.stringify(limits), workspaceId);
+    // The first one is used at once, but not when an agent brings it.
+    if (!limits && !this.activeEnvironment(workspaceId)) this.setActiveEnvironment(workspaceId, id);
     return this.environment(id);
   }
-  updateEnvironment(id, { name, variables }) { this.db.prepare('UPDATE test_environments SET name=?, variables=? WHERE id=?').run(name, JSON.stringify({ items: variables }), id); return this.environment(id); }
+  allowEnvironment(id) { this.db.prepare('UPDATE test_environments SET limits=NULL WHERE id=?').run(id); return this.environment(id); }
+  updateEnvironment(id, { name, variables }, limits = null) { this.db.prepare('UPDATE test_environments SET name=?, variables=?, limits=? WHERE id=?').run(name, JSON.stringify({ items: variables }), limits && JSON.stringify(limits), id); return this.environment(id); }
   removeEnvironment(id) { this.db.prepare('DELETE FROM test_environments WHERE id=?').run(id); }
   activeEnvironment(workspaceId) { const id = getAppState(this.db, `test_environment:${workspaceId}`); const env = id ? this.environment(id) : null; return env && env.workspaceId === workspaceId ? env : null; }
   setActiveEnvironment(workspaceId, id) { setAppState(this.db, `test_environment:${workspaceId}`, id || ''); }

@@ -7,7 +7,8 @@ import { CookieJar } from './cookies.js';
 import { evaluateCheck, nameOf, read } from './checks.js';
 import { StepError } from './errors.js';
 import { ACTIONS, pause } from './steps.js';
-import { SENSITIVE_NAME, Secrets, Variables, shownValue } from './variables.js';
+import { isCredentialName } from './names.js';
+import { Secrets, Variables, shownValue } from './variables.js';
 
 const CLEANUP_MS = 30_000;
 const MAX_STEPS = 20_000;
@@ -78,24 +79,33 @@ function saveValues(step, outcome, run, strict) {
       value = regexFind(item.match, typeof value === 'object' ? JSON.stringify(value) : value);
     }
     if (value === undefined) { if (strict) throw new StepError(`Nothing to save as "${item.name}": ${nameOf(item)}${item.match ? ' has no match' : ' is missing'}`); continue; }
-    if (SENSITIVE_NAME.test(item.path || '')) run.secrets.add(value);
+    if (isCredentialName(item.path || '')) run.secrets.add(value);
     run.variables.set(item.name, value);
     saved[item.name] = value;
   }
   return Object.fromEntries(Object.entries(saved).map(([name, value]) => [name, shownValue(value, name)]));
 }
 
+// Secrets that what comes next may not use, neither by name nor inside other values.
+function withhold(layer, stored, { allowed, why }) {
+  const denied = Object.assign(new Secrets(), { why });
+  for (const { name, value } of stored) if (!allowed.includes(name)) { layer.withhold(name, why(name)); denied.add(value); }
+  if (denied.values.size) layer.denied = denied;
+}
+
 // A group or a reused test: what it did is in its children.
 async function nested(step, run, at) {
   if (step.type === 'test') {
-    const { name, definition } = run.resolveTest(run.variables.text(step.test));
+    const { name, definition, bound } = run.resolveTest(run.variables.text(step.test));
     if (run.stack.includes(name)) throw new StepError(`"${name}" uses itself`);
     if (run.stack.length >= DEPTH) throw new StepError('Tests are nested too deeply');
-    const given = new Variables(run.variables).write(Object.fromEntries(Object.entries(definition.variables).filter(([key]) => !run.outside.has(key))));
+    // Its own variables are defaults here too: what is already known wins.
+    const given = new Variables(run.variables).write(Object.fromEntries(Object.entries(definition.variables).filter(([key]) => !run.variables.knows(key))));
     for (const [key, value] of Object.entries(step.values || {})) given.put(key, run.variables.value(value));
+    if (bound && bound.secrets) withhold(given, run.stored, bound.secrets);
     const kept = new Variables(given, { keeps: true });
     given.home = kept;
-    const inner = { ...run, stack: [...run.stack, name], variables: kept };
+    const inner = { ...run, stack: [...run.stack, name], variables: kept, ...(bound ? { narrow: true, mayReach: (url) => { run.mayReach(url); bound.mayReach(url); } } : {}) };
     const children = await runSteps(definition.steps, inner, `${at}.steps`);
     if (definition.cleanup.length) run.later.unshift({ steps: definition.cleanup, run: inner });
     // What it saved is meant for the test that uses it.
@@ -223,8 +233,9 @@ export async function runSteps(steps, run, at) {
 
 // → { status, message, durationMs, steps, cleanup }
 // environment: [{ name, value, secret }]; variables were given for this run and win.
-// allowedSecrets: names this run may use, or null for all. mayReach(url) throws.
-export async function runTest(ctx, definition, { workspaceId, environment = [], variables = {}, row = {}, resolveTest = () => { throw new StepError('There is no such test'); }, signal, onStep = () => {}, mayReach = () => {}, allowedSecrets = null }) {
+// bound: { mayReach(url), secrets: { allowed: [names], why(name) } | null } for a test that
+// may not do everything: mayReach throws.
+export async function runTest(ctx, definition, { workspaceId, environment = [], variables = {}, row = {}, resolveTest = () => { throw new StepError('There is no such test'); }, signal, onStep = () => {}, bound = null }) {
   const started = Date.now();
   const secrets = new Secrets();
   const base = new Variables(null, { secrets });
@@ -232,8 +243,9 @@ export async function runTest(ctx, definition, { workspaceId, environment = [], 
   // What a test says is a default: the environment it runs in has the last word.
   const own = new Variables(base).write(definition.variables);
   const surroundings = new Variables(own);
+  const limit = bound && bound.secrets;
   for (const { name, value, secret } of environment) {
-    if (secret && allowedSecrets && !allowedSecrets.includes(name)) { secrets.add(value); surroundings.withhold(name); } else surroundings.write({ [name]: value }, { secret });
+    if (secret && limit && !limit.allowed.includes(name)) { secrets.add(value); surroundings.withhold(name, limit.why(name)); } else surroundings.write({ [name]: value }, { secret });
   }
   const data = new Variables(surroundings).write(row);
   const given = new Variables(data);
@@ -243,7 +255,7 @@ export async function runTest(ctx, definition, { workspaceId, environment = [], 
   const timeout = new AbortController();
   const timer = setTimeout(() => timeout.abort(new Stopped(`The test took longer than ${definition.timeoutMs} ms`)), definition.timeoutMs);
   const run = {
-    ctx, workspaceId, resolveTest, secrets, variables: kept, jar: new CookieJar(), mayReach, report: onStep, stack: [definition.name], counter: { steps: 0, bytes: 0 }, outside: new Set([...environment.map((item) => item.name), ...Object.keys(variables)]), later: [], touched: new Set(), seen: new Map(),
+    ctx, workspaceId, resolveTest, secrets, variables: kept, jar: new CookieJar(), mayReach: bound ? bound.mayReach : () => {}, narrow: !!bound, stored: environment.filter((item) => item.secret), report: onStep, stack: [definition.name], counter: { steps: 0, bytes: 0 }, later: [], touched: new Set(), seen: new Map(),
     signal: AbortSignal.any([timeout.signal, ...(signal ? [signal] : [])]),
     // Only what happens from here on counts.
     since: new Map(ctx.store.db.prepare('SELECT id, next_seq FROM endpoints WHERE workspace_id=?').all(workspaceId).map((ep) => [ep.id, ep.next_seq - 1])),
@@ -255,7 +267,7 @@ export async function runTest(ctx, definition, { workspaceId, environment = [], 
   // Every clean-up step gets its turn, whatever happened before it. One may use a
   // test that has a clean-up of its own, which then comes last.
   run.later.unshift({ steps: definition.cleanup, run });
-  for (let later = run.later.shift(); later && !cleaning.signal.aborted; later = run.later.shift()) for (const step of later.steps) cleanup.push(await runStep(step, { ...cleaning, stack: later.run.stack, variables: later.run.variables }, `cleanup.${cleanup.length}`));
+  for (let later = run.later.shift(); later && !cleaning.signal.aborted; later = run.later.shift()) for (const step of later.steps) cleanup.push(await runStep(step, { ...later.run, signal: cleaning.signal }, `cleanup.${cleanup.length}`));
   for (const id of run.touched) release(ctx, id);
   const bad = firstFailure(steps) || firstFailure(cleanup);
   const canceled = !!(signal && signal.aborted);

@@ -113,11 +113,11 @@ const MIGRATIONS = {
     CREATE TABLE IF NOT EXISTS tests (
       id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE, name TEXT NOT NULL, suite TEXT NOT NULL DEFAULT '',
       definition TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1, every_minutes INTEGER, next_run_at INTEGER, position INTEGER NOT NULL DEFAULT 0,
-      version INTEGER NOT NULL DEFAULT 1, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, UNIQUE (workspace_id, name)
+      version INTEGER NOT NULL DEFAULT 1, limits TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, UNIQUE (workspace_id, name)
     );
     CREATE TABLE IF NOT EXISTS test_environments (
       id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE, name TEXT NOT NULL, variables TEXT NOT NULL,
-      position INTEGER NOT NULL DEFAULT 0, UNIQUE (workspace_id, name)
+      limits TEXT, position INTEGER NOT NULL DEFAULT 0, UNIQUE (workspace_id, name)
     );
     CREATE TABLE IF NOT EXISTS test_runs (
       id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE, trigger TEXT NOT NULL, label TEXT, status TEXT NOT NULL,

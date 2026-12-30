@@ -119,14 +119,15 @@ export function clearUnset(value) {
   if (Array.isArray(value)) return value.map(clearUnset);
   return value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).map(([k, v]) => [k, clearUnset(v)])) : value;
 }
-export function fillVariables(value, env, missing) {
+// gap: what stands for a missing one, also in the middle of a text.
+export function fillVariables(value, env, missing, gap = null) {
   if (typeof value === 'string') {
     const only = /^\$\{([A-Z0-9_]+)\}$/.exec(value);
-    if (only && env[only[1]] === undefined) { missing.add(only[1]); return UNSET; }
-    return value.replace(/\$\$(?=\{[A-Z0-9_]+\})|\$\{([A-Z0-9_]+)\}/g, (whole, name) => { if (name === undefined) return '$'; if (env[name] === undefined) { missing.add(name); return ''; } return env[name]; });
+    if (only && env[only[1]] === undefined) { missing.add(only[1]); return gap ?? UNSET; }
+    return value.replace(/\$\$(?=\{[A-Z0-9_]+\})|\$\{([A-Z0-9_]+)\}/g, (whole, name) => { if (name === undefined) return '$'; if (env[name] === undefined) { missing.add(name); return gap ?? ''; } return env[name]; });
   }
-  if (Array.isArray(value)) return value.map((v) => fillVariables(v, env, missing));
-  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, fillVariables(v, env, missing)]));
+  if (Array.isArray(value)) return value.map((v) => fillVariables(v, env, missing, gap));
+  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, fillVariables(v, env, missing, gap)]));
   return value;
 }
 
@@ -159,7 +160,10 @@ export function diffConfig(store, workspaceId, doc, { prune = false, env = {} } 
   out.missingVariables = [...missing];
   return out;
 }
-export const testChanges = (store, workspaceId, doc, { prune = false, env = {}, missing = new Set() } = {}) => planTestChanges(store, workspaceId, doc, { fill: (value) => fillVariables(value, env, missing), unset: UNSET, clear: clearUnset }, { prune });
+// A mark that JSON leaves as it is.
+const GAP = '\ue000unset\ue000';
+const clearGaps = (value) => (typeof value === 'string' ? value.replaceAll(GAP, '') : Array.isArray(value) ? value.map(clearGaps) : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).map(([k, v]) => [k, clearGaps(v)])) : value);
+export const testChanges = (store, workspaceId, doc, { prune = false, env = {}, missing = new Set() } = {}) => planTestChanges(store, workspaceId, doc, { fill: (value, here = new Set()) => { const out = fillVariables(value, env, here, GAP); for (const name of here) missing.add(name); return out; }, gap: GAP, clear: clearGaps }, { prune });
 const fingerprint = (value) => createHash('sha256').update(JSON.stringify(sortKeys(value))).digest('hex');
 export function markApplied(store, workspaceId, entries) {
   const current = new Map(exportConfig(store, workspaceId).endpoints.map((ep) => [ep.slug, ep]));

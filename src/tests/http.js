@@ -2,7 +2,8 @@
 import { sendRequest } from '../lib/proxy.js';
 import { tryParse } from '../lib/json.js';
 import { StepError } from './errors.js';
-import { MASK, SENSITIVE_NAME, shownBody, shownHeaders } from './variables.js';
+import { SENSITIVE_NAME } from './names.js';
+import { MASK, shownBody, shownHeaders } from './variables.js';
 
 const MAX_REDIRECTS = 10;
 const lower = (headers, name) => Object.keys(headers).find((key) => key.toLowerCase() === name);

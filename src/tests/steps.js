@@ -8,6 +8,7 @@ import { forceFailures, forceScenario, release } from '../ingest/forced.js';
 import { tryParse } from '../lib/json.js';
 import { allowedMethods } from '../lib/mockPath.js';
 import { targetProblem } from '../lib/target.js';
+import { coverFor } from '../ingest/shown.js';
 import { history, matchesRequest, mismatch } from '../lib/verify.js';
 import { difference } from './checks.js';
 import { StepError } from './errors.js';
@@ -29,13 +30,20 @@ const orStop = (work, signal) => new Promise((resolve, reject) => {
 });
 const same = (a, b) => String(a ?? '').trim().toLowerCase() === String(b ?? '').trim().toLowerCase();
 
+// What Sidegate signs in with at an endpoint of its own is not for a result to tell.
+function hush(run, ep) {
+  const { auth = {}, hmac = {} } = ep.config || {};
+  if (auth.enabled) for (const value of [auth.token, auth.pass, auth.pass && `${auth.user || ''}:${auth.pass}`]) run.secrets.add(value);
+  if (hmac.enabled) for (const value of [hmac.secret, hmac.previousSecret]) run.secrets.add(value);
+  return ep;
+}
 export function endpointOf(run, reference) {
   const wanted = run.variables.text(reference).trim().replace(/^\//, '');
   const { store } = run.ctx;
   const rows = store.db.prepare('SELECT id, slug, name FROM endpoints WHERE workspace_id=?').all(run.workspaceId);
   const found = rows.find((row) => row.id === wanted || row.slug === wanted) || rows.find((row) => same(row.name, wanted));
   if (!found) throw new StepError(`There is no webhook or mock called "${wanted}" in this workspace`);
-  return store.getEndpoint(found.id);
+  return hush(run, store.getEndpoint(found.id));
 }
 
 // ---- request ----
@@ -128,14 +136,16 @@ async function expect(step, run) {
   // A path may be written with or without the address of the endpoint.
   const path = step.path ? run.variables.text(step.path) : '';
   // A call counts as soon as it came in, unless its answer is what is asked about.
-  const answered = !!step.status || (step.checks || []).some((check) => check.on === 'status');
+  const answered = !!step.status || [...(step.checks || []), ...(step.save || [])].some((item) => item.on === 'status');
   const fits = (row) => (row.outcome !== 'pending' || !answered) && matchesRequest(row, criteria) && (!path || row.path === path || row.path === `/${ep.slug}${path === '/' ? '' : path}`);
   const atLeast = step.exactly ?? step.atLeast ?? (step.atMost == null ? 1 : 0);
   const atMost = step.exactly ?? step.atMost ?? Infinity;
   const after = Math.max(run.since.get(ep.id) ?? 0, step.onlyNew ? run.seen.get(ep.id) ?? 0 : 0);
   const withinMs = step.withinMs ?? 5000;
   const until = Date.now() + withinMs;
-  const look = () => [...history(run.ctx.store, ep.id, after)];
+  // A test an agent wrote sees a call as mocks do: without its credentials.
+  const cover = run.narrow ? coverFor(run.ctx, ep) : (row) => row;
+  const look = () => [...history(run.ctx.store, ep.id, after)].map(cover);
   let rows = look();
   let found = rows.filter(fits);
   let settled = null;

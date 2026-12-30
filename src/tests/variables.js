@@ -4,25 +4,26 @@
 import { evaluate, render } from '../lib/template.js';
 import { byPath } from './checks.js';
 import { StepError } from './errors.js';
+import { isCredentialName } from './names.js';
 import { redactBody, redactHeaders } from '../lib/eventConfig.js';
 
 const has = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
 export const MASK = '••••••';
-export const SENSITIVE_NAME = /(authorization|api[-_]?key|signature|secret|token|password|passwd|cookie)/i;
 // JSON, and not a text that begins with a variable.
 export const looksJson = (text) => /^\s*(\[|\{(?!\{))/.test(text);
 const parsed = (text) => { try { return JSON.parse(text); } catch { return text; } };
 
-// A written value that uses others. Worked out when it is first needed, once, so the
-// order in which variables are written does not matter.
+// A written value that uses others. Worked out when it is first needed, so the order
+// in which variables are written does not matter, and again when what it uses changed.
 class Written { constructor(input) { this.input = input; } }
 const isTemplate = (input) => (typeof input === 'string' ? input.includes('{{') : !!input && typeof input === 'object' && JSON.stringify(input).includes('{{'));
-// A secret that this run may not use.
-class Withheld {}
+// A secret that may not be used here, and why.
+class Withheld { constructor(why) { this.why = why; } }
+const alike = (a, b) => Object.is(a, b) || (!!a && !!b && typeof a === 'object' && typeof b === 'object' && JSON.stringify(a) === JSON.stringify(b));
 
 export class Variables {
-  constructor(parent = null, { secrets = parent ? parent.secrets : null, given = parent ? parent.given : null, keeps = false } = {}) {
-    Object.assign(this, { values: Object.create(null), marked: new Set(), parent, secrets, given, keeps });
+  constructor(parent = null, { secrets = parent ? parent.secrets : null, given = parent ? parent.given : null, denied = parent ? parent.denied : null, keeps = false } = {}) {
+    Object.assign(this, { values: Object.create(null), marked: new Set(), parent, secrets, given, denied, keeps });
   }
   // Values as they are written by a person: they may use other variables.
   write(values, { secret = false } = {}) {
@@ -34,11 +35,12 @@ export class Variables {
     this.values[name] = value;
     if (this.secrets && !(value instanceof Written) && !(value instanceof Withheld)) this.secrets.notice(name, value);
   }
-  withhold(name) { this.values[name] = new Withheld(); }
+  withhold(name, why = `This run may not use the secret "${name}"`) { this.values[name] = new Withheld(why); }
+  knows(name) { if (this.given && has(this.given.values, name)) return true; for (let layer = this; layer; layer = layer.parent) if (has(layer.values, name)) return true; return false; }
 
   own(name) {
     const value = this.values[name];
-    if (value instanceof Withheld) throw new StepError(`This run may not use the secret "${name}"`);
+    if (value instanceof Withheld) throw new StepError(value.why);
     if (!(value instanceof Written)) return value;
     if (value.busy) throw new StepError(`Variable "${name}" uses itself`);
     value.busy = true;
@@ -47,10 +49,13 @@ export class Variables {
       const outer = this.parent;
       // Everything else is looked for from the top: a row may replace what is used here.
       const from = this.home || this;
-      const view = Object.assign(Object.create(Variables.prototype), { find: (other) => (other === name ? (outer ? outer.find(other, this === this.given) : undefined) : from.find(other)) });
+      const look = (other) => (other === name ? (outer ? outer.find(other, this === this.given) : undefined) : from.find(other));
+      if (value.uses && [...value.uses].every(([other, before]) => alike(look(other), before))) return value.result;
+      const uses = new Map();
+      const view = Object.assign(Object.create(Variables.prototype), { find: (other) => { const found = look(other); uses.set(other, found); return found; } });
       const result = view.value(value.input);
-      if (this.marked.has(name) && this.secrets) this.secrets.add(result);
-      this.put(name, result);
+      Object.assign(value, { uses, result });
+      if (this.secrets) { if (this.marked.has(name)) this.secrets.add(result); this.secrets.notice(name, result); }
       return result;
     } catch (error) {
       if (error instanceof StepError) throw error;
@@ -58,6 +63,11 @@ export class Variables {
     } finally { value.busy = false; }
   }
   exact(name, below = false) {
+    const found = this.search(name, below);
+    if (found && this.denied && this.denied.within(found.value)) throw new StepError(this.denied.why(name));
+    return found;
+  }
+  search(name, below) {
     if (!below && this.given && this !== this.given && has(this.given.values, name)) return { value: this.given.own(name) };
     for (let layer = this; layer; layer = layer.parent) if (has(layer.values, name)) return { value: layer.own(name) };
     return null;
@@ -117,10 +127,12 @@ export class Secrets {
   }
   // A value whose name says what it is, or an answer that holds such values.
   notice(name, value, depth = 0) {
-    if (SENSITIVE_NAME.test(name)) this.add(value);
+    if (isCredentialName(name)) this.add(value);
     else if (value && typeof value === 'object' && depth < 8) for (const [key, item] of Object.entries(value)) this.notice(key, item, depth + 1);
   }
   holds(text) { return this.clean(String(text)) !== String(text); }
+  // Is one of them, or a part of the value made of one?
+  within(value) { if (value == null) return false; const text = typeof value === 'object' ? JSON.stringify(value) : String(value); for (const secret of this.values) if (text.includes(secret)) return true; return false; }
   clean = (value) => {
     if (typeof value === 'string') {
       this.ordered ||= [...this.values].sort((a, b) => b.length - a.length);
@@ -146,7 +158,7 @@ export function shownBody(text, clean = (value) => value) {
 // A value as it may be shown: fields that hold credentials are masked by name.
 export function shownValue(value, name = '') {
   if (value === undefined || value === null || typeof value === 'boolean') return value;
-  if (SENSITIVE_NAME.test(name)) return MASK;
+  if (isCredentialName(name)) return MASK;
   if (typeof value === 'object') { try { return JSON.parse(redactBody(JSON.stringify(value))); } catch { return MASK; } }
   if (typeof value !== 'string' || value.length < 12) return value;
   const safe = redactBody(value);

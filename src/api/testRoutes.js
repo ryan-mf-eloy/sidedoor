@@ -12,7 +12,7 @@ import { parseDocument } from '../lib/importers.js';
 import YAML from 'yaml';
 
 const NAME = /^[A-Za-z_][\w-]*$/;
-const NOT_DEFINITION = ['id', 'workspaceId', 'version', 'position', 'createdAt', 'updatedAt', 'nextRunAt', 'last', 'recent', 'baseVersion'];
+const NOT_DEFINITION = ['id', 'workspaceId', 'version', 'position', 'createdAt', 'updatedAt', 'nextRunAt', 'last', 'recent', 'baseVersion', 'limits'];
 const definitionOf = (input) => Object.fromEntries(Object.entries(input).filter(([key]) => !NOT_DEFINITION.includes(key)));
 
 export function checked(input) {
@@ -35,6 +35,9 @@ export function environmentInput({ name, variables = [] }, old = []) {
   if (Object.keys(problems).length) throw new ApiError(400, Object.values(problems)[0], problems);
   return { name: name.trim(), variables: items };
 }
+// What an agent writes may do what a person agreed to, which its tool says; what a
+// person writes may do everything.
+const limitsFor = (actor, limits) => (actor && actor.kind === 'agent' ? (limits === undefined ? { places: [], secrets: [] } : limits) : null);
 const readable = (work) => { try { return work(); } catch (error) { if (error instanceof ImportError) throw new ApiError(400, error.message, { text: error.message }); throw error; } };
 
 export function addTestRoutes(r) {
@@ -42,11 +45,11 @@ export function addTestRoutes(r) {
   const testOf = (ctx, id) => ctx.tests.store.get(id) || (() => { throw new ApiError(404, 'Test not found'); })();
   const environmentOf = (ctx, id) => ctx.tests.store.environment(id) || (() => { throw new ApiError(404, 'Environment not found'); })();
   const runOf = (ctx, id) => ctx.tests.store.run(id) || (() => { throw new ApiError(404, 'Run not found'); })();
-  const create = (ctx, workspaceId, definition, { rename = false } = {}) => {
+  const create = (ctx, workspaceId, definition, { rename = false, limits = null } = {}) => {
     const { store } = ctx.tests;
     if (rename) definition = { ...definition, name: store.freeName(workspaceId, definition.name) };
     else if (store.byName(workspaceId, definition.name)) throw new ApiError(409, `There is already a test called "${definition.name}"`, { name: 'Already used' });
-    return store.create(workspaceId, definition);
+    return store.create(workspaceId, definition, limits);
   };
 
   r.get('/tests', ({ ctx, query }) => {
@@ -55,7 +58,7 @@ export function addTestRoutes(r) {
     const latest = store.latest(workspaceId);
     const recent = store.recent(workspaceId);
     return {
-      tests: store.list(workspaceId).map((test) => ({ id: test.id, name: test.name, suite: test.suite, description: test.description, tags: test.tags || [], enabled: test.enabled, everyMinutes: test.everyMinutes, nextRunAt: test.nextRunAt, steps: test.steps.length, rows: test.data ? test.data.length : 0, gives: gives(test), updatedAt: test.updatedAt, last: latest.get(test.id) || null, recent: recent.get(test.id) || [] })),
+      tests: store.list(workspaceId).map((test) => ({ id: test.id, name: test.name, suite: test.suite, description: test.description, tags: test.tags || [], enabled: test.enabled, everyMinutes: test.everyMinutes, nextRunAt: test.nextRunAt, steps: test.steps.length, rows: test.data ? test.data.length : 0, gives: gives(test), limits: test.limits, updatedAt: test.updatedAt, last: latest.get(test.id) || null, recent: recent.get(test.id) || [] })),
       environments: store.environments(workspaceId).map(maskEnvironment), environmentId: (store.activeEnvironment(workspaceId) || {}).id || null,
       running: store.runs(workspaceId, { limit: 20 }).filter((run) => !run.finishedAt),
     };
@@ -70,17 +73,20 @@ export function addTestRoutes(r) {
     const { value, problems } = normalize(input);
     return { definition: value, problems, ...(value ? { text: YAML.stringify(shortTest(value), { lineWidth: 0 }) } : {}) };
   });
-  r.post('/tests', ({ ctx, body }) => { const { workspaceId, ...definition } = body; return create(ctx, workspaceOf(ctx, workspaceId), checked(definitionOf(definition))); });
-  r.patch('/tests/:id', ({ ctx, params, body }) => {
+  r.post('/tests', ({ ctx, body, actor, limits }) => { const { workspaceId, ...definition } = body; return create(ctx, workspaceOf(ctx, workspaceId), checked(definitionOf(definition)), { limits: limitsFor(actor, limits) }); });
+  r.patch('/tests/:id', ({ ctx, params, body, actor, limits }) => {
     const old = testOf(ctx, params.id);
     if (body.baseVersion !== undefined && body.baseVersion !== old.version) throw new ApiError(409, 'This test was changed somewhere else in the meantime. Load it again before saving');
     const next = checked({ ...definitionOf(old), ...definitionOf(body) });
     const other = ctx.tests.store.byName(old.workspaceId, next.name);
     if (other && other.id !== old.id) throw new ApiError(409, `There is already a test called "${next.name}"`, { name: 'Already used' });
-    return ctx.tests.store.update(old.id, next);
+    // Turning it on or giving it another name says nothing about what it does.
+    const decides = actor.kind === 'agent' || ['steps', 'cleanup', 'variables', 'data'].some((key) => body[key] !== undefined);
+    return ctx.tests.store.update(old.id, next, decides ? limitsFor(actor, limits) : old.limits);
   });
+  r.post('/tests/:id/allow', ({ ctx, params }) => { testOf(ctx, params.id); return ctx.tests.store.allow(params.id); });
   r.delete('/tests/:id', ({ ctx, params }) => { testOf(ctx, params.id); ctx.tests.store.remove(params.id); return { ok: true }; });
-  r.post('/tests/:id/duplicate', ({ ctx, params }) => { const test = testOf(ctx, params.id); return create(ctx, test.workspaceId, { ...definitionOf(test), name: `${test.name.slice(0, 190)} copy`, everyMinutes: null }, { rename: true }); });
+  r.post('/tests/:id/duplicate', ({ ctx, params }) => { const test = testOf(ctx, params.id); return create(ctx, test.workspaceId, { ...definitionOf(test), name: `${test.name.slice(0, 190)} copy`, everyMinutes: null }, { rename: true, limits: test.limits }); });
   r.post('/tests/order', ({ ctx, body }) => { ctx.tests.store.order(body.ids.filter((id) => ctx.tests.store.get(id))); return { ok: true }; });
   r.post('/tests/examples/:id', async ({ ctx, params, body, actor }) => {
     const example = EXAMPLES.find((item) => item.id === params.id);
@@ -88,18 +94,18 @@ export function addTestRoutes(r) {
     const workspaceId = workspaceOf(ctx, body.workspaceId);
     // The mock it speaks about comes along, unless there is one.
     if (example.mock && !ctx.store.getEndpointBySlug(example.mock.slug)) await callRoute(ctx, 'POST', '/endpoints', { body: { ...example.mock, type: 'mock', workspaceId }, actor });
-    return create(ctx, workspaceId, checked(example.test), { rename: true });
+    return create(ctx, workspaceId, checked(example.test), { rename: true, limits: limitsFor(actor) });
   });
-  r.post('/tests/from-requests', ({ ctx, body }) => {
+  r.post('/tests/from-requests', ({ ctx, body, actor }) => {
     if (!body.requestIds.length) throw new ApiError(400, 'Choose at least one request', { requestIds: 'Required' });
     const requests = body.requestIds.map((id) => ctx.store.getRequest(id) || (() => { throw new ApiError(404, 'Request not found'); })()).sort((a, b) => a.receivedAt - b.receivedAt || a.seq - b.seq);
     const endpoints = new Map(requests.map((request) => [request.endpointId, ctx.store.getRawEndpoint(request.endpointId)]));
     const workspaces = new Set([...endpoints.values()].map((ep) => ep.workspace_id));
     if (workspaces.size > 1) throw new ApiError(400, 'All requests must be of the same workspace');
-    return create(ctx, [...workspaces][0], checked(fromRequests(requests, (id) => endpoints.get(id), { name: body.name })), { rename: true });
+    return create(ctx, [...workspaces][0], checked(fromRequests(requests, (id) => endpoints.get(id), { name: body.name })), { rename: true, limits: limitsFor(actor) });
   });
   r.post('/tests/import/preview', ({ body }) => readable(() => planTests(body.text, body)));
-  r.post('/tests/import', ({ ctx, body }) => {
+  r.post('/tests/import', ({ ctx, body, actor, limits }) => {
     const plan = readable(() => planTests(body.text, body));
     const workspaceId = workspaceOf(ctx, body.workspaceId);
     const wanted = body.names ? new Set(body.names) : null;
@@ -113,29 +119,30 @@ export function addTestRoutes(r) {
       const names = new Map();
       const point = (steps) => steps.map((step) => ({ ...step, ...(step.type === 'test' && names.has(step.test) ? { test: names.get(step.test) } : {}), ...(step.steps ? { steps: point(step.steps) } : {}) }));
       for (const test of tests) names.set(test.name, store.freeName(workspaceId, test.name));
-      const created = tests.map((test) => ({ ...test, steps: point(test.steps), cleanup: point(test.cleanup) })).map((test) => create(ctx, workspaceId, checked({ ...test, ...(body.unscheduled ? { everyMinutes: null } : {}) }), { rename: true }));
+      const created = tests.map((test) => ({ ...test, steps: point(test.steps), cleanup: point(test.cleanup) })).map((test) => create(ctx, workspaceId, checked({ ...test, ...(body.unscheduled ? { everyMinutes: null } : {}) }), { rename: true, limits: limitsFor(actor, limits) }));
       const environments = plan.environments.map((env) => {
         let { name } = env;
         for (let n = 2; store.environmentByName(workspaceId, name); n++) name = `${env.name} (${n})`;
-        return maskEnvironment(store.createEnvironment(workspaceId, environmentInput({ ...env, name })));
+        return maskEnvironment(store.createEnvironment(workspaceId, environmentInput({ ...env, name }), limitsFor(actor, limits)));
       });
       return { created: created.map(({ id, name, suite }) => ({ id, name, suite })), environments, warnings: plan.warnings };
     });
   });
 
   // ---- environments ----
-  r.post('/test-environments', ({ ctx, body }) => {
+  r.post('/test-environments', ({ ctx, body, actor, limits }) => {
     const workspaceId = workspaceOf(ctx, body.workspaceId);
     if (ctx.tests.store.environmentByName(workspaceId, body.name.trim())) throw new ApiError(409, `There is already an environment called "${body.name}"`, { name: 'Already used' });
-    return maskEnvironment(ctx.tests.store.createEnvironment(workspaceId, environmentInput(body)));
+    return maskEnvironment(ctx.tests.store.createEnvironment(workspaceId, environmentInput(body), limitsFor(actor, limits)));
   });
-  r.patch('/test-environments/:id', ({ ctx, params, body }) => {
+  r.patch('/test-environments/:id', ({ ctx, params, body, actor, limits }) => {
     const old = environmentOf(ctx, params.id);
     const next = environmentInput({ name: body.name ?? old.name, variables: body.variables ?? old.variables }, old.variables);
     const other = ctx.tests.store.environmentByName(old.workspaceId, next.name);
     if (other && other.id !== old.id) throw new ApiError(409, `There is already an environment called "${next.name}"`, { name: 'Already used' });
-    return maskEnvironment(ctx.tests.store.updateEnvironment(old.id, next));
+    return maskEnvironment(ctx.tests.store.updateEnvironment(old.id, next, body.variables === undefined && actor.kind !== 'agent' ? old.limits : limitsFor(actor, limits)));
   });
+  r.post('/test-environments/:id/allow', ({ ctx, params }) => { environmentOf(ctx, params.id); return maskEnvironment(ctx.tests.store.allowEnvironment(params.id)); });
   r.delete('/test-environments/:id', ({ ctx, params }) => { environmentOf(ctx, params.id); ctx.tests.store.removeEnvironment(params.id); return { ok: true }; });
   r.put('/test-environments/active', ({ ctx, body }) => {
     const workspaceId = workspaceOf(ctx, body.workspaceId);
@@ -152,7 +159,7 @@ export function addTestRoutes(r) {
     const same = (test) => JSON.stringify(shortTest(stored)) === JSON.stringify(shortTest(test));
     const written = definition ? checked(definitionOf(definition)) : null;
     const saved = !!stored && same(written);
-    const run = ctx.tests.run({ ...options, workspaceId: workspaceOf(ctx, workspaceId), ...(written ? { definition: { ...written, id: saved ? stored.id : null } } : {}), trigger: actor.kind === 'agent' ? 'agent' : stored && !saved ? 'draft' : body.trigger || (actor.kind === 'ui' ? 'manual' : 'api') });
+    const run = ctx.tests.run({ ...options, workspaceId: workspaceOf(ctx, workspaceId), ...(written ? { definition: { ...written, id: saved ? stored.id : null, ...(saved ? { limits: stored.limits } : {}) } } : {}), trigger: actor.kind === 'agent' ? 'agent' : stored && !saved ? 'draft' : body.trigger || (actor.kind === 'ui' ? 'manual' : 'api') });
     if (!wait) return run;
     // The one who asked may hang up; the run is stopped then.
     if (res) res.on('close', () => { if (!res.writableEnded) ctx.tests.cancel(run.id); });

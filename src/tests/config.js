@@ -3,7 +3,7 @@
 import { normalize, shortTest } from './definition.js';
 import { readEnvironment } from './importers.js';
 import { TestStore } from './store.js';
-import { hideCredentials } from './credentials.js';
+import { fillGaps, hideCredentials, hideValues } from './credentials.js';
 
 const sorted = (v) => (Array.isArray(v) ? v.map(sorted) : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sorted(v[k])])) : v);
 const canonical = (value) => JSON.stringify(sorted(value));
@@ -18,21 +18,17 @@ export function exportTests(store, workspaceId, reference) {
   const environments = tests.environments(workspaceId).map((env) => {
     const pick = (secret) => env.variables.filter((item) => !!item.secret === secret);
     const secrets = Object.fromEntries(pick(true).map((item) => [item.name, variable('env', env.name, item.name)]));
-    return { name: env.name, variables: Object.fromEntries(pick(false).map((item) => [item.name, item.value])), ...(Object.keys(secrets).length ? { secrets } : {}) };
+    return { name: env.name, variables: hideValues(Object.fromEntries(pick(false).map((item) => [item.name, item.value])), (path) => variable('env', env.name, ...path), []), ...(Object.keys(secrets).length ? { secrets } : {}) };
   });
   const list = tests.list(workspaceId).map((test) => hideCredentials(shortTest(test), (path) => variable('test', test.name, ...path)));
   return { ...(environments.length ? { environments } : {}), ...(list.length ? { tests: list } : {}) };
 }
 
-// A credential whose variable is not set stays as it is stored.
-const keepStored = (value, old, unset) => {
-  if (value === unset) return old ?? value;
-  if (Array.isArray(value)) return value.map((item, i) => keepStored(item, Array.isArray(old) ? old[i] : undefined, unset));
-  return value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, keepStored(item, old && typeof old === 'object' ? old[key] : undefined, unset)])) : value;
-};
+const has = (value, gap) => (typeof value === 'string' ? value.includes(gap) : !!value && typeof value === 'object' && Object.values(value).some((item) => has(item, gap)));
 
 // The file as it would be stored, with everything that is wrong in it.
-function wanted(doc, { fill, unset, clear }, tests, workspaceId) {
+// gap stands where a variable that is not set was named.
+function wanted(doc, { fill, gap, clear }, tests, workspaceId) {
   const problems = [];
   const environments = [];
   const definitions = [];
@@ -46,15 +42,25 @@ function wanted(doc, { fill, unset, clear }, tests, workspaceId) {
     const old = tests.environmentByName(workspaceId, env.name);
     // A secret whose variable is not set stays as it is stored. Where there is none it
     // is left out, so that a test that needs it says so instead of sending nothing.
-    env.variables = env.variables.map((item) => (item.value === unset ? { ...item, value: ((old && old.variables.find((v) => v.name === item.name)) || {}).value } : item)).filter((item) => item.value !== undefined);
+    env.variables = env.variables.map((item) => (has(item.value, gap) ? { ...item, value: ((old && old.variables.find((v) => v.name === item.name)) || {}).value } : item)).filter((item) => item.value !== undefined);
     const bad = env.variables.find((item) => !/^[A-Za-z_][\w-]*$/.test(item.name));
     if (bad) { problems.push({ slug: `environment "${env.name}"`, error: `"${bad.name}": use letters, numbers, _ and -, starting with a letter` }); continue; }
     environments.push({ env, old });
   }
   for (const [i, raw] of (doc.tests || []).entries()) {
     const before = raw && typeof raw.name === 'string' ? tests.byName(workspaceId, raw.name) : null;
-    const { value, problems: found } = normalize(clear(keepStored(fill(raw), before && shortTest(before), unset)));
-    if (found) { problems.push({ slug: `test ${raw && raw.name ? `"${raw.name}"` : `number ${i + 1}`}`, error: describe(found) }); continue; }
+    const slug = `test ${raw && raw.name ? `"${raw.name}"` : `number ${i + 1}`}`;
+    const missing = new Set();
+    let source = fill(raw, missing);
+    // A credential whose variable is not set stays as it is stored.
+    if (before && has(source, gap)) {
+      const read = normalize(source).value;
+      const kept = read && fillGaps(shortTest(read), shortTest(before), gap);
+      if (kept && kept.lost.length) { problems.push({ slug, error: `${kept.lost.slice(0, 5).join(', ')}: ${[...missing].slice(0, 5).join(', ')} ${missing.size === 1 ? 'is' : 'are'} not set, and what is stored does not fit. Set ${missing.size === 1 ? 'it' : 'them'} and apply the file again` }); continue; }
+      if (kept) source = kept.value;
+    }
+    const { value, problems: found } = normalize(clear(source));
+    if (found) { problems.push({ slug, error: describe(found) }); continue; }
     once('test', value.name);
     definitions.push({ value, old: tests.byName(workspaceId, value.name) });
   }
