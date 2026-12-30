@@ -108,7 +108,7 @@ svg { flex-shrink: 0; display: block; }
 .field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .field > label, .field > .label { font-size: var(--fs-sm); font-weight: 500; color: var(--text-2); }
 .hint { font-size: var(--fs-xs); color: var(--text-3); }
-.label-row { display: flex; align-items: center; gap: 5px; min-width: 0; } .field > .label-row > label { font-size: var(--fs-sm); font-weight: 500; color: var(--text-2); }
+.label-row { display: flex; align-items: center; gap: 5px; min-width: 0; } .field > .label-row > label, .field > .label-row > .label { font-size: var(--fs-sm); font-weight: 500; color: var(--text-2); }
 .tip { display: inline-grid; place-items: center; width: 20px; height: 20px; flex-shrink: 0; margin: -3px 0; border-radius: 50%; color: var(--text-3); cursor: help; } .tip:hover, .tip:focus-visible { color: var(--text-1); background: var(--surface-3); } .headed { gap: 5px; } .headed > .btn, .headed > .grow + * { margin-left: var(--sp-1); }
 .tooltip { position: fixed; inset: auto; margin: 0; z-index: 300; width: max-content; max-width: min(320px, calc(100vw - 16px)); padding: 7px 10px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--surface-3); color: var(--text-1); font-size: var(--fs-xs); line-height: 1.45; overflow-wrap: anywhere; white-space: pre-line; box-shadow: var(--shadow); pointer-events: none; }
 .error { font-size: var(--fs-xs); color: var(--danger); }
