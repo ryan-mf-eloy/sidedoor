@@ -8,7 +8,7 @@ import { pause } from './steps.js';
 import { CookieJar } from './cookies.js';
 import { runTest } from './runner.js';
 import { WorkflowStore } from '../workflows/store.js';
-import { inOrder, verdict } from '../workflows/plan.js';
+import { inOrder, verdict } from '../../public/core/board-plan.js';
 import { StepError } from './errors.js';
 import { isCredentialName } from './names.js';
 import { MASK } from './variables.js';

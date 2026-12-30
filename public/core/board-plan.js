@@ -1,5 +1,6 @@
 // In which order the tests of a workflow run, and whether one gets its turn. They run
-// one after another: tests share the mocks and webhooks of the app.
+// one after another: tests share the mocks and webhooks of the app. The server decides
+// by it, and the canvas shows it.
 
 // From top to bottom and from left to right, but never before what leads to it.
 export function inOrder(nodes, links) {

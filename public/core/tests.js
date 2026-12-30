@@ -2,8 +2,7 @@
 import * as api from './api.js';
 import { plural, t } from './i18n.js';
 import { mutate, set, state, throttle, toast, update } from './store.js';
-import { go, href, replaceQuery } from './data.js';
-import { readdress } from './trail.js';
+import { followWorkspace, go, replaceQuery } from './data.js';
 import { resultsById, testDraft, testForApi } from './test-drafts.js';
 
 export const finished = (run) => !!run && !['queued', 'running'].includes(run.status);
@@ -32,7 +31,7 @@ const chosen = () => ({ environmentId: (state.tests && state.tests.environmentId
 export async function openTest(id) {
   const test = await api.get(`/tests/${id}`);
   if (state.route.params.test !== id) return;
-  if (test.workspaceId !== state.workspace) { state.workspace = test.workspaceId; await loadTests(); readdress(href(state.route.name, state.route.params, state.route.query)); }
+  await followWorkspace(test.workspaceId);
   set({ test, testView: { testId: id, run: null, rows: [], result: null, live: new Map() } });
   const [last] = await api.get(`/test-runs?workspace=${test.workspaceId}&test=${id}&limit=1`);
   if (last && state.testView && state.testView.testId === id && !state.testView.run) await follow(last.id);
@@ -49,7 +48,7 @@ async function follow(runId, wanted) {
   const run = await newestRun(runId);
   if (state.testView !== view) return;
   // What is run from the editor has only this test, stored or not.
-  const rows = view.own === run.id ? run.results : run.results.filter((item) => item.testId === view.testId);
+  const rows = view.own === run.id ? run.results : run.results.filter((item) => (view.nodeId ? item.nodeId === view.nodeId : item.testId === view.testId));
   const row = rows.find((item) => item.id === wanted) || rows.find((item) => item.status === 'failed') || rows[0];
   const result = row && row.startedAt && !['queued', 'running'].includes(row.status) ? await api.get(`/test-results/${row.id}`) : null;
   if (state.testView !== view) return;
@@ -64,6 +63,12 @@ async function follow(runId, wanted) {
   }
   update();
   if (!finished(run) && ended.has(runId)) await follow(runId, wanted);
+}
+// The same for a test that stands on a canvas: one card of a run of many.
+export async function lookAt(test, runId, nodeId) {
+  const view = { testId: test.id, nodeId, of: runId, run: null, rows: [], result: null, live: new Map() };
+  set({ testView: view });
+  if (runId) await follow(runId);
 }
 export const showRow = (id) => mutate(() => follow(state.testView.run.id, id));
 export async function runDraft(test, definition) {
@@ -104,6 +109,7 @@ export const stopRun = (id) => mutate(() => api.post(`/test-runs/${id}/cancel`))
 export async function openTestRun(id, resultId) {
   const run = await newestRun(id);
   if (state.route.params.run !== id) return;
+  await followWorkspace(run.workspaceId);
   const before = state.testRun && state.testRun.id === id ? state.testRun : null;
   set({ testRun: run, ...(before ? {} : { testResult: null }) });
   // Until one is chosen by hand, the first that failed is the one to look at.

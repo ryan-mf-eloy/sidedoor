@@ -4,7 +4,7 @@
 // api: { ctx, inside(workspaceId) }
 import { ownAddress, reaches } from '../api/reach.js';
 import { withScheme } from '../lib/target.js';
-import { inOrder } from '../workflows/plan.js';
+import { inOrder } from '../../public/core/board-plan.js';
 import { hasCredentials } from './credentials.js';
 import { allSteps, shortTest } from './definition.js';
 

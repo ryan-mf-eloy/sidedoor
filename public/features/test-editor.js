@@ -21,20 +21,18 @@ const mocks = () => state.endpoints.filter((ep) => ep.type === 'mock' && ep.prot
 const endpointOf = (reference) => state.endpoints.find((ep) => ep.slug === reference || ep.id === reference || ep.name.toLowerCase() === String(reference).toLowerCase());
 const seconds = (label, ms, onpick, { id, hint, error, min = 0 } = {}) => field(label, input(ms === '' ? '' : ms / 1000, (v) => onpick(v === '' ? 0 : Math.round(Number(v) * 1000)), { type: 'number', min, step: 'any' }), { id, hint: hint || t('In seconds'), error });
 
-// ---------------- the page ----------------
-export function testScreen() {
-  const { test } = state;
-  if (!test || test.id !== state.route.params.test || !state.tests) return loading();
-  if (!catalog) { catalog = []; api.get('/events/catalog').then((list) => { catalog = list; update(); }, () => {}); }
-  const part = PARTS().some(([id]) => id === state.route.params.part) ? state.route.params.part : '';
+const loadCatalog = () => { if (!catalog) { catalog = []; api.get('/events/catalog').then((list) => { catalog = list; update(); }, () => {}); } };
+// The form of a test with what can be done with it: on its own page, and beside a canvas.
+function working(test, onSaved = () => {}) {
   const entry = form(formKey(test), testDraft(test));
   // After a refusal the step with the first mistake is the one to look at.
-  const toMistake = () => { const found = Object.keys(entry.errors).map((path) => /^(?:steps|cleanup)\.\d+(?:\.steps\.\d+)*/.exec(path)).find(Boolean); const step = found && at(entry.value, found[0]); if (step && state.route.params.part === '') choose(step.id); };
+  const toMistake = () => { const found = Object.keys(entry.errors).map((path) => /^(?:steps|cleanup)\.\d+(?:\.steps\.\d+)*/.exec(path)).find(Boolean); const step = found && at(entry.value, found[0]); if (step && !state.route.params.part) choose(step.id); };
   const save = async () => { entry.notRun = false; const saved = await submit(entry, async (draft) => {
-    const saved = await api.patch(`/tests/${test.id}`, { ...testForApi(draft), baseVersion: test.version });
-    state.test = saved;
+    const fresh = await api.patch(`/tests/${test.id}`, { ...testForApi(draft), baseVersion: test.version });
+    if (state.test && state.test.id === fresh.id) state.test = fresh;
     loadTests().catch(() => {});
-    return testDraft(saved);
+    onSaved(fresh);
+    return testDraft(fresh);
   }); if (!saved) toMistake(); return saved; };
   const view = state.testView && state.testView.testId === test.id ? state.testView : null;
   const busy = view && view.run && !finished(view.run);
@@ -43,6 +41,32 @@ export function testScreen() {
     try { await runDraft(test, testForApi(draft)); Object.assign(entry, { errors: {}, failed: null }); }
     catch (error) { if (!error.fields || !Object.keys(error.fields).length) throw error; Object.assign(entry, { errors: error.fields, failed: error.message, notRun: true }); toMistake(); }
   }, { busy: `run-${test.id}` });
+  return { entry, save, run, view, busy };
+}
+const barOf = (entry, save) => saveBar(entry, save, { ...(entry.notRun ? { failure: t('Not run. {reason}') } : {}), describe: (path) => placeOf(entry.value, path) });
+// The parts of the editor for a test that is open beside a canvas.
+export function testBeside(test, onSaved) {
+  loadCatalog();
+  const { entry, save, run, view, busy } = working(test, onSaved);
+  const { value } = entry;
+  const found = findStep(value, state.route.query.step);
+  return {
+    entry, busy, found, name: found && stepTitle(found.step), failed: () => failedLine(entry, view, busy),
+    steps: () => h('div', { class: 'stack tight' }, value.steps.length > 0 && stepList(entry, 'steps', found), value.cleanup.length > 0 && [h('h4', {}, t('Clean-up')), stepList(entry, 'cleanup', found)], h('div', {}, addMenu(entry, 'steps', t('Add step')))),
+    step: () => stepPanel(test, entry, found, run), bar: () => barOf(entry, save),
+    // Enter in a field does not save, as on the page of the test.
+    form: (...parts) => h('form', { class: 'stack', onsubmit: (event) => { event.preventDefault(); save(); }, onkeydown: noEnter }, parts),
+  };
+}
+const noEnter = (event) => { if (event.key === 'Enter' && event.target.tagName === 'INPUT' && !event.defaultPrevented && !(event.ctrlKey || event.metaKey)) event.preventDefault(); };
+
+// ---------------- the page ----------------
+export function testScreen() {
+  const { test } = state;
+  if (!test || test.id !== state.route.params.test || !state.tests) return loading();
+  loadCatalog();
+  const part = PARTS().some(([id]) => id === state.route.params.part) ? state.route.params.part : '';
+  const { entry, save, run, view, busy } = working(test);
   // A run of what was thrown away says nothing about the test that is left.
   entry.discarded = () => { if (state.testView && state.testView.own) openTest(test.id).catch(() => {}); };
   shortcuts = { run: () => (busy ? null : run()), save: () => (isDirty(entry) ? save() : null) };
@@ -56,10 +80,10 @@ export function testScreen() {
     h('nav', { class: 'tabs', 'aria-label': t('Parts of this test') }, PARTS().map(([id, label]) => h('a', { key: id, href: href('test', { test: test.id, part: id }), 'aria-current': id === part ? 'page' : undefined }, label))),
     part !== 'runs' && failedLine(entry, view, busy),
     part === '' && entry.value.description && h('p', { class: 'small muted', style: 'max-width:80ch' }, entry.value.description),
-    part !== 'runs' && agentNote(test.limits, true, `/tests/${test.id}`),
-    part === 'runs' ? runsPart() : h('form', { class: 'stack', key: part || 'steps', onsubmit: (event) => { event.preventDefault(); save(); }, onkeydown: (event) => { if (event.key === 'Enter' && event.target.tagName === 'INPUT' && !event.defaultPrevented && !(event.ctrlKey || event.metaKey)) event.preventDefault(); } },
+    part !== 'runs' && agentNote(test.limits, 'test', `/tests/${test.id}`),
+    part === 'runs' ? runsPart() : h('form', { class: 'stack', key: part || 'steps', onsubmit: (event) => { event.preventDefault(); save(); }, onkeydown: noEnter },
       part === '' && stepsPart(test, entry, view, run), part === 'data' && dataPart(entry), part === 'settings' && settingsPart(entry),
-      h('div', { class: 'inset dock' }, saveBar(entry, save, { ...(entry.notRun ? { failure: t('Not run. {reason}') } : {}), describe: (path) => placeOf(entry.value, path) }))));
+      h('div', { class: 'inset dock' }, barOf(entry, save))));
 }
 
 // The name is changed where it stands; a new test asks for it at once.
@@ -89,7 +113,7 @@ function addressHint(text, entry) {
   for (let i = 0; i < 3; i++) out = out.replace(/\{\{\s*([A-Za-z_][\w-]*)\s*\}\}/g, (all, name) => known(name) || all);
   const [first] = names;
   if (out === text) return known(first) === undefined ? null : t('{name} is empty. Give it a value.', { name: first });
-  const from = shared.has(first) ? h('a', { class: 'link', href: href('test-environments') }, t('Change {name} in {environment}', { name: first, environment: environment.name })) : own.has(first) ? h('a', { class: 'link', href: href('test', { test: state.route.params.test, part: 'data' }) }, t('Change {name}', { name: first })) : null;
+  const from = shared.has(first) ? h('a', { class: 'link', href: href('test-environments') }, t('Change {name} in {environment}', { name: first, environment: environment.name })) : own.has(first) ? h('a', { class: 'link', href: href('test', { test: state.test.id, part: 'data' }) }, t('Change {name}', { name: first })) : null;
   return h('span', {}, t('Goes to {address}', { address: '' }), h('code', { class: 'break' }, out), from && [' · ', from]);
 }
 

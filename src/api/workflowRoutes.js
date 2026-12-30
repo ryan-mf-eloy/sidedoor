@@ -1,9 +1,11 @@
 // Workflows over the admin API.
 import YAML from 'yaml';
-import { arrange, placeNew } from '../../public/core/board-layout.js';
+import { arrange, heightOf, placeNew, widthOf } from '../../public/core/board-layout.js';
 import { ApiError } from './router.js';
-import { inOrder } from '../workflows/plan.js';
+import { callRoute } from './call.js';
+import { inOrder } from '../../public/core/board-plan.js';
 import { MAX, normalize, short } from '../workflows/definition.js';
+import { example } from '../workflows/example.js';
 import { Connections, connect, uses, withUses } from '../workflows/map.js';
 import { slugify } from '../lib/ids.js';
 import { workflowOutlook } from '../tests/outlook.js';
@@ -23,6 +25,7 @@ export function checkedWorkflow(ctx, workspaceId, input, old = null) {
   if (problems) { const [where, message] = Object.entries(problems)[0]; throw new ApiError(400, `${where}: ${message}`, problems); }
   return value;
 }
+const contentIn = (map) => (node) => (node.kind === 'test' ? map.test(node.ref) : node.kind === 'endpoint' ? map.endpoint(node.ref) : null);
 // Cards that were added get a place; the content decides how much room they need.
 export function laidOut(value, map, { all = false, show = [] } = {}) {
   let { nodes } = value;
@@ -30,7 +33,7 @@ export function laidOut(value, map, { all = false, show = [] } = {}) {
   if (nodes.length > MAX.nodes) throw new ApiError(400, `A workflow has at most ${MAX.nodes} cards`, { nodes: 'Too many' });
   if (!all && nodes.every((node) => Number.isFinite(node.x) && Number.isFinite(node.y))) return { ...value, nodes };
   const { edges } = connect(nodes, map);
-  const contentOf = (node) => (node.kind === 'test' ? map.test(node.ref) : node.kind === 'endpoint' ? map.endpoint(node.ref) : null);
+  const contentOf = contentIn(map);
   const at = all ? arrange(nodes, value.links, edges, contentOf) : null;
   return { ...value, nodes: at ? nodes.map((node) => ({ ...node, ...at.get(node.id) })) : placeNew(nodes, value.links, edges, contentOf) };
 }
@@ -59,9 +62,12 @@ export function addWorkflowRoutes(r) {
   r.get('/workflows', ({ ctx, query }) => {
     const workspaceId = workspaceOf(ctx, query.workspace);
     const { workflows, store } = ctx.tests;
-    return workflows.list(workspaceId).map(({ nodes, links: _links, ...workflow }) => {
+    const map = new Connections(ctx, workspaceId);
+    return workflows.list(workspaceId).map(({ nodes, links, ...workflow }) => {
       const count = (kind) => nodes.filter((node) => node.kind === kind).length;
-      return { ...workflow, tests: count('test'), endpoints: count('endpoint'), last: store.runs(workspaceId, { workflowId: workflow.id, limit: 1 })[0] || null };
+      const boxes = nodes.map((node) => ({ id: node.id, kind: node.kind, x: node.x, y: node.y, w: widthOf(node), h: heightOf(node, contentIn(map)(node)) }));
+      const lines = [...new Map(connect(nodes, map).edges.map((edge) => [`${edge.from} ${edge.to}`, [edge.from, edge.to, edge.how]])).values()];
+      return { ...workflow, tests: count('test'), endpoints: count('endpoint'), last: store.runs(workspaceId, { workflowId: workflow.id, limit: 1 })[0] || null, picture: { boxes, links: [...lines, ...links.map((link) => [link.from, link.to, 'then'])] } };
     });
   });
   r.get('/workflows/:id', ({ ctx, params }) => viewOf(ctx, workflowOf(ctx, params.id)));
@@ -76,6 +82,21 @@ export function addWorkflowRoutes(r) {
     if (workflows.byName(workspaceId, value.name)) throw new ApiError(409, `There is already a workflow called "${value.name}"`, { name: 'Already used' });
     const made = laidOut(value, map, { show: testIds.length || everything ? value.nodes.map((node) => node.id) : [] });
     return viewOf(ctx, workflows.create(workspaceId, made, limitsFor(actor, limits)), map);
+  });
+  // Slugs are unique in all workspaces, names of tests in one.
+  r.post('/workflows/example', async ({ ctx, body, actor }) => {
+    const workspaceId = workspaceOf(ctx, body.workspaceId);
+    const { store, workflows } = ctx.tests;
+    const free = (slug) => { let name = slug; for (let n = 2; ctx.store.getEndpointBySlug(name); n++) name = `${slug}-${n}`; return name; };
+    const [shop, events] = ['example-shop', 'example-events'].map(free);
+    const made = example(shop, events);
+    const call = (path, input) => callRoute(ctx, 'POST', path, { body: input, actor });
+    const [mock] = [await call('/endpoints', { ...made.endpoints[0], workspaceId }), await call('/endpoints', { ...made.endpoints[1], workspaceId })];
+    for (const route of made.routes) await call(`/endpoints/${mock.id}/routes`, route);
+    const ids = {};
+    for (const { key, ...test } of made.tests) ids[key] = (await call('/tests', { ...test, workspaceId, name: store.freeName(workspaceId, test.name) })).id;
+    const nodes = made.nodes.map((node) => (node.test ? { ...node, id: node.test, test: ids[node.test] } : node));
+    return call('/workflows', { workspaceId, name: workflows.freeName(workspaceId, 'Example: an order and its refund'), description: 'Shows how tests follow each other, hand values on and take another way when one fails.', nodes, links: made.links });
   });
   r.patch('/workflows/:id', ({ ctx, params, body, actor, limits }) => {
     const { workflows } = ctx.tests;

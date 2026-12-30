@@ -8,7 +8,7 @@ import { MASK } from '../lib/secrets.js';
 import { hasGap, hideCredentials, patched } from '../tests/credentials.js';
 import { workflowOutlook } from '../tests/outlook.js';
 import { WHEN, short } from '../workflows/definition.js';
-import { after } from '../workflows/plan.js';
+import { after } from '../../public/core/board-plan.js';
 import { WAIT_MS, allowed, effectsOf, environmentOf, literalSecret, need, outcome, theirs } from './testTools.js';
 
 const READ = { readOnlyHint: true, destructiveHint: false, openWorldHint: false };

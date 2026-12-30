@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { bootTestApp, api } from './helpers.js';
 import { normalize, placeOf, short } from '../src/workflows/definition.js';
-import { after, inOrder, verdict } from '../src/workflows/plan.js';
+import { after, inOrder, verdict } from '../public/core/board-plan.js';
 import { SIZE, arrange, boundsOf, heightOf, lineAt, linesOf, placeNew, widthOf } from '../public/core/board-layout.js';
 
 const BIN = fileURLToPath(new URL('../bin/sidegate.js', import.meta.url));

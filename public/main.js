@@ -7,7 +7,7 @@ import { parseHash } from './core/router.js';
 import { arrive, distance, leave, placeOf, restoreScroll } from './core/trail.js';
 import { syncPopup } from './core/popup.js';
 import { number, plural, relative, t } from './core/i18n.js';
-import { anyDirty, closeDialog, copyText, describe, flushDeletes, forgetForms, isDirty, onUpdate, openDialog, set, settle, state, update, updateNow } from './core/store.js';
+import { anyDirty, closeDialog, copyText, describe, flushDeletes, isDirty, onUpdate, openDialog, set, settle, state, update, updateNow } from './core/store.js';
 import { enter, go, href, loadAgents, loadApprovals, loadEndpoints, loadState, onLive, reloadEverything } from './core/data.js';
 import { button, callName, confirm, dialogView, empty, icon, input, linkButton, loading, menu, note, protocolName, toasts } from './components/base.js';
 import { createScreen, dashboard, deleteWorkspace, editWorkspace, endpointHref, endpointList, switchWorkspace, workspaceBadge } from './features/lists.js';
@@ -17,6 +17,9 @@ import { accessScreen, agentsScreen, settingsScreen } from './features/system.js
 import { environmentsScreen, newTest, testRunScreen, testRunsScreen, testsScreen } from './features/tests.js';
 import { runTests } from './core/tests.js';
 import { testScreen } from './features/test-editor.js';
+import { save as saveBoard } from './core/workflows.js';
+import { workflowScreen } from './features/workflow.js';
+import { workflowsScreen } from './features/workflows.js';
 import { backLink, crumbs, levels, screenTitle, section } from './features/where.js';
 import { helpScreen, shortcutList } from './features/how.js';
 
@@ -33,6 +36,7 @@ const NAV = () => [
   ['webhooks', t('Webhooks'), 'webhook', href('webhooks'), state.counts.webhooks],
   ['mocks', t('Mock servers'), 'mock', href('mocks'), state.counts.mocks],
   ['tests', t('Tests'), 'flask', href('tests'), failingTests() || (state.tests ? state.tests.tests.length : 0), failingTests() > 0, t('failing')],
+  ['workflows', t('Workflows'), 'flow', href('workflows')],
   null,
   ['access', t('Public access'), 'globe', href('access')],
   ['agents', t('AI agents'), 'mcp', href('agents', { tab: waitingTab() }), waiting(), true],
@@ -93,7 +97,7 @@ function workspaceSwitcher(id) {
 // ---------------- screens ----------------
 function notFound() {
   const { params } = state.route;
-  const title = params.test ? t('This test no longer exists') : params.run ? t('This run no longer exists') : params.request ? t('This request no longer exists') : params.id ? t('This endpoint no longer exists') : t('This page does not exist');
+  const title = params.workflow ? t('This workflow no longer exists') : params.test ? t('This test no longer exists') : params.run ? t('This run no longer exists') : params.request ? t('This request no longer exists') : params.id ? t('This endpoint no longer exists') : t('This page does not exist');
   return h('div', { class: 'page' }, h('div', { class: 'card' }, empty(title, params.id ? t('It may have been deleted, or cleaned up by the history limits.') : null, params.request && state.endpoint && linkButton(t('Open its endpoint'), endpointHref(state.endpoint)), linkButton(t('Go to dashboard'), href('dashboard'), { kind: 'primary' }))));
 }
 function screen() {
@@ -114,6 +118,8 @@ function screen() {
     case 'test-environments': return environmentsScreen();
     case 'test': return testScreen();
     case 'test-run': return testRunScreen();
+    case 'workflows': return workflowsScreen();
+    case 'workflow': return workflowScreen();
     default: return notFound();
   }
 }
@@ -146,7 +152,7 @@ function app() {
   return h('div', { class: `shell ${state.sidebarCollapsed ? 'collapsed' : ''}` },
     h('a', { class: 'skip', href: '#main', onclick: (event) => { event.preventDefault(); document.getElementById('main').focus(); } }, t('Skip to content')),
     sidebar(current),
-    h('div', { class: 'main' }, topbar(), banners(), h('main', { id: 'main', tabindex: '-1', key: 'main' }, h('div', { key: `${state.route.name}|${state.route.params.id || state.route.params.test || state.route.params.run || state.route.params.kind || ''}|${state.route.params.request || ''}`, style: 'height:100%' }, guarded(screen)))),
+    h('div', { class: 'main' }, topbar(), banners(), h('main', { id: 'main', tabindex: '-1', key: 'main' }, h('div', { key: `${state.route.name}|${state.route.params.id || state.route.params.test || state.route.params.run || state.route.params.workflow || state.route.params.kind || ''}|${state.route.params.request || ''}`, style: 'height:100%' }, guarded(screen)))),
     bottomNav(current));
 }
 function title() {
@@ -177,6 +183,7 @@ function openPalette() {
       ...view.endpoints.map((item) => ({ key: item.id, icon: item.type === 'mock' ? 'mock' : 'webhook', label: item.name, detail: [protocolName(item), `/${item.slug}`, ...(view.text ? (item.routes || []).map((route) => route.path).filter((path) => path.includes(view.text.trim())).slice(0, 1) : []), workspace(item)].filter(Boolean).join(' · '), run: leave(() => { location.hash = `#/w/${encodeURIComponent(item.workspaceId)}/endpoints/${encodeURIComponent(item.id)}`; }) })),
       ...[...NAV().filter(Boolean), HELP()].map(([key, label, name, to]) => ({ key, icon: name, label, detail: t('Go to'), run: leave(() => { location.hash = to; }) })),
       ...(state.tests ? state.tests.tests : []).map((test) => ({ key: test.id, icon: 'flask', label: test.name, detail: [t('Test'), test.suite, ...test.tags.map((tag) => `#${tag}`)].filter(Boolean).join(' · '), run: leave(() => go('test', { test: test.id, part: '' })) })),
+      ...(state.workflows || []).map((item) => ({ key: item.id, icon: 'flow', label: item.name, detail: t('Workflow'), run: leave(() => go('workflow', { workflow: item.id })) })),
       { key: 'nt', icon: 'plus', label: t('New test'), detail: t('Create'), run: leave(() => newTest()) }, { key: 'rt', icon: 'play', label: t('Run all tests'), detail: t('Tests'), run: leave(() => runTests({}, { open: true })) },
       { key: 'nw', icon: 'plus', label: t('New webhook'), detail: t('Create'), run: leave(() => go('new', { kind: 'webhook' })) }, { key: 'nm', icon: 'plus', label: t('New mock'), detail: t('Create'), run: leave(() => go('new', { kind: 'mock' })) }, { key: 'na', icon: 'mcp', label: t('Connect an agent'), detail: t('Create'), run: leave(() => go('agents', { tab: 'connect' })) },
       { key: 'help', icon: 'keyboard', label: t('Shortcuts'), detail: t('Help'), run: leave(openHelp) },
@@ -214,19 +221,23 @@ let returning = false;
 async function navigate() {
   if (returning) { returning = false; return; }
   const route = parseHash(location.hash);
-  const own = ({ params }) => (params.id ? `ep-${params.id}-` : params.test ? `test-${params.test}-` : null);
-  const leaving = own(state.route) && own(state.route) !== own(route) ? own(state.route) : null;
-  const dirty = leaving && Object.entries(state.forms).some(([key, entry]) => key.startsWith(leaving) && isDirty(entry));
+  // What was typed belongs to an endpoint or a test; beside a canvas, to any of its tests.
+  const own = ({ params }) => (params.id ? `ep-${params.id}-` : params.test ? `test-${params.test}-` : params.workflow ? 'test-' : null);
+  const [here, there] = [own(state.route), own(route)];
+  const stays = here === there && state.route.params.workflow === route.params.workflow;
+  const leaving = here && !stays ? Object.keys(state.forms).filter((key) => key.startsWith(here) && !(route.params.test && key.startsWith(there))) : [];
+  const forget = () => { for (const key of leaving) delete state.forms[key]; };
+  const dirty = leaving.find((key) => isDirty(state.forms[key]));
   if (dirty) {
     const target = location.hash;
     const steps = distance(target);
     const again = () => { if (steps) history.go(steps); else location.hash = target; };
     returning = true;
     if (steps) history.go(-steps); else history.back();
-    confirm({ title: t('Leave without saving?'), text: t('Your changes to {name} have not been saved.', { name: state.endpoint ? state.endpoint.name : state.test ? state.test.name : '' }), action: t('Leave'), danger: true, run: () => { forgetForms(leaving); again(); } });
+    confirm({ title: t('Leave without saving?'), text: t('Your changes to {name} have not been saved.', { name: state.endpoint ? state.endpoint.name : (dirty.startsWith('test-') && state.forms[dirty].value.name) || '' }), action: t('Leave'), danger: true, run: () => { forget(); again(); } });
     return;
   }
-  if (leaving) forgetForms(leaving);
+  forget();
   const moved = placeOf(state.route) !== placeOf(route);
   if (moved) leave();
   const back = arrive(route);
@@ -241,7 +252,7 @@ async function navigate() {
 }
 addEventListener('hashchange', navigate);
 addEventListener('beforeunload', (event) => { if (anyDirty()) event.preventDefault(); });
-addEventListener('pagehide', () => { flushDeletes(); });
+addEventListener('pagehide', () => { flushDeletes(); saveBoard({ keepalive: true }); });
 setInterval(() => { if (!document.hidden && state.ready) update(); }, 30_000); // relative times
 
 // ---------------- start ----------------

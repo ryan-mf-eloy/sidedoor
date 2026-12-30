@@ -10,6 +10,7 @@ import { fileInput } from './import.js';
 import { history, resultView, statusBadge, statusSign, statusText } from './test-result.js';
 import { newId } from '../core/test-drafts.js';
 import { readdress } from '../core/trail.js';
+import { reloadBoard } from '../core/workflows.js';
 
 const TABS = () => [['tests', t('Tests')], ['test-runs', t('Runs')], ['test-environments', t('Environments')]];
 const tabs = (current) => h('nav', { class: 'tabs', 'aria-label': t('Tests') }, TABS().map(([id, label]) => h('a', { key: id, href: href(id), 'aria-current': id === current ? 'page' : undefined }, label)));
@@ -31,7 +32,8 @@ const addEnvironment = () => mutate(async () => {
 // ---------------- list ----------------
 const open = async (definition) => { const made = await mutate(() => api.post('/tests', { workspaceId: state.workspace, ...definition })); if (made) { state.busy.rename = made.id; await loadTests(); go('test', { test: made.id, part: '' }); } };
 const freeName = (base) => { const taken = new Set(state.tests.tests.map((test) => test.name.toLowerCase())); let name = base; for (let n = 2; taken.has(name.toLowerCase()); n++) name = `${base} ${n}`; return name; };
-export const newTest = (suite = '') => open({ name: freeName(t('New test')), suite, steps: [{ request: 'GET {{baseUrl}}/', checks: [{ status: 200 }] }], ...(environmentOf() && environmentOf().variables.some((item) => item.name === 'baseUrl') ? {} : { variables: { baseUrl: 'http://localhost:3000' } }) });
+export const newTestBody = (suite = '') => ({ name: freeName(t('New test')), suite, steps: [{ request: 'GET {{baseUrl}}/', checks: [{ status: 200 }] }], ...(environmentOf() && environmentOf().variables.some((item) => item.name === 'baseUrl') ? {} : { variables: { baseUrl: 'http://localhost:3000' } }) });
+export const newTest = (suite = '') => open(newTestBody(suite));
 export async function testFromRequests(ids) {
   const made = await mutate(() => api.post('/tests/from-requests', { requestIds: ids }), { done: t('Test created. Look through its steps before you rely on it.') });
   if (made) { await loadTests(); go('test', { test: made.id, part: '' }); }
@@ -44,7 +46,7 @@ export async function viewSource(test) {
   const found = await mutate(() => api.get(`/tests/${test.id}/source`));
   if (found) openDialog({ render: (id) => dialogView({ id, size: 'wide', title: test.name, body: [h('p', { class: 'small muted' }, t('This is how the test is written in sidegate.yaml, under “tests”. Keep the file in Git and run it with: sidegate test --file sidegate.yaml')), code(found.text, { language: 'yaml', id: 'source', raw: true })], footer: (close) => [button(t('Close'), close, { kind: 'primary' })] }) });
 }
-const every = (minutes) => (minutes % 1440 === 0 ? plural(minutes / 1440, 'Every day', 'Every {n} days') : minutes % 60 === 0 ? plural(minutes / 60, 'Every hour', 'Every {n} hours') : plural(minutes, 'Every minute', 'Every {n} minutes'));
+export const every = (minutes) => (minutes % 1440 === 0 ? plural(minutes / 1440, 'Every day', 'Every {n} days') : minutes % 60 === 0 ? plural(minutes / 60, 'Every hour', 'Every {n} hours') : plural(minutes, 'Every minute', 'Every {n} minutes'));
 
 function testRow(test) {
   const running = state.tests.running.length > 0 && test.last && ['running', 'queued'].includes(test.last.status);
@@ -142,19 +144,21 @@ export function testRunScreen() {
 const history_ = (result) => readdress(href('test-run', state.route.params, { result }));
 
 // What an agent wrote does only what was agreed to, until a person says otherwise.
-export function agentNote(limits, isTest, path) {
+// kind: 'test', 'workflow' or 'environment'
+export function agentNote(limits, kind, path) {
   if (!limits) return null;
   const { places, secrets } = limits;
   const allow = () => mutate(async () => {
     const changed = await api.post(`${path}/allow`, {});
-    if (isTest && state.test && state.test.id === changed.id) state.test = changed;
+    if (kind === 'test' && state.test && state.test.id === changed.id) state.test = changed;
+    if (kind === 'workflow') await reloadBoard();
     await loadTests();
     toast(t('Allowed'), { kind: 'success' });
   });
   const where = places.includes('*') ? null : places.length ? t('It may only send to this computer and to {places}', { places: places.join(', ') }) : t('It may only send to this computer');
-  const uses = !isTest ? null : secrets.length ? t('of your secrets it may only use {names}', { names: secrets.join(', ') }) : t('it may use none of your secrets');
+  const uses = kind === 'environment' ? null : secrets.length ? t('of your secrets it may only use {names}', { names: secrets.join(', ') }) : t('it may use none of your secrets');
   const says = [where, uses].filter(Boolean).join(where && uses ? t(', and ') : '');
-  return h('div', { class: 'row wrap agent-note' }, h('div', { class: 'grow', style: 'flex-basis:280px' }, note('', h('strong', {}, isTest ? t('An agent wrote this test.') : t('An agent wrote this environment.')), says && ` ${says[0].toUpperCase()}${says.slice(1)}.`, ` ${t('Saving a change of yours allows everything.')}`)), button(t('Allow everything'), allow, { small: true }));
+  return h('div', { class: 'row wrap agent-note' }, h('div', { class: 'grow', style: 'flex-basis:280px' }, note('', h('strong', {}, { test: t('An agent wrote this test.'), workflow: t('An agent put values into this workflow, or passes them on.'), environment: t('An agent wrote this environment.') }[kind]), says && ` ${says[0].toUpperCase()}${says.slice(1)}.`, kind !== 'workflow' && ` ${t('Saving a change of yours allows everything.')}`)), button(t('Allow everything'), allow, { small: true }));
 }
 
 // ---------------- environments ----------------
@@ -174,7 +178,7 @@ function environmentCard(env) {
     h('div', { class: 'row wrap', style: 'align-items:flex-end' }, h('div', { class: 'grow' }, field(t('Name'), input(value.name, (v) => edit(entry, (f) => { f.name = v; })), { id: `env-${env.id}`, error: errors.name })),
       active ? h('span', { style: 'padding-bottom:7px' }, badge(t('In use'), 'success')) : button(t('Use this one'), () => chooseEnvironment(env.id), { small: true }),
       button('', () => confirm({ title: t('Delete {name}?', { name: env.name }), text: t('Its variables and secrets are deleted. Tests that need them will fail.'), action: t('Delete environment'), danger: true, run: async () => { if (await mutate(() => api.del(`/test-environments/${env.id}`))) { delete state.forms[key]; await loadTests(); } } }), { small: true, kind: 'ghost', icon: 'trash', label: t('Delete {name}', { name: env.name }) })),
-    agentNote(env.limits, false, `/test-environments/${env.id}`),
+    agentNote(env.limits, 'environment', `/test-environments/${env.id}`),
     value.variables.length > 0 && h('div', { class: 'pairs' }, value.variables.map((item, i) => {
       const change = (name) => (v) => edit(entry, (f) => { f.variables[i][name] = v; });
       const shown = item.secret && !state.busy[`show-${item.key}`];

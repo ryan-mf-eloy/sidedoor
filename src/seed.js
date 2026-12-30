@@ -10,6 +10,9 @@ import { presetFor } from './lib/hmac.js';
 import { defaultAuth, defaultHmac, defaultRate } from './store.js';
 import { TestStore } from './tests/store.js';
 import { normalize } from './tests/definition.js';
+import { WorkflowStore } from './workflows/store.js';
+import { Connections } from './workflows/map.js';
+import { checkedWorkflow, laidOut } from './api/workflowRoutes.js';
 
 const config = loadConfig();
 let release;
@@ -24,7 +27,7 @@ const store = new Store(db);
 const reset = process.argv.includes('--reset');
 
 function clearAll() {
-  for (const t of ['test_runs', 'tests', 'test_environments', 'requests', 'match_rules', 'scenarios', 'endpoints', 'projects', 'funnel_history', 'workspaces']) {
+  for (const t of ['workflows', 'test_runs', 'tests', 'test_environments', 'requests', 'match_rules', 'scenarios', 'endpoints', 'projects', 'funnel_history', 'workspaces']) {
     db.exec(`DELETE FROM ${t}`);
   }
   db.exec("UPDATE funnel_state SET active=0, since=NULL, base_url=NULL, region=NULL, machine=NULL, last_error=NULL WHERE id=1");
@@ -96,6 +99,17 @@ function seedMock(wsId, projectId, def, scenarios, rules, reqCount) {
   return id;
 }
 
+// All of them in an order, with what they call.
+function seedWorkflow(workspaceId, tests) {
+  const ctx = { store, config, ingestPort: config.ingestPort, tests: { store: tests } };
+  const [first, refused, amounts, events] = ['A charge is created', 'A refused card is explained', 'Amounts are accepted', 'Repeated events arrive signed'];
+  const value = checkedWorkflow(ctx, workspaceId, {
+    name: 'Payments, from charge to event', description: 'Everything that has to work before a release.',
+    nodes: [first, amounts, refused, events, { note: 'Refused cards are only worth a look when charging works at all.', color: 'yellow' }],
+    links: [{ from: first, to: amounts }, { from: first, to: refused }, { from: amounts, to: events }, { from: refused, to: events, when: 'always' }],
+  });
+  new WorkflowStore(store).create(workspaceId, laidOut(value, new Connections(ctx, workspaceId), { all: true, show: value.nodes.filter((node) => node.kind === 'test').map((node) => node.id) }));
+}
 // Tests of the mocks above, so that they work without an app to test.
 function seedTests(workspaceId) {
   const tests = new TestStore(store);
@@ -109,6 +123,7 @@ function seedTests(workspaceId) {
     { name: 'Amounts are accepted', suite: 'Payments', data: [{ name: 'small', amount: 100 }, { name: 'usual', amount: 4990 }, { name: 'large', amount: 999900 }], steps: [charge('{{amount | number}}', [{ status: 200 }])] },
     { name: 'Repeated events arrive signed', suite: 'Webhooks', tags: ['webhooks'], steps: [{ name: 'Send the same event three times', event: 'stripe payment_intent.succeeded', to: 'stripe-prod', duplicates: 2 }, { name: 'All three have a valid signature', expect: 'stripe-prod', signature: 'valid', exactly: 3 }] },
   ]) tests.create(workspaceId, normalize(definition).value);
+  seedWorkflow(workspaceId, tests);
 }
 
 function run() {
@@ -174,7 +189,7 @@ function run() {
 
   seedTests(wsId);
 
-  console.log('Seeded 3 workspaces, 2 projects, 6 endpoints, 4 tests and captured requests.');
+  console.log('Seeded 3 workspaces, 2 projects, 6 endpoints, 4 tests, a workflow and captured requests.');
   console.log('Active workspace: Sidegate. Run the app with `npm start`.');
 }
 

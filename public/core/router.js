@@ -15,6 +15,8 @@ const SCREENS = [
   ['settings', 'settings'],
   ['help', 'help'],
   ['tests', 'tests'],
+  ['workflows', 'workflows'],
+  ['workflow', 'workflows/:workflow'],
   ['test-runs', 'test-runs'],
   ['test-environments', 'test-environments'],
   ['test', 'tests/:test/:part'],

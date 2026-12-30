@@ -260,7 +260,7 @@ export const workspaceBadge = (workspace) => h('span', { class: 'ws-icon', style
 export async function switchWorkspace(id) {
   if (id === state.workspace) return;
   state.workspace = id;
-  Object.assign(state, { endpoints: [], projects: [], activity: [], overview: null, endpoint: null, listSearch: '' });
+  Object.assign(state, { endpoints: [], workflows: null, projects: [], activity: [], overview: null, endpoint: null, listSearch: '' });
   go('dashboard');
   // Also the default for new tabs and for tools that name no workspace.
   await mutate(() => api.post(`/workspaces/${id}/activate`));
