@@ -23,9 +23,9 @@ const devinFile = () => (process.platform === 'win32' ? join(appData(), 'devin',
 
 const cli = (binary, args) => ({ binary, args });
 export const CLIENTS = [
-  { id: 'claude-code', logo: 'claude-code.png', name: 'Claude Code', cli: cli('claude', ['mcp', 'add', '--scope', 'user', NAME, '--']), remove: ['mcp', 'remove', '--scope', 'user', NAME], checked: '2026-12-30' },
+  { id: 'claude-code', logo: 'claude-code.svg', name: 'Claude Code', cli: cli('claude', ['mcp', 'add', '--scope', 'user', NAME, '--']), remove: ['mcp', 'remove', '--scope', 'user', NAME], checked: '2026-12-30' },
   { id: 'claude-desktop', logo: 'claude.svg', name: 'Claude Desktop', file: claudeDesktopFile, at: ['mcpServers', NAME], restart: true, checked: '2026-12-30' },
-  { id: 'codex', logo: 'codex.png', name: 'Codex and ChatGPT desktop', cli: cli('codex', ['mcp', 'add', NAME, '--']), remove: ['mcp', 'remove', NAME], checked: '2026-12-30' },
+  { id: 'codex', logo: 'codex.svg', name: 'Codex and ChatGPT desktop', cli: cli('codex', ['mcp', 'add', NAME, '--']), remove: ['mcp', 'remove', NAME], checked: '2026-12-30' },
   { id: 'antigravity', logo: 'antigravity.svg', name: 'Google Antigravity', cli: cli('agy', ['mcp', 'add', NAME, '--']), remove: ['mcp', 'remove', NAME], file: () => home('.gemini', 'config', 'mcp_config.json'), at: ['mcpServers', NAME], checked: '2026-12-30' },
   { id: 'gemini-cli', logo: 'gemini-cli.png', name: 'Gemini CLI', cli: cli('gemini', ['mcp', 'add', '-s', 'user', NAME]), separator: true, remove: ['mcp', 'remove', '-s', 'user', NAME], file: () => home('.gemini', 'settings.json'), at: ['mcpServers', NAME], checked: '2026-12-30' },
   { id: 'cursor', logo: 'cursor.svg', name: 'Cursor', file: () => home('.cursor', 'mcp.json'), at: ['mcpServers', NAME], entry: (c) => server(c, { type: 'stdio' }), checked: '2026-12-30',
@@ -33,7 +33,7 @@ export const CLIENTS = [
   { id: 'vscode', logo: 'vscode.svg', name: 'VS Code and GitHub Copilot', file: () => join(process.env.COPILOT_HOME || home('.copilot'), 'mcp-config.json'), at: ['mcpServers', NAME], entry: (c) => server(c, { type: 'stdio', tools: ['*'] }), checked: '2026-12-30',
     link: () => `vscode:mcp/install?${encodeURIComponent(JSON.stringify({ name: NAME, type: 'stdio', ...launch('vscode') }))}` },
   { id: 'devin', logo: 'devin.svg', name: 'Devin Desktop (formerly Windsurf)', cli: cli('devin', ['mcp', 'add', '-s', 'user', NAME, '--']), remove: ['mcp', 'remove', '-s', 'user', NAME], file: devinFile, at: ['mcpServers', NAME], checked: '2026-12-30' },
-  { id: 'zed', logo: 'zed.png', name: 'Zed', at: ['context_servers', NAME], entry: (c) => server(c, { env: {} }), note: 'Open Settings, then AI, MCP Servers, and add this.', checked: '2026-12-30' },
+  { id: 'zed', logo: 'zed.svg', name: 'Zed', at: ['context_servers', NAME], entry: (c) => server(c, { env: {} }), note: 'Open Settings, then AI, MCP Servers, and add this.', checked: '2026-12-30' },
   { id: 'jetbrains', logo: 'jetbrains.svg', name: 'JetBrains AI Assistant', at: ['mcpServers', NAME], note: 'Settings, Tools, AI Assistant, Model Context Protocol, Add. Paste this.', checked: '2026-12-30' },
   { id: 'cline', logo: 'cline.svg', name: 'Cline', cli: cli('cline', ['mcp', 'add', NAME, '--yes', '--']), at: ['mcpServers', NAME], checked: '2026-12-30' },
   { id: 'goose', logo: 'goose.svg', name: 'Goose', at: ['mcpServers', NAME], checked: '2026-12-30',

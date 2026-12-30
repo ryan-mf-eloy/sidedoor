@@ -6,13 +6,18 @@ import { icons } from './icons.js';
 import { codeStatus, escCode, highlightCode } from '../code-format.js';
 import { attachTemplateAssist } from './template-picker.js';
 
-// Official logos, shown as they are. The name next to one is its text.
-const logoTile = (src, size) => h('span', { class: 'logo', style: `width:${size}px;height:${size}px;padding:${Math.round(size / 9)}px` }, h('img', { src, alt: '', width: size, height: size }));
+// Official logos, without a background of their own. The ones that are a single
+// colour take the colour of the text, so they stay visible in both themes. The
+// name next to a logo is its text.
+const ONE_COLOUR = /\/(openai|cline|cursor|devin|zed|goose|mcp)\.svg$/;
+const logoMark = (src, size) => (ONE_COLOUR.test(src)
+  ? h('span', { class: 'logo mono', 'aria-hidden': 'true', style: `width:${size}px;height:${size}px;-webkit-mask-image:url(${src});mask-image:url(${src})` })
+  : h('img', { class: 'logo', src, alt: '', width: size, height: size }));
 export function clientLogo(clientId, size = 32) {
   const client = state.agentOptions && state.agentOptions.clients.find((item) => item.id === clientId);
-  return logoTile((client && client.logo) || '/logos/mcp.svg', size);
+  return logoMark((client && client.logo) || '/logos/mcp.svg', size);
 }
-export const icon = (name, options = {}) => (name === 'mcp' ? h('span', { style: 'display:inline-flex;margin:-2px' }, logoTile('/logos/mcp.svg', (options.w || 16) + 4)) : h('span', { html: icons[name]({ w: 16, ...options }), style: 'display:inline-flex', 'aria-hidden': 'true' }));
+export const icon = (name, options = {}) => (name === 'mcp' ? logoMark('/logos/mcp.svg', options.w || 16) : h('span', { html: icons[name]({ w: 16, ...options }), style: 'display:inline-flex', 'aria-hidden': 'true' }));
 
 // button('Save', save, { kind: 'primary', icon: 'check' }). With `label` the
 // button shows only its icon and the label becomes its accessible name.

@@ -112,7 +112,7 @@ function agentList() {
     const [label, tone] = AGENT_STATES[agent.status] || [agent.status, ''];
     const pending = agent.status === 'pending';
     return h('section', { key: agent.id, class: 'card stack' },
-      h('div', { class: 'row wrap' }, clientLogo(agent.client, 40), h('div', { class: 'grow' }, h('h2', {}, agent.name), h('div', { class: 'small muted' }, `${clientName(agent.client)} · ${agent.lastUsedAt ? t('used {time}', { time: relative(agent.lastUsedAt) }) : t('never used')} · ${plural(agent.callsToday, '{n} call today', '{n} calls today')}`)), badge(t(label), tone),
+      h('div', { class: 'row wrap' }, clientLogo(agent.client, 34), h('div', { class: 'grow' }, h('h2', {}, agent.name), h('div', { class: 'small muted' }, `${clientName(agent.client)} · ${agent.lastUsedAt ? t('used {time}', { time: relative(agent.lastUsedAt) }) : t('never used')} · ${plural(agent.callsToday, '{n} call today', '{n} calls today')}`)), badge(t(label), tone),
         !pending && moreMenu(`ag-${agent.id}`, t('More actions for {name}', { name: agent.name }), [
           { label: t('Change permissions'), icon: 'shield', run: () => editAgent(agent) },
           { label: t('New token'), icon: 'replay', run: () => confirm({ title: t('Replace the token of {name}?', { name: agent.name }), text: t('The current token stops working at once.'), action: t('Replace token'), danger: true, run: async () => { const result = await mutate(() => api.post(`/agents/${agent.id}/rotate`)); if (result) showToken(result); } }) },
@@ -163,7 +163,7 @@ function connectWizard() {
   const head = [h('div', {}, linkButton(t('Back to agents'), href('agents', { tab: 'list' }), { kind: 'ghost', small: true, icon: 'chevLeft' })), h('h1', {}, t('Connect an agent')), h('ol', { class: 'timeline' }, [t('Choose the app'), t('Decide what it may do'), t('Install')].map((label, i) => h('li', { key: i, class: i + 1 < wizard.step ? 'ok' : '', 'aria-current': i + 1 === wizard.step ? 'step' : undefined, style: i + 1 === wizard.step ? 'color:var(--text-1);font-weight:600' : '' }, `${i + 1}. ${label}`)))];
   if (wizard.step === 1 || !client) {
     const pick = (item) => { Object.assign(wizard, { client: item.id, step: item.group === 'public' ? 3 : 2, plan: null, result: null, error: null }); update(); };
-    const option = (item) => h('button', { key: item.id, type: 'button', class: 'choice', onclick: () => pick(item) }, clientLogo(item.id, 36), h('span', { class: 'grow', style: 'align-self:center' }, h('span', { class: 'strong' }, t(item.name)), item.detected && [' ', badge(t('Found here'), 'success')]));
+    const option = (item) => h('button', { key: item.id, type: 'button', class: 'choice', onclick: () => pick(item) }, clientLogo(item.id, 30), h('span', { class: 'grow', style: 'align-self:center' }, h('span', { class: 'strong' }, t(item.name)), item.detected && [' ', badge(t('Found here'), 'success')]));
     const local = clients.filter((item) => item.group !== 'public').sort((a, b) => b.detected - a.detected);
     return [head, h('div', { class: 'grid2' }, local.map(option)), h('h2', {}, t('Agents that run on the web')), h('p', { class: 'small muted' }, t('They cannot reach this computer by themselves.')), h('div', { class: 'grid2' }, clients.filter((item) => item.group === 'public').map(option))];
   }
@@ -177,12 +177,12 @@ function connectWizard() {
       await loadAgents();
       if (client.install === 'automatic') await planInstall();
     };
-    return [head, h('div', { class: 'row' }, clientLogo(client.id, 40), h('h2', {}, t(client.name))), field(t('Name'), input(entry.value.name, (v) => edit(entry, (f) => { f.name = v; })), { error: entry.errors.name, id: 'ag-name' }), permissionFields(entry.value, (change) => edit(entry, change)), field(t('Access ends'), select(entry.value.days, EXPIRY(), (v) => edit(entry, (f) => { f.days = v; })), { id: 'ag-days' }), entry.failed && note('danger', entry.failed),
+    return [head, h('div', { class: 'row' }, clientLogo(client.id, 34), h('h2', {}, t(client.name))), field(t('Name'), input(entry.value.name, (v) => edit(entry, (f) => { f.name = v; })), { error: entry.errors.name, id: 'ag-name' }), permissionFields(entry.value, (change) => edit(entry, change)), field(t('Access ends'), select(entry.value.days, EXPIRY(), (v) => edit(entry, (f) => { f.days = v; })), { id: 'ag-days' }), entry.failed && note('danger', entry.failed),
       h('div', { class: 'row' }, button(entry.saving ? t('Creating…') : t('Continue'), next, { kind: 'primary', disabled: entry.saving }), button(t('Back'), () => { wizard.step = 1; update(); }, { kind: 'ghost' }))];
   }
   const done = () => { restart(); go('agents', { tab: 'list' }); };
   const { plan, result } = wizard;
-  return [head, h('div', { class: 'row' }, clientLogo(client.id, 40), h('h2', {}, t(client.name))),
+  return [head, h('div', { class: 'row' }, clientLogo(client.id, 34), h('h2', {}, t(client.name))),
     client.note && note(client.group === 'public' ? 'warning' : '', t(client.note)),
     wizard.error && note('danger', wizard.error),
     plan && !plan.applied && h('section', { class: 'card stack' }, h('h3', {}, plan.command ? t('This command will run on this computer') : t('This file will be changed')), plan.file && h('code', { class: 'small break' }, plan.file), code(plan.command || plan.after, { language: plan.command ? 'shell' : 'json', id: 'plan' }), plan.file && plan.before && h('p', { class: 'small muted' }, t('Only the “sidedoor” entry is added. The rest stays as it is, and a copy of the file is kept.')), h('div', {}, button(state.busy.install ? t('Installing…') : t('Install'), applyInstall, { kind: 'primary', disabled: state.busy.install }))),
@@ -214,7 +214,7 @@ function approvalList() {
   if (!approvals.length) return h('div', { class: 'stack' }, gone, h('div', { class: 'card' }, empty(t('Nothing is waiting for you'), t('When an agent wants to do something you asked to confirm, it appears here.'))));
   const decide = (item, decision) => mutate(async () => { try { await api.post(`/approvals/${item.id}/decision`, { decision }); } finally { await loadApprovals(); } });
   return h('div', { class: 'stack' }, gone, approvals.map((item) => h('section', { key: item.id, class: 'card stack', style: item.id === state.route.params.item ? 'border-color:var(--accent)' : '', mount: (el) => { if (item.id === state.route.params.item) el.scrollIntoView({ block: 'center' }); } },
-    h('div', { class: 'row wrap' }, clientLogo(clientOf(item.agentId), 40), h('div', { class: 'grow' }, h('div', { class: 'small muted' }, t('{name} wants to', { name: item.agentName })), h('h2', { class: 'break' }, t(item.title))), h('span', { class: 'small muted' }, t('expires {time}', { time: relative(item.expiresAt) }))),
+    h('div', { class: 'row wrap' }, clientLogo(clientOf(item.agentId), 34), h('div', { class: 'grow' }, h('div', { class: 'small muted' }, t('{name} wants to', { name: item.agentName })), h('h2', { class: 'break' }, t(item.title))), h('span', { class: 'small muted' }, t('expires {time}', { time: relative(item.expiresAt) }))),
     item.summary && h('p', { class: 'break', style: 'white-space:pre-wrap' }, t(item.summary)),
     item.destination && h('div', { class: 'row wrap' }, h('span', { class: 'strong small' }, t('Sends data to')), h('code', { class: 'break' }, item.destination)),
     item.effects && item.effects.length > 0 && h('ul', { class: 'card inset small stack tight', style: 'max-height:260px;overflow:auto', tabindex: '0', 'aria-label': t('What it would do') }, item.effects.map((effect, i) => h('li', { key: i, class: 'break', style: 'white-space:pre-wrap' }, KNOWN_EFFECTS.has(effect) ? t(effect) : effect))),

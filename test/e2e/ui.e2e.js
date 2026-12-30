@@ -707,14 +707,19 @@ test('an agent is installed in a client, asks, and is answered on the screen', o
   t.after(() => { for (const [name, value] of Object.entries(before)) if (value === undefined) delete process.env[name]; else process.env[name] = value; rmSync(home, { recursive: true, force: true }); });
   mkdirSync(join(home, '.cursor'));
   const page = await open(t, '#/agents/connect');
-  // Every client shows its own logo, whole, on white in both themes.
+  // Every client shows its own logo without a tile behind it. Those of a single
+  // colour follow the text, so that they are visible in both themes.
   for (const colorScheme of ['dark', 'light']) {
     await page.emulateMedia({ colorScheme });
     await page.waitForFunction(() => [...document.images].every((img) => img.complete && img.naturalWidth > 0));
-    const logos = await page.locator('.choice .logo').evaluateAll((tiles) => tiles.map((tile) => [tile.firstChild.getAttribute('src'), tile.firstChild.alt, getComputedStyle(tile).backgroundColor]));
+    const logos = await page.locator('.choice .logo').evaluateAll((marks) => marks.map((mark) => {
+      const style = getComputedStyle(mark);
+      return mark.tagName === 'IMG' ? { src: mark.getAttribute('src'), plain: mark.alt === '' && style.backgroundColor === 'rgba(0, 0, 0, 0)' }
+        : { src: new URL(/url\("?([^")]+)/.exec(style.maskImage)[1]).pathname, plain: style.backgroundColor === getComputedStyle(mark.parentElement).color };
+    }));
     const { clients } = (await api(app, 'GET', '/agents/options')).json;
-    assert.deepEqual(logos.map(([src]) => src).sort(), clients.map((client) => client.logo).sort());
-    assert.ok(logos.every(([, alt, color]) => alt === '' && color === 'rgb(255, 255, 255)'));
+    assert.deepEqual(logos.map(({ src }) => src).sort(), clients.map((client) => client.logo).sort());
+    assert.ok(logos.every(({ plain }) => plain), JSON.stringify(logos));
   }
   await page.getByRole('button', { name: /^Cursor/ }).click();
   await page.getByRole('radio', { name: /^Always ask/ }).click();
