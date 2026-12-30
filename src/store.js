@@ -198,6 +198,17 @@ export class Store {
     const row = this.db.prepare('SELECT * FROM endpoints WHERE slug=?').get(slug);
     return row ? this.hydrateEndpoint(row) : null;
   }
+  // For answering requests: the scenarios of a mock are left out until its route is
+  // known, because a large mock has far more of them than one answer needs.
+  getEndpointForTraffic(slug) {
+    const row = this.db.prepare('SELECT * FROM endpoints WHERE slug=?').get(slug);
+    return row ? this.hydrateEndpoint(row, { scenarios: [], matchRules: [], routes: row.type === 'mock' ? this.listRoutes(row.id) : [] }) : null;
+  }
+  loadRoute(endpointId, route) {
+    route.scenarios = this.db.prepare('SELECT * FROM scenarios WHERE endpoint_id=? AND route_id IS ? ORDER BY position, rowid').all(endpointId, route.id).map((r) => this.hydrateScenario(r));
+    route.matchRules = this.db.prepare('SELECT * FROM match_rules WHERE endpoint_id=? AND route_id IS ? ORDER BY position, rowid').all(endpointId, route.id).map(hydrateMatchRule);
+    return route;
+  }
   getRawEndpoint(id) { return plain(this.db.prepare('SELECT * FROM endpoints WHERE id=?').get(id)); }
 
   hydrateEndpoint(row, loaded = null) {
@@ -1321,6 +1332,8 @@ export class Store {
     );
     return this.getFunnel();
   }
+  getTunnelProcess() { return safeParse(getAppState(this.db, 'tunnel_process'), {}) || {}; }
+  setTunnelProcess(value) { setAppState(this.db, 'tunnel_process', JSON.stringify(value)); }
   addFunnelHistory({ label, detail, kind = 'up' }) {
     this.db.prepare('INSERT INTO funnel_history(id,label,detail,kind,at) VALUES(?,?,?,?,?)')
       .run(newId('fh'), label, detail || null, kind, Date.now());

@@ -71,7 +71,7 @@ export function createIngestHandler(ctx) {
     }
 
     const slug = slugOf(url.pathname);
-    const ep = ctx.store.getEndpointBySlug(slug);
+    const ep = ctx.store.getEndpointForTraffic(slug);
     if (!ep) {
       return respond(404, { 'Content-Type': 'application/json' }, JSON.stringify({ error: 'no endpoint for /' + slug }));
     }

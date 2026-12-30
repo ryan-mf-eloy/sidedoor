@@ -1,7 +1,7 @@
 // Other ways to be reachable from the internet, for people without Tailscale.
 // Each one runs as a child process for as long as Sidedoor does; the interface
 // and the stored state are those of tailscale.js.
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 
 export const TUNNELS = {
   cloudflare: { name: 'Cloudflare Tunnel', binary: 'cloudflared', args: (port) => ['tunnel', '--no-autoupdate', '--url', `http://127.0.0.1:${port}`], url: /https:\/\/[a-z0-9-]+\.trycloudflare\.com/ },
@@ -14,7 +14,19 @@ export class Exposure {
     Object.assign(this, { store, config, events, tailscale, binaries, child: null, closed: false, queue: Promise.resolve() });
     // A tunnel dies with the process that started it.
     const state = store.getFunnel();
-    if (state && state.provider && state.provider !== 'tailscale') store.setFunnel({ active: 0, since: null, base_url: null, provider: null });
+    if (state && state.provider && state.provider !== 'tailscale') {
+      this.endOrphan();
+      store.setFunnel({ active: 0, since: null, base_url: null, provider: null });
+    }
+  }
+  // After a crash the tunnel of the last run may still be open to the internet.
+  // Process numbers are reused, so it is ended only if it still is that program.
+  endOrphan() {
+    const { pid, command } = this.store.getTunnelProcess();
+    if (!pid || process.platform === 'win32') return;
+    const found = spawnSync('ps', ['-ww', '-o', 'args=', '-p', String(pid)], { encoding: 'utf8', timeout: 3000 });
+    if (command && String(found.stdout || '').trim().endsWith(command)) { try { process.kill(pid); this.store.addFunnelHistory({ label: 'Tunnel of the previous run closed', kind: 'down' }); } catch { /* it has just ended */ } }
+    this.store.setTunnelProcess({});
   }
   get ingestPort() { return this.ingest ? this.ingest() : this.config.ingestPort; }
   summary() { return this.tailscale.summary(); }
@@ -49,6 +61,7 @@ export class Exposure {
       const child = spawn(this.binaries[provider] || binary, args(this.ingestPort), { stdio: ['ignore', 'pipe', 'pipe'] });
       this.child = child;
       this.starting = child;
+      this.store.setTunnelProcess({ pid: child.pid, command: args(this.ingestPort).join(' ') });
       let output = '';
       let settled = false;
       const settle = (state) => { if (!settled) { settled = true; this.starting = null; clearTimeout(timer); resolve(state); } };

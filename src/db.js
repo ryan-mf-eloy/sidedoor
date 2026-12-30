@@ -103,6 +103,10 @@ const MIGRATIONS = {
     addColumns(db, 'mock_routes', { validation: 'TEXT' });
     addColumns(db, 'funnel_state', { provider: 'TEXT' });
   },
+  10: (db) => {
+    // Finds the scenarios of one route without reading every stored body.
+    db.exec('CREATE INDEX IF NOT EXISTS idx_scenarios_route ON scenarios(endpoint_id, route_id, position)');
+  },
 };
 const SCHEMA_VERSION = Math.max(...Object.keys(MIGRATIONS).map(Number));
 const KEPT_BACKUPS = 3;

@@ -3,6 +3,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import { spawn } from 'node:child_process';
+import { openDb } from '../src/db.js';
+import { Store } from '../src/store.js';
 import { chmodSync, lstatSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -250,6 +253,30 @@ test('tunnels opened at the same time are all accounted for', { skip: process.pl
   await api(app, 'POST', '/funnel/disable');
   await app.close();
   for (const pid of readFileSync(join(dir, 'pids'), 'utf8').trim().split('\n')) assert.throws(() => process.kill(Number(pid), 0), pid);
+});
+
+test('a tunnel left open by a crash is closed by the next start', { skip: process.platform === 'win32' }, async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'sd-orphan-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const args = ['-e', 'setInterval(()=>{},1000)', 'tunnel', '--url', 'http://127.0.0.1:1'];
+  const orphan = spawn(process.execPath, args, { stdio: 'ignore' });
+  const other = spawn(process.execPath, args.slice(0, 2), { stdio: 'ignore' });
+  t.after(() => { orphan.kill(); other.kill(); });
+  const start = async (pid) => {
+    const store = new Store(openDb(join(dir, 'x.db')));
+    store.setFunnel({ active: 1, provider: 'cloudflare', base_url: 'https://x.trycloudflare.com' });
+    store.setTunnelProcess({ pid, command: args.slice(2).join(' ') });
+    store.db.close();
+    const app = await bootTestApp({ dbPath: join(dir, 'x.db') });
+    assert.equal(app.store.getFunnel().active, 0);
+    await app.close();
+  };
+  const ended = new Promise((r) => { orphan.once('exit', r); });
+  await start(orphan.pid);
+  await ended;
+  await start(other.pid);
+  assert.equal(other.exitCode, null);
+  assert.equal(other.signalCode, null);
 });
 
 test('client files keep comments, links and the first backup', { skip: process.platform === 'win32' }, async (t) => {

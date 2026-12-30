@@ -17,7 +17,7 @@ const HANG_MS = 120_000;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function routesOf(ep) {
-  const main = { id: null, methods: allowedMethods(ep), path: ep.path || '/', pathMode: ep.path_mode || 'exact', mode: ep.mode, selection: ep.selection || {}, enabled: true, scenarios: ep.scenarios, matchRules: ep.matchRules };
+  const main = { id: null, methods: allowedMethods(ep), path: ep.path || '/', pathMode: ep.path_mode || 'exact', mode: ep.mode, selection: ep.selection || {}, enabled: true };
   return [main, ...(ep.routes || []).filter((route) => route.enabled)];
 }
 
@@ -149,6 +149,7 @@ export async function handleMock(ctx, ep, rc, respond) {
   if (!found) return void refuse(404, { error: 'not_found', message: 'No route of this mock has that path', routes: routesOf(ep).slice(0, 20).map((r) => `${r.methods.join('|') || '*'} ${r.path}`) }, { record: { outcome: 'unmatched', eventLabel: 'Path not found' } });
   if (found.allow) { const allow = found.allow.join(', '); return void refuse(405, { error: 'method_not_allowed', expected: allow }, { headers: { Allow: allow }, record: { outcome: 'unmatched', eventLabel: 'Method not allowed' } }); }
   const { route, params } = found;
+  store.loadRoute(ep.id, route);
 
   const { signature, refusal } = checkAccess(ctx, ep, rc);
   if (refusal) return void refuse(refusal.status, refusal.body, { headers: refusal.headers, record: { eventLabel: refusal.kind === 'rate' ? 'Rate limited' : 'Unauthorized', ...refusal.extra } });
