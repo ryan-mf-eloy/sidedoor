@@ -37,7 +37,7 @@ Publisher**, choose GitHub Actions and enter
 | Field | Value |
 | --- | --- |
 | Organization or user | `ryan-mf-eloy` |
-| Repository | `sidedoor` |
+| Repository | `sidegate` |
 | Workflow filename | `publish.yml` |
 
 npm removes this setting if nothing is published through it within two days, so add it

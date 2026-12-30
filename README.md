@@ -8,7 +8,7 @@ Capture and replay webhooks, imitate HTTP, WebSocket, Socket.IO and GraphQL APIs
 signed provider events, and let your AI agent do all of it within limits you set.
 It runs on your machine and keeps everything in one SQLite file.
 
-[![CI](https://github.com/ryan-mf-eloy/sidedoor/actions/workflows/ci.yml/badge.svg)](https://github.com/ryan-mf-eloy/sidedoor/actions/workflows/ci.yml)
+[![CI](https://github.com/ryan-mf-eloy/sidegate/actions/workflows/ci.yml/badge.svg)](https://github.com/ryan-mf-eloy/sidegate/actions/workflows/ci.yml)
 ![Node.js 24.2+](https://img.shields.io/badge/node-%3E%3D24.2-339933?logo=node.js&logoColor=white)
 ![SQLite](https://img.shields.io/badge/storage-SQLite-003B57?logo=sqlite&logoColor=white)
 ![MCP](https://img.shields.io/badge/agents-MCP-555555)
@@ -18,8 +18,8 @@ It runs on your machine and keeps everything in one SQLite file.
 [Quick start](#quick-start) · [Tour](#tour) · [Documentation](docs/README.md) · [AI agents](docs/agents.md) · [Changelog](CHANGELOG.md)
 
 <picture>
-  <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/ryan-mf-eloy/sidedoor/main/docs/screenshots/dashboard-light.webp">
-  <img src="https://raw.githubusercontent.com/ryan-mf-eloy/sidedoor/main/docs/screenshots/dashboard.webp" alt="Sidegate dashboard with traffic of the last day and the latest requests">
+  <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/ryan-mf-eloy/sidegate/main/docs/screenshots/dashboard-light.webp">
+  <img src="https://raw.githubusercontent.com/ryan-mf-eloy/sidegate/main/docs/screenshots/dashboard.webp" alt="Sidegate dashboard with traffic of the last day and the latest requests">
 </picture>
 
 </div>
@@ -80,18 +80,18 @@ It appears on screen at once. To look around with demo data instead, stop Sidega
 run `sidegate seed` and start it again.
 
 > [!NOTE]
-> Sidegate used to be called Sidedoor, and the repository still has that name.
+> Sidegate used to be called Sidedoor.
 > [What you had keeps working](docs/reference.md#coming-from-sidedoor).
 
 <details>
 <summary><b>From a copy of the repository</b></summary>
 
 ```bash
-git clone https://github.com/ryan-mf-eloy/sidedoor.git
+git clone https://github.com/ryan-mf-eloy/sidegate.git
 ```
 
 ```bash
-cd sidedoor && npm ci && npm start
+cd sidegate && npm ci && npm start
 ```
 
 </details>
@@ -100,7 +100,7 @@ cd sidedoor && npm ci && npm start
 <summary><b>With Docker</b></summary>
 
 ```bash
-docker build -t sidegate https://github.com/ryan-mf-eloy/sidedoor.git
+docker build -t sidegate https://github.com/ryan-mf-eloy/sidegate.git
 ```
 
 ```bash
@@ -118,34 +118,34 @@ needs `--add-host=host.docker.internal:host-gateway`.
 
 <table>
   <tr>
-    <td width="50%" valign="top"><a href="docs/webhooks.md"><img src="https://raw.githubusercontent.com/ryan-mf-eloy/sidedoor/main/docs/screenshots/webhook-inspector.webp" alt="Live list of requests with the body of one beside it"></a><br><b>Webhooks as they arrive.</b> Signature, body, headers and what your app answered.</td>
-    <td width="50%" valign="top"><a href="docs/webhooks.md#compare"><img src="https://raw.githubusercontent.com/ryan-mf-eloy/sidedoor/main/docs/screenshots/compare.webp" alt="Differences between two events"></a><br><b>Compare two requests</b> and see what changed.</td>
+    <td width="50%" valign="top"><a href="docs/webhooks.md"><img src="https://raw.githubusercontent.com/ryan-mf-eloy/sidegate/main/docs/screenshots/webhook-inspector.webp" alt="Live list of requests with the body of one beside it"></a><br><b>Webhooks as they arrive.</b> Signature, body, headers and what your app answered.</td>
+    <td width="50%" valign="top"><a href="docs/webhooks.md#compare"><img src="https://raw.githubusercontent.com/ryan-mf-eloy/sidegate/main/docs/screenshots/compare.webp" alt="Differences between two events"></a><br><b>Compare two requests</b> and see what changed.</td>
   </tr>
   <tr>
-    <td valign="top"><a href="docs/webhooks.md#send-signed-events"><img src="https://raw.githubusercontent.com/ryan-mf-eloy/sidedoor/main/docs/screenshots/send-event.webp" alt="Sending a signed Stripe event"></a><br><b>Send signed events</b> of 11 providers, without an account there.</td>
-    <td valign="top"><a href="docs/webhooks.md#test-repeats-and-order"><img src="https://raw.githubusercontent.com/ryan-mf-eloy/sidedoor/main/docs/screenshots/simulation.webp" alt="Result of repeated, unordered and forged deliveries"></a><br><b>Test repeats and order.</b> Duplicates, retries and forged signatures, on purpose.</td>
+    <td valign="top"><a href="docs/webhooks.md#send-signed-events"><img src="https://raw.githubusercontent.com/ryan-mf-eloy/sidegate/main/docs/screenshots/send-event.webp" alt="Sending a signed Stripe event"></a><br><b>Send signed events</b> of 11 providers, without an account there.</td>
+    <td valign="top"><a href="docs/webhooks.md#test-repeats-and-order"><img src="https://raw.githubusercontent.com/ryan-mf-eloy/sidegate/main/docs/screenshots/simulation.webp" alt="Result of repeated, unordered and forged deliveries"></a><br><b>Test repeats and order.</b> Duplicates, retries and forged signatures, on purpose.</td>
   </tr>
   <tr>
-    <td valign="top"><a href="docs/mocks.md"><img src="https://raw.githubusercontent.com/ryan-mf-eloy/sidedoor/main/docs/screenshots/mock-server.webp" alt="Routes and responses of a mock"></a><br><b>Mock servers</b> with many routes and as many answers as you need.</td>
-    <td valign="top"><a href="docs/mocks.md#rules"><img src="https://raw.githubusercontent.com/ryan-mf-eloy/sidedoor/main/docs/screenshots/mock-rules.webp" alt="Rules that pick a response"></a><br><b>Rules</b> pick the answer from what was sent.</td>
+    <td valign="top"><a href="docs/mocks.md"><img src="https://raw.githubusercontent.com/ryan-mf-eloy/sidegate/main/docs/screenshots/mock-server.webp" alt="Routes and responses of a mock"></a><br><b>Mock servers</b> with many routes and as many answers as you need.</td>
+    <td valign="top"><a href="docs/mocks.md#rules"><img src="https://raw.githubusercontent.com/ryan-mf-eloy/sidegate/main/docs/screenshots/mock-rules.webp" alt="Rules that pick a response"></a><br><b>Rules</b> pick the answer from what was sent.</td>
   </tr>
   <tr>
-    <td valign="top"><a href="docs/mocks.md#callbacks"><img src="https://raw.githubusercontent.com/ryan-mf-eloy/sidedoor/main/docs/screenshots/callbacks.webp" alt="Callbacks with each attempt"></a><br><b>Callbacks</b> after an answer, with retries and history.</td>
-    <td valign="top"><a href="docs/realtime.md"><img src="https://raw.githubusercontent.com/ryan-mf-eloy/sidedoor/main/docs/screenshots/realtime.webp" alt="Messages of a WebSocket session"></a><br><b>Realtime.</b> Scripted WebSocket and Socket.IO, and GraphQL.</td>
+    <td valign="top"><a href="docs/mocks.md#callbacks"><img src="https://raw.githubusercontent.com/ryan-mf-eloy/sidegate/main/docs/screenshots/callbacks.webp" alt="Callbacks with each attempt"></a><br><b>Callbacks</b> after an answer, with retries and history.</td>
+    <td valign="top"><a href="docs/realtime.md"><img src="https://raw.githubusercontent.com/ryan-mf-eloy/sidegate/main/docs/screenshots/realtime.webp" alt="Messages of a WebSocket session"></a><br><b>Realtime.</b> Scripted WebSocket and Socket.IO, and GraphQL.</td>
   </tr>
   <tr>
-    <td valign="top"><a href="docs/agents.md"><img src="https://raw.githubusercontent.com/ryan-mf-eloy/sidedoor/main/docs/screenshots/agents-connect.webp" alt="Agents that can be connected"></a><br><b>AI agents</b>, connected in a few clicks.</td>
-    <td valign="top"><a href="docs/agents.md#permissions"><img src="https://raw.githubusercontent.com/ryan-mf-eloy/sidedoor/main/docs/screenshots/agents.webp" alt="An agent waiting for approval"></a><br><b>You decide</b> who gets in and what each may do.</td>
+    <td valign="top"><a href="docs/agents.md"><img src="https://raw.githubusercontent.com/ryan-mf-eloy/sidegate/main/docs/screenshots/agents-connect.webp" alt="Agents that can be connected"></a><br><b>AI agents</b>, connected in a few clicks.</td>
+    <td valign="top"><a href="docs/agents.md#permissions"><img src="https://raw.githubusercontent.com/ryan-mf-eloy/sidegate/main/docs/screenshots/agents.webp" alt="An agent waiting for approval"></a><br><b>You decide</b> who gets in and what each may do.</td>
   </tr>
   <tr>
-    <td valign="top"><a href="docs/public-access.md"><img src="https://raw.githubusercontent.com/ryan-mf-eloy/sidedoor/main/docs/screenshots/public-access.webp" alt="Public access with the address of each webhook"></a><br><b>Public access</b> when a real provider must reach you.</td>
-    <td valign="top"><a href="docs/mocks.md#start-from-something-you-have"><img src="https://raw.githubusercontent.com/ryan-mf-eloy/sidedoor/main/docs/screenshots/new-mock.webp" alt="Ready-made servers"></a><br><b>Ready-made servers</b>, or your own from an OpenAPI file.</td>
+    <td valign="top"><a href="docs/public-access.md"><img src="https://raw.githubusercontent.com/ryan-mf-eloy/sidegate/main/docs/screenshots/public-access.webp" alt="Public access with the address of each webhook"></a><br><b>Public access</b> when a real provider must reach you.</td>
+    <td valign="top"><a href="docs/mocks.md#start-from-something-you-have"><img src="https://raw.githubusercontent.com/ryan-mf-eloy/sidegate/main/docs/screenshots/new-mock.webp" alt="Ready-made servers"></a><br><b>Ready-made servers</b>, or your own from an OpenAPI file.</td>
   </tr>
 </table>
 
 Light or dark, with the keyboard alone, and on a phone:
 
-<img src="https://raw.githubusercontent.com/ryan-mf-eloy/sidedoor/main/docs/screenshots/phone.webp" alt="Dashboard, webhook and mock on a phone" width="640">
+<img src="https://raw.githubusercontent.com/ryan-mf-eloy/sidegate/main/docs/screenshots/phone.webp" alt="Dashboard, webhook and mock on a phone" width="640">
 
 <sub>Demo data from <code>sidegate seed</code>, with a few additions. The public address is an example.</sub>
 

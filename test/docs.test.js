@@ -11,7 +11,7 @@ import { EVENT_CATALOG } from '../src/lib/eventCatalog.js';
 import { HMAC_PRESETS } from '../src/lib/hmac.js';
 import { TOOLS } from '../src/mcp/tools.js';
 
-const HERE = 'https://raw.githubusercontent.com/ryan-mf-eloy/sidedoor/main/';
+const HERE = 'https://raw.githubusercontent.com/ryan-mf-eloy/sidegate/main/';
 const guides = ['README.md', ...readdirSync('docs').filter((name) => name.endsWith('.md')).map((name) => `docs/${name}`)];
 const text = Object.fromEntries(guides.map((file) => [file, readFileSync(file, 'utf8').replaceAll('\r\n', '\n')]));
 const withoutCode = (source) => source.replace(/```[\s\S]*?```/g, '').replace(/`[^`\n]*`/g, '');
