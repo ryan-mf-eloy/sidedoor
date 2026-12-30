@@ -617,7 +617,7 @@ test('a webhook answers as chosen and checks what it receives', options, async (
   assert.equal(await (await fetch(`${app.ingestUrl}/answers?hub.mode=subscribe&hub.challenge=42&hub.verify_token=tk`)).text(), '42');
   await page.getByRole('switch', { name: 'Check the body against a schema' }).click();
   await page.getByRole('switch', { name: 'Refuse what does not fit' }).click();
-  await page.locator('.savebar button:enabled').first().click();
+  await page.locator('.savebar button:not([aria-disabled])').first().click();
   await page.waitForFunction(() => [...document.querySelectorAll('.savebar')].length === 2 && ![...document.querySelectorAll('.savebar button')].some((el) => !el.disabled));
   assert.equal((await send('answers', { id: 5 })).status, 422);
   await page.getByRole('link', { name: 'Traffic', exact: true }).click();
