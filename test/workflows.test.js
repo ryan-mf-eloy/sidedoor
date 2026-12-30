@@ -270,3 +270,24 @@ test('workflows live in the file and run on the command line', async (t) => {
   assert.equal(unknown.code, 2);
   assert.match(unknown.stderr, /no workflow called "Nope"/);
 });
+
+test('the example runs as it is, and takes the other way once its mock refuses', async (t) => {
+  const app = await boot(t);
+  const flow = await ok(app, 'POST', '/workflows/example', {});
+  const names = (list) => list.map((item) => `${item.name}: ${item.status}`);
+  const first = await ok(app, 'POST', '/test-runs', { workflowId: flow.id, wait: true });
+  assert.deepEqual(names(first.results), ['Place an order: passed', 'The payment is announced: passed', 'Refund the order: passed', 'Report the failure: not_run']);
+  const shop = Object.values(flow.endpoints).find((item) => item.routes.some((route) => route.responses.length > 1));
+  await ok(app, 'POST', `/scenarios/${shop.routes.find((route) => route.responses.length > 1).responses[1].id}/activate`);
+  const second = await ok(app, 'POST', '/test-runs', { workflowId: flow.id, wait: true });
+  assert.deepEqual(names(second.results).slice(2), ['Refund the order: failed', 'Report the failure: passed']);
+  // The list has a picture of the canvas, with the size of each card.
+  const [item] = await ok(app, 'GET', '/workflows');
+  assert.deepEqual([item.tests, item.endpoints, item.last.id], [4, 2, second.id]);
+  assert.equal(item.picture.boxes.length, flow.nodes.length);
+  assert.ok(item.picture.boxes.every((box) => box.w > 0 && box.h > 0));
+  assert.equal(item.picture.links.filter(([, , kind]) => kind === 'then').length, 3);
+  // And a second one beside it has names and addresses of its own.
+  const other = await ok(app, 'POST', '/workflows/example', {});
+  assert.notEqual(other.name, flow.name);
+});

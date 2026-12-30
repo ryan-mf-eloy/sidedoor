@@ -24,11 +24,14 @@ export async function loadState() {
 // What was opened belongs to another workspace: that one is shown from here on.
 export async function followWorkspace(id) {
   if (id === state.workspace) return;
-  Object.assign(state, { workspace: id, workflows: null });
+  Object.assign(state, { workspace: id, workflows: null, links: null });
   await loadEndpoints();
   toast(t('Switched to the workspace {name}.', { name: (state.workspaces.find((item) => item.id === id) || {}).name || '' }));
   readdress(href(state.route.name, state.route.params, state.route.query));
 }
+// Which tests and workflows use what: shown where a test or an endpoint is open.
+export async function loadLinks() { const { workspace } = state; const links = await api.get(`/connections?workspace=${workspace}`); if (workspace === state.workspace) set({ links }); }
+const refreshLinks = throttle(() => (['test', 'endpoint'].includes(state.route.name) ? loadLinks() : set({ links: null })), 600);
 export async function loadEndpoints() {
   const workspace = state.workspace;
   const [endpoints, projects] = await Promise.all([api.get(`/endpoints?workspace=${workspace}`), api.get(`/workspaces/${workspace}/projects`)]);
@@ -185,6 +188,7 @@ const TRAFFIC_ENTITIES = new Set(['request', 'replay', 'run', 'session', 'storag
 function onChange(change) {
   if (change.actor && change.actor.client === api.clientId) return;
   if (['agent', 'approval', 'audit'].includes(change.entity)) { refreshAgents(); return; }
+  if (state.links && !TRAFFIC_ENTITIES.has(change.entity) && change.entity !== 'test-run') refreshLinks();
   if (change.entity === 'workflow') { if (!change.workspaceId || change.workspaceId === state.workspace) onWorkflowChange(change); return; }
   if (state.board && !TRAFFIC_ENTITIES.has(change.entity) && change.entity !== 'test-run') refreshBoard();
   if (change.entity === 'request' && change.action !== 'created') { if (state.feed.endpointId === change.endpointId) loadFeed(); refreshLists(); }
@@ -235,7 +239,7 @@ export async function enter(route) {
   const before = state.route;
   state.route = route;
   closePopup();
-  if (route.workspace && route.workspace !== state.workspace && state.workspaces.some((item) => item.id === route.workspace)) { state.workspace = route.workspace; state.workflows = null; await loadEndpoints(); }
+  if (route.workspace && route.workspace !== state.workspace && state.workspaces.some((item) => item.id === route.workspace)) { Object.assign(state, { workspace: route.workspace, workflows: null, links: null }); await loadEndpoints(); }
   if (state.route !== route) return;
   const sameEndpoint = before.params.id === route.params.id && state.endpoint && state.endpoint.id === route.params.id;
   if (state.board && state.board.id !== route.params.workflow) closeWorkflow();
@@ -259,6 +263,7 @@ export async function enter(route) {
     if (route.name === 'test' && (!state.test || state.test.id !== route.params.test)) { Object.assign(state, { test: null, testView: null }); update(); await openTest(route.params.test); }
     if (route.name === 'test' && route.params.part === 'runs') { set({ testRuns: null }); await loadTestRuns(route.params.test); }
     if (route.name === 'test-run' && (!state.testRun || state.testRun.id !== route.params.run)) { Object.assign(state, { testRun: null, testResult: null }); update(); await openTestRun(route.params.run, route.query.result); }
+    if (['test', 'endpoint'].includes(route.name) && !state.links) loadLinks().catch(() => {});
     if (!route.params.id) { update(); return; }
     if (!sameEndpoint) {
       Object.assign(state, { endpoint: null, feed: emptyFeed(), sessions: [], session: null, runs: [], run: null, scripts: [], fixtures: [], schema: null, request: null, replay: null, selection: [], conflict: null });

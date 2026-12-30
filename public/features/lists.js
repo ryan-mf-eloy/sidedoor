@@ -10,6 +10,7 @@ import { importScreen, mockStart, packScreen } from './import.js';
 import { sdlCheck } from './realtime.js';
 import { emptyWay, newFlow, wayCard } from './how.js';
 import { bareName, exampleBody, examplePath, paramsOf, pathHint, routesOf, suggestionsFor } from './mock.js';
+import { freeWorkflowName } from '../core/workflows.js';
 import { WORKSPACE_COLORS, WORKSPACE_ICONS, workspaceColor, workspaceIcon } from '../components/icons.js';
 
 export const endpointHref = (endpoint) => href('endpoint', { id: endpoint.id, tab: '' });
@@ -38,13 +39,14 @@ async function loadSample() {
       { name: t('Pay'), request: `POST {{sidegate}}/${mock.slug}/charges`, body: { amount: 4990 }, checks: [{ status: 201 }, { 'body.status': 'paid' }], save: { chargeId: 'body.id' } },
       { name: t('The shop is told'), expect: hook.slug, where: [{ when: 'body', key: 'charge', value: '{{chargeId}}' }], exactly: 1, watch: '200ms' },
     ] });
-    localStorage.setItem(SAMPLE, JSON.stringify({ workspace: state.workspace, mock: mock.id, hook: hook.id, test: test.id, call: call.requestId }));
+    const workflow = await api.post('/workflows', { workspaceId: state.workspace, name: freeWorkflowName(t('Payment, from charge to webhook (sample)')), testIds: [test.id] });
+    localStorage.setItem(SAMPLE, JSON.stringify({ workspace: state.workspace, mock: mock.id, hook: hook.id, test: test.id, workflow: workflow.id, call: call.requestId }));
     return true;
   }, { busy: 'sample', done: t('Sample data added.') });
   if (done) await Promise.all([loadEndpoints(), loadState(), loadDashboard(), loadTests()]);
 }
 const removeSample = (sample) => mutate(async () => {
-  for (const path of [`/tests/${sample.test}`, `/endpoints/${sample.mock}`, `/endpoints/${sample.hook}`]) await api.del(path).catch((error) => { if (error.status !== 404) throw error; });
+  for (const path of [...(sample.workflow ? [`/workflows/${sample.workflow}`] : []), `/tests/${sample.test}`, `/endpoints/${sample.mock}`, `/endpoints/${sample.hook}`]) await api.del(path).catch((error) => { if (error.status !== 404) throw error; });
   localStorage.removeItem(SAMPLE);
   await Promise.all([loadEndpoints(), loadState(), loadDashboard(), loadTests()]);
 }, { busy: 'sample', done: t('Sample data removed') });
@@ -53,7 +55,8 @@ function sampleCard(sample) {
   return h('section', { class: 'card stack' }, h('div', { class: 'row wrap' }, h('div', { class: 'grow' }, h('h2', {}, t('Look around in the sample')), h('p', { class: 'small muted' }, t('A shop pays through a payments API that does not exist, and is told when the payment is confirmed.'))), button(t('Remove sample data'), () => confirm({ title: t('Remove the sample data?'), text: t('The mock, the webhook and the test of the sample are deleted, with their requests and everything you changed in them.'), action: t('Remove'), danger: true, run: () => removeSample(sample) }), { small: true, icon: 'trash', disabled: state.busy.sample })),
     h('div', { class: 'ways' }, look('mock', t('See a mock answer'), t('A call to the payments API, and what it answered.'), sample.call ? href('request', { id: sample.mock, request: sample.call }, { tab: 'response' }) : href('endpoint', { id: sample.mock, tab: 'overview' })),
       look('webhook', t('See a webhook that came in'), t('The confirmation the shop received afterwards.'), href('endpoint', { id: sample.hook, tab: 'traffic' })),
-      look('flask', t('Run a test'), t('It pays, and checks that the shop was told once.'), href('test', { test: sample.test, part: '' }))));
+      look('flask', t('Run a test'), t('It pays, and checks that the shop was told once.'), href('test', { test: sample.test, part: '' })),
+      sample.workflow && look('flow', t('See the whole flow'), t('The test and what it calls, on one canvas.'), href('workflow', { workflow: sample.workflow }))));
 }
 // First what one can do here; then, with an endpoint, the way to its first request.
 function onboarding() {
@@ -260,7 +263,7 @@ export const workspaceBadge = (workspace) => h('span', { class: 'ws-icon', style
 export async function switchWorkspace(id) {
   if (id === state.workspace) return;
   state.workspace = id;
-  Object.assign(state, { endpoints: [], workflows: null, projects: [], activity: [], overview: null, endpoint: null, listSearch: '' });
+  Object.assign(state, { endpoints: [], workflows: null, links: null, projects: [], activity: [], overview: null, endpoint: null, listSearch: '' });
   go('dashboard');
   // Also the default for new tabs and for tools that name no workspace.
   await mutate(() => api.post(`/workspaces/${id}/activate`));

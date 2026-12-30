@@ -97,17 +97,18 @@ export function fit({ least = MIN } = {}) {
   state.board.view = { z, x: Math.max(16, (el.clientWidth - box.w * z) / 2) - box.x * z, y: Math.max(ROOM + 16, (el.clientHeight - box.h * z) / 2 - 40) - box.y * z };
   update();
 }
-// Brings a card that was reached with the keyboard, or from the list, into view.
-function reveal(id) {
-  const node = cardOf(id);
+// Brings what was reached with the keyboard into view, clear of the tools.
+function show({ x, y, w, h: tall }) {
   const el = boardEl();
   const { view } = state.board;
-  if (!node || !el || !view) return;
-  const box = { x: node.x * view.z + view.x, y: node.y * view.z + view.y, w: widthOf(node) * view.z, h: Math.min(heightOf(node, contentOf(node)) * view.z, el.clientHeight - 80) };
+  if (!el || !view || gesture) return;
+  const box = { x: x * view.z + view.x, y: y * view.z + view.y, w: w * view.z, h: Math.min(tall * view.z, el.clientHeight - 130) };
   if (box.x < 20) view.x += 20 - box.x; else if (box.x + box.w > el.clientWidth - 20) view.x -= box.x + box.w - el.clientWidth + 20;
-  if (box.y < 56) view.y += 56 - box.y; else if (box.y + box.h > el.clientHeight - 60) view.y -= box.y + box.h - el.clientHeight + 60;
+  if (box.y < 60) view.y += 60 - box.y; else if (box.y + box.h > el.clientHeight - 66) view.y -= box.y + box.h - el.clientHeight + 66;
   update();
 }
+const reveal = (id) => { const node = cardOf(id); if (node) show({ x: node.x, y: node.y, w: widthOf(node), h: heightOf(node, contentOf(node)) }); };
+const revealHandle = (id) => { const node = cardOf(id); if (node) show({ x: node.x, y: node.y + heightOf(node, contentOf(node)) - 20, w: widthOf(node), h: 36 }); };
 
 // ---------------- gestures ----------------
 // One at a time: { type: 'pan' | 'move' | 'link' | 'frame' | 'size' | 'pinch', … }
@@ -347,7 +348,7 @@ function canvas(board) {
     draft.nodes.map((node, i) => cardView(node, i, { ids, near, row: chosen === node ? row : null })),
     draft.links.map((item) => linkLabel(item, draft.links, link, near && !(chosen && (item.from === chosen.id || item.to === chosen.id)))),
     gesture && gesture.type === 'frame' && gesture.moved && h('div', { class: 'board-frame', style: (({ x, y, w, h: tall }) => `left:${x}px;top:${y}px;width:${w}px;height:${tall}px`)(frameOf(gesture)) })),
-  h('span', { id: 'board-point', class: 'board-point', 'aria-label': t('Add') }),
+  h('span', { id: 'board-point', class: 'board-point', tabindex: '-1', 'aria-label': t('Add') }),
   tools(board), !board.draft.nodes.length && nothingYet());
 }
 function nothingYet() {
@@ -405,13 +406,13 @@ function cardView(node, i, { ids, near, row }) {
     const bad = status === 'failed' && result && result.message;
     const name = nameOf(node);
     return h('div', base,
-      h('button', { type: 'button', class: 'board-title', 'aria-pressed': String(on), 'aria-label': [t(WHAT[node.kind]), place > 0 && t('number {n}', { n: place }), name, status && statusText(status)].filter(Boolean).join(', '), onfocus: () => { if (!gesture) reveal(node.id); } },
+      h('button', { type: 'button', class: 'board-title', 'aria-pressed': String(on), 'aria-label': [t(WHAT[node.kind]), place > 0 && t('number {n}', { n: place }), name, status && statusText(status)].filter(Boolean).join(', '), onfocus: () => reveal(node.id) },
         node.kind === 'test' ? h('span', { class: 'board-number' }, place) : h('span', { class: 'board-icon' }, icon(iconOf(node, content), { w: 16 })),
         h('span', { class: 'grow' }, h('span', { class: `board-name ellipsis ${node.kind === 'place' && !isApp(node) ? 'mono' : ''}` }, name), h('span', { class: `board-says ellipsis ${bad ? 't-danger' : ''} ${node.kind === 'endpoint' ? 'mono' : ''}` }, gone ? t('This was deleted') : bad ? result.message : status === 'not_run' && result && result.message ? result.message : says(node, content))),
         status && statusSign(status, { size: 17 }), hit && h('span', { class: `mono small ${statusTone(hit.request.status)}`, title: t('Latest request since you opened this canvas') }, hit.request.status)),
       shown.length > 0 && h('div', { class: 'board-rows' }, shown.map((item) => rowView(node, item, row === item.id)), left > 0 && h('div', { class: 'board-row muted' }, t('and {n} more', { n: left }))),
       hit && h('span', { key: `hit-${hit.n}`, class: 'board-ping' }),
-      node.kind === 'test' && !gone && h('button', { type: 'button', class: 'board-handle', 'data-handle': node.id, 'aria-haspopup': 'menu', 'aria-label': t('What runs after {name}', { name }), title: t('Drag to what comes next, or click') }, icon('plus', { w: 12 })));
+      node.kind === 'test' && !gone && h('button', { type: 'button', class: 'board-handle', 'data-handle': node.id, onfocus: () => revealHandle(node.id), 'aria-haspopup': 'menu', 'aria-label': t('What runs after {name}', { name }), title: t('Drag to what comes next, or click') }, icon('plus', { w: 12 })));
   });
 }
 function noteCard(node, base, writing, on) {
@@ -488,7 +489,7 @@ function linkLabel(link, links, chosen, far) {
   if (!path) return null;
   const text = WHEN()[link.when];
   const names = { from: nameOf(cardOf(link.from)), to: nameOf(cardOf(link.to)) };
-  return h('button', { key: `label-${link.from}-${link.to}`, type: 'button', class: `board-when ${link.when} ${chosen === link ? 'picked' : ''} ${far ? 'far' : ''}`, 'data-line': `${link.from}~${link.to}`, style: `transform:translate(${path.x}px,${path.y}px) translate(-50%,-50%)`, 'aria-label': t('After {from}, {when}: {to}', { ...names, when: text }), title: text }, link.when === 'passed' ? icon('check', { w: 11 }) : text);
+  return h('button', { key: `label-${link.from}-${link.to}`, type: 'button', class: `board-when ${link.when} ${chosen === link ? 'picked' : ''} ${far ? 'far' : ''}`, 'data-line': `${link.from}~${link.to}`, style: `transform:translate(${path.x}px,${path.y}px) translate(-50%,-50%)`, onfocus: () => show({ x: path.x - 50, y: path.y - 12, w: 100, h: 24 }), 'aria-label': t('After {from}, {when}: {to}', { ...names, when: text }), title: text }, link.when === 'passed' ? icon('check', { w: 11 }) : text);
 }
 
 // ---------------- the same as a list ----------------

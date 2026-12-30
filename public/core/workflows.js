@@ -244,7 +244,7 @@ const refreshRun = throttle(async () => { const { board } = state; if (board && 
 export function onBoardRun(run) {
   const { board } = state;
   if (!board || run.workflowId !== board.id) return;
-  if (finished(run)) loadBoardRuns().catch(() => {});
+  if (finished(run) || !(board.runs || []).some((item) => item.id === run.id)) loadBoardRuns().catch(() => {});
   if (board.run && board.run.id === run.id) { refreshRun(); return; }
   // One that was started elsewhere is followed too, unless there is one to watch.
   if (!board.run || finished(board.run)) showRun(run.id).catch(() => {});

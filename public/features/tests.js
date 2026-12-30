@@ -124,14 +124,15 @@ export function testRunScreen() {
   if (!run || run.id !== state.route.params.run) return loading();
   const chosen = state.testResult && state.testResult.runId === run.id ? state.testResult : null;
   const done = run.passed + run.failed;
-  const again = () => { const ids = [...new Set(run.results.map((item) => item.testId).filter((id) => state.tests && state.tests.tests.some((test) => test.id === id)))]; return ids.length ? runTests({ testIds: ids, label: run.label || undefined }, { open: true }) : toast(t('These tests no longer exist.'), { kind: 'error' }); };
+  const again = () => { if (run.workflowId) return runTests({ workflowId: run.workflowId }, { open: true }); const ids = [...new Set(run.results.map((item) => item.testId).filter((id) => state.tests && state.tests.tests.some((test) => test.id === id)))]; return ids.length ? runTests({ testIds: ids, label: run.label || undefined }, { open: true }) : toast(t('These tests no longer exist.'), { kind: 'error' }); };
   const bad = [...new Set(run.results.filter((item) => item.status === 'failed' && item.testId).map((item) => item.testId))];
   const name = (item) => [item.name, item.row && h('span', { class: 'small muted' }, ` ${item.row}`)];
   return h('div', { class: 'page' },
     h('div', { class: 'page-head' }, h('div', { class: 'grow' }, h('h1', {}, run.label || t('All tests')), h('div', { class: 'row wrap small muted', style: 'margin-top:6px' }, statusBadge(run.status), h('span', { class: 't-success' }, t('{n} passed', { n: number(run.passed) })), run.failed > 0 && h('span', { class: 't-danger' }, t('{n} failed', { n: number(run.failed) })), run.durationMs != null && h('span', {}, duration(run.durationMs)), h('span', {}, stamp(run.startedAt)), run.environment && h('span', {}, run.environment), h('span', {}, t(TRIGGERS[run.trigger] || run.trigger)))),
+      run.workflowId && linkButton(t('See on the canvas'), href('workflow', { workflow: run.workflowId }, { run: run.id }), { icon: 'flow' }),
       finished(run) ? [
         menu((props) => h('button', { type: 'button', class: 'btn', ...props }, icon('download'), t('Report')), [{ label: t('Page to share'), hint: 'HTML', icon: 'eye', run: () => report(run, 'html') }, { label: t('For a CI server'), hint: 'JUnit XML', icon: 'command', run: () => report(run, 'junit') }, { label: t('All data'), hint: 'JSON', icon: 'download', run: () => report(run, 'json') }]),
-        bad.length > 0 && bad.length < run.results.length && button(t('Run the failed ones'), () => runTests({ testIds: bad }, { open: true })),
+        bad.length > 0 && bad.length < run.results.length && !run.workflowId && button(t('Run the failed ones'), () => runTests({ testIds: bad }, { open: true })),
         button(t('Run again'), again, { kind: 'primary', icon: 'replay' }), moreMenu(t('More for this run'), [{ label: t('Delete this run'), icon: 'trash', danger: true, run: () => deleteRun(run) }])]
         : button(t('Stop'), () => stopRun(run.id), { icon: 'stop' })),
     run.message && note(run.status === 'failed' ? 'danger' : '', run.message),

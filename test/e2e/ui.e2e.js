@@ -1203,9 +1203,15 @@ async function everyScreen() {
   const short = (await api(app, 'POST', '/tests', { name: `Uses another ${hook.slug}`, suite, steps: [{ test: long.name }] })).json;
   const { json: runs } = await api(app, 'POST', '/test-runs', { testIds: [long.id, short.id], wait: true });
   const step = (n) => `#/tests/${long.id}?step=${long.steps[n].id}`;
+  // A workflow with every kind of card, one of them folded and one that is gone.
+  const lost = (await api(app, 'POST', '/tests', { name: `Lost ${hook.slug}`, steps: [{ wait: 1 }] })).json;
+  const flow = (await api(app, 'POST', '/workflows', { name: `Flow ${hook.slug}`, description: 'What it is for', nodes: [{ id: 'long', kind: 'test', ref: long.id }, { id: 'short', kind: 'test', ref: short.id, open: false, values: { x: 2 } }, { id: 'lost', kind: 'test', ref: lost.id }, { id: 'mock', kind: 'endpoint', ref: mock.id }, { id: 'hook', kind: 'endpoint', ref: hook.id }, { id: 'app', kind: 'place', ref: '{{baseUrl}}' }, ...['yellow', 'green', 'blue', 'red', 'purple', 'grey'].map((color, i) => ({ id: `n${i}`, kind: 'note', color, text: `A note in ${color}`, x: 1200 + (i % 2) * 260, y: Math.floor(i / 2) * 140 }))], links: [{ from: 'long', to: 'short', when: 'failed' }, { from: 'short', to: 'lost', when: 'always' }] })).json;
+  await api(app, 'POST', '/test-runs', { workflowId: flow.id, nodeIds: ['long', 'short'], wait: true });
+  await api(app, 'DELETE', `/tests/${lost.id}`);
+  const flows = ['#/workflows', ...['', '?card=long', `?card=long&step=${long.steps[0].id}`, '?card=lost', '?card=mock', `?card=mock&step=${route.id}`, '?card=hook', '?card=app', '?card=n1', '?card=long,mock,n1', '?link=long~short'].map((query) => `#/workflows/${flow.id}${query}`)];
   const testing = ['#/tests', '#/test-runs', '#/test-environments', ...every.map((_item, n) => step(n)), `#/tests/${long.id}/data`, `#/tests/${long.id}/settings`, `#/tests/${long.id}/runs`, `#/tests/${short.id}`, `#/test-runs/${runs.id}`];
   const at = (ep, rest) => `#/endpoints/${ep.id}/${rest}`;
-  return ['', '#/help', '#/webhooks', '#/mocks', '#/new/webhook', '#/new/mock', '#/new/import', '#/new/pack', '#/public-access', '#/agents', '#/agents/connect', '#/agents/approvals', '#/settings', at(hook, 'traffic'), at(hook, 'overview'), at(hook, 'behavior'), at(hook, 'settings'), at(hook, `requests/${a.id}`), at(hook, `compare/${a.id}/${b.id}`), at(mock, 'overview'), at(mock, 'behavior'), at(mock, `behavior?route=${route.id}`), at(mock, 'deliveries'), at(graph, 'behavior'), at(chat, 'behavior'), at(chat, 'settings'), ...testing];
+  return [...flows, '', '#/help', '#/webhooks', '#/mocks', '#/new/webhook', '#/new/mock', '#/new/import', '#/new/pack', '#/public-access', '#/agents', '#/agents/connect', '#/agents/approvals', '#/settings', at(hook, 'traffic'), at(hook, 'overview'), at(hook, 'behavior'), at(hook, 'settings'), at(hook, `requests/${a.id}`), at(hook, `compare/${a.id}/${b.id}`), at(mock, 'overview'), at(mock, 'behavior'), at(mock, `behavior?route=${route.id}`), at(mock, 'deliveries'), at(graph, 'behavior'), at(chat, 'behavior'), at(chat, 'settings'), ...testing];
 }
 async function visit(page, hash) {
   await page.goto(`${app.adminUrl}/${hash}`);
@@ -1298,7 +1304,9 @@ test('whatever opens over the page is on top of it, whole and on screen', option
       const controls = page.locator('[aria-haspopup]:visible');
       for (let i = 0; i < await controls.count(); i++) {
         const control = controls.nth(i);
-        if (await control.evaluate((el) => el.tagName) === 'INPUT') { await control.focus(); await page.keyboard.press('ArrowDown'); } else await control.click();
+        if (await control.evaluate((el) => el.tagName) === 'INPUT') { await control.focus(); await page.keyboard.press('ArrowDown'); }
+        // On a canvas it may stand where the tools are, until it has the focus.
+        else if (await control.evaluate((el) => !!el.dataset.handle)) { await control.focus(); await page.keyboard.press('Enter'); } else await control.click();
         const problem = await page.evaluate(() => {
           const popup = document.querySelector('.popup');
           if (!popup) return 'did not open';

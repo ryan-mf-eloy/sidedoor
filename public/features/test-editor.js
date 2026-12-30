@@ -13,6 +13,8 @@ import { condition, routesOf } from './mock.js';
 import { fileInput } from './import.js';
 import { agentNote, deleteTest, duplicateTest, environmentSelect, runRows, viewSource } from './tests.js';
 import { gotText, statusBadge, statusSign, stepDetail } from './test-result.js';
+import { createWorkflow, freeWorkflowName } from '../core/workflows.js';
+import { usedIn } from './used.js';
 
 let catalog = null;
 const PARTS = () => [['', t('Steps')], ['data', t('Variables and data')], ['settings', t('Settings')], ['runs', t('Runs')]];
@@ -76,10 +78,11 @@ export function testScreen() {
       environmentSelect(),
       // One button for both, so that the keyboard does not lose its place.
       button(busy ? t('Stop') : isDirty(entry) ? t('Run without saving') : t('Run'), busy ? () => stopRun(view.run.id) : () => run(), { kind: busy ? '' : 'primary', icon: busy ? 'stop' : 'play', waiting: !busy && (!!state.busy[`run-${test.id}`] || !entry.value.steps.length), 'aria-keyshortcuts': 'Control+Enter' }),
-      moreMenu(t('More for this test'), [{ label: t('Duplicate'), icon: 'copy', run: () => duplicateTest(test) }, { label: t('See as text'), icon: 'eye', run: () => viewSource(test) }, null, { label: t('Delete…'), icon: 'trash', danger: true, run: () => deleteTest(test) }])),
+      moreMenu(t('More for this test'), [{ label: t('Duplicate'), icon: 'copy', run: () => duplicateTest(test) }, { label: t('See as text'), icon: 'eye', run: () => viewSource(test) }, { label: t('New workflow with it'), icon: 'flow', run: () => createWorkflow({ name: freeWorkflowName(test.name), testIds: [test.id] }) }, null, { label: t('Delete…'), icon: 'trash', danger: true, run: () => deleteTest(test) }])),
     h('nav', { class: 'tabs', 'aria-label': t('Parts of this test') }, PARTS().map(([id, label]) => h('a', { key: id, href: href('test', { test: test.id, part: id }), 'aria-current': id === part ? 'page' : undefined }, label))),
     part !== 'runs' && failedLine(entry, view, busy),
     part === '' && entry.value.description && h('p', { class: 'small muted', style: 'max-width:80ch' }, entry.value.description),
+    part === '' && usedIn('test', test.id),
     part !== 'runs' && agentNote(test.limits, 'test', `/tests/${test.id}`),
     part === 'runs' ? runsPart() : h('form', { class: 'stack', key: part || 'steps', onsubmit: (event) => { event.preventDefault(); save(); }, onkeydown: noEnter },
       part === '' && stepsPart(test, entry, view, run), part === 'data' && dataPart(entry), part === 'settings' && settingsPart(entry),

@@ -18,6 +18,11 @@ export const PROMPTS = [
     text: ({ subject, url }) => `Write end-to-end tests in Sidegate for the following${url ? `, running at ${url}` : ''}. First look at the existing tests, webhooks and mocks. Then show me a short plan: the main path, the errors that matter, what happens when another service fails (use a mock for it), and repeated or badly signed events where there are webhooks. After I confirm, keep addresses in a test environment, write the tests with save_test, run them with run_tests, and tell me for every failure whether the test or the app is wrong. Do not weaken a check to make it pass.\n\n${subject}`,
   },
   {
+    name: 'build_workflow', title: 'Put a flow on a canvas', description: 'Connects tests in the order of a real flow, with what happens when one fails',
+    args: args({ flow: 'What happens, from beginning to end, for example: an order is placed, paid and refunded' }, ['flow']),
+    text: ({ flow }) => `Build a workflow in Sidegate for the flow below. First look at the existing tests, webhooks, mocks and workflows. Then show me the order as a short list: which test runs after which, what each hands on to the next (a value it saves), and what should run when one fails. After I confirm, write the tests that are missing with save_test, small enough that each says one thing, connect them with save_workflow, run it with run_workflow, and tell me what happened, with the address where I can see it on the canvas.\n\n${flow}`,
+  },
+  {
     name: 'create_mock_from_docs', title: 'Create a mock from documentation', description: 'Plans and creates mocks for an API',
     args: args({ documentation: 'Documentation, an OpenAPI document, or a description' }, ['documentation']),
     text: ({ documentation }) => `Plan Sidegate mocks for the API below. List each route with its success and error scenarios and the rule that selects each one, and show me the plan. After I confirm, create them and check every scenario with send_test_event.\n\n${documentation}`,

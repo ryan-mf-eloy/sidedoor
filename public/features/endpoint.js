@@ -13,6 +13,7 @@ import { deliveries } from './deliveries.js';
 import { condition, languageOf, mockBehavior, routesOf, schemaCheck } from './mock.js';
 import { openSendEvent } from './events.js';
 import { endpointFlow, missingCredential } from './how.js';
+import { usedIn } from './used.js';
 
 const base = (endpoint) => `/endpoints/${endpoint.id}`;
 export const isWebhook = (endpoint) => endpoint.type === 'inspector';
@@ -91,6 +92,7 @@ function overview(endpoint) {
   const settingsLink = href('endpoint', { id: endpoint.id, tab: 'settings' });
   return [
     endpointFlow(endpoint, isHttpMock(endpoint) ? routesOf(endpoint) : []),
+    usedIn('endpoint', endpoint.id),
     h('section', { class: 'card stack' }, h('div', {}, h('h2', {}, isWebhook(endpoint) ? (urls.public ? t('Register this address with the provider') : t('The address of this webhook')) : t('Call this mock')), !urls.public && h('p', { class: 'small muted' }, t('Only this computer can reach it. '), h('a', { class: 'link', href: href('access') }, t('Turn on public access')))),
       isHttpMock(endpoint) && routesOf(endpoint).length > 1 && routeSummary(endpoint),
       // With one route its whole address is what one wants to call.
