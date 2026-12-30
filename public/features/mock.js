@@ -6,11 +6,10 @@ import { number, plural, t } from '../core/i18n.js';
 import { edit, form, isDirty, mutate, openDialog, removeWithUndo, state, submit, toast, update, visible } from '../core/store.js';
 import { refreshLists, go, loadEndpoint, loadRuns, openRun, replaceQuery } from '../core/data.js';
 import { behaviorDraft, behaviorForApi, eventDraft, eventForApi, headersFromText, headersToText, numeric, previewTemplate } from '../core/drafts.js';
-import { badge, button, code, codeEditor, confirm, dialogView, field, input, method, miniToggle, moreMenu, note, saveBar, select, templateInput, templateSuggestions, textarea, toggle, status as statusMark } from '../components/base.js';
+import { badge, button, code, codeEditor, confirm, dialogView, field, input, method, METHODS, miniToggle, moreMenu, note, saveBar, searchInput, select, status as statusMark, suggest, templateInput, templateSuggestions, textarea, toggle } from '../components/base.js';
 import { PROVIDERS } from './lists.js';
 import { credentials } from './endpoint.js';
 
-const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS', 'QUERY'];
 const base = (endpoint) => `/endpoints/${endpoint.id}`;
 const reload = async (endpoint) => { const fresh = await loadEndpoint(endpoint.id); refreshLists(); return fresh; };
 export const languageOf = (type) => (/json/i.test(type) ? 'json' : /xml/i.test(type) ? 'xml' : /html/i.test(type) ? 'html' : 'text');
@@ -42,7 +41,7 @@ export function mockBehavior(endpoint) {
     h('div', { class: 'row wrap' }, h('h2', { class: 'grow' }, plural(routes.length, '{n} route', '{n} routes')),
       endpoint.failNext > 0 && badge(plural(endpoint.failNext, 'The next call fails', 'The next {n} calls fail'), 'warning'),
       button(t('Remembered values'), () => openMemory(endpoint), { small: true }),
-      moreMenu(`tools-${endpoint.id}`, t('More for this mock'), [
+      moreMenu(t('More for this mock'), [
         { label: t('Make the next call fail'), icon: 'warning', run: () => failNext(endpoint, (endpoint.failNext || 0) + 1) },
         ...(endpoint.failNext ? [{ label: t('Cancel the ordered failures'), icon: 'x', run: () => failNext(endpoint, 0) }] : []),
         { label: t('Start over…'), icon: 'replay', run: () => startOver(endpoint) },
@@ -50,7 +49,7 @@ export function mockBehavior(endpoint) {
       button(t('Add route'), () => addRoute(endpoint), { kind: 'primary', small: true, icon: 'plus' })),
     h('div', { class: 'split routes' },
       h('div', { class: 'stack tight' },
-        routes.length > 8 && h('input', { type: 'search', class: 'input', 'aria-label': t('Search routes'), placeholder: t('Search routes'), value: search, oninput: (event) => { state.busy.routeSearch = event.target.value; update(); } }),
+        routes.length > 8 && searchInput(t('Search routes'), search, (v) => { state.busy.routeSearch = v; update(); }),
         h('nav', { class: 'card flush route-list', 'aria-label': t('Routes') }, shown.map((route) => h('button', { key: keyOf(route), type: 'button', class: 'list-row', 'aria-current': route === chosen ? 'true' : undefined, onclick: () => { pick(route); update(); } },
           h('span', { class: 'grow' }, h('span', { class: 'row wrap', style: 'gap:2px 6px' }, route.methods.map((name) => h('span', { key: name }, method(name))), h('code', { class: `break ${route.enabled ? '' : 'muted'}` }, route.path, route.pathMode === 'prefix' && '/…')), route.name && h('span', { class: 'small muted' }, route.name)),
           !route.enabled && badge(t('Off')), Object.entries(state.forms).some(([key, entry]) => key.startsWith(`ep-${endpoint.id}-${keyOf(route)}-`) && isDirty(entry)) && badge(t('Unsaved'), 'warning'))), !shown.length && h('p', { class: 'small muted', style: 'padding:12px' }, t('Nothing found')))),
@@ -237,10 +236,9 @@ function scenarioEditor(endpoint, route, scenario, list, add) {
     h('div', { class: 'grid3' },
       field(t('Status'), input(value.status, change('status', numeric), { type: 'number', min: 200, max: 599 }), { error: errors.status, id: 'sc-status' }),
       field(t('Delay (ms)'), input(value.delay, change('delay', numeric), { type: 'number', min: 0, max: 60000 }), { error: errors.delay, id: 'sc-delay' }),
-      field(t('Content type'), input(value.contentType, change('contentType'), { mono: true, list: 'content-types' }), { error: errors.contentType, id: 'sc-type' }),
+      field(t('Content type'), suggest(value.contentType, change('contentType'), CONTENT_TYPES, { mono: true }), { error: errors.contentType, id: 'sc-type' }),
       sequence && field(t('Times in a row'), input(extra.times, behave('times', numeric), { type: 'number', min: 1, placeholder: '1' }), { error: errors['behavior.times'], id: 'sc-times' }),
       random && field(t('Weight'), input(extra.weight, behave('weight', numeric), { type: 'number', min: 0, placeholder: '1' }), { error: errors['behavior.weight'], id: 'sc-weight' })),
-    h('datalist', { id: 'content-types' }, ['application/json', 'text/plain', 'text/html', 'application/xml', 'text/event-stream'].map((type) => h('option', { key: type, value: type }))),
     !extra.stream && h('div', { class: 'field' }, h('span', { class: 'label' }, t('Response body')), codeEditor(value.body, change('body'), { key: languageOf(value.contentType), language: languageOf(value.contentType), rows: 9, label: t('Response body'), suggestions }), bareName(value.body), errors.body && h('div', { class: 'error', role: 'alert' }, t(errors.body))),
     extra.stream && h('div', { class: 'field' }, h('span', { class: 'label' }, t('Pieces of the stream, as a JSON list')), codeEditor(extra.streamText, behave('streamText'), { key: 'stream', rows: 9, label: t('Pieces of the stream, as a JSON list'), suggestions }), errors['behavior.stream'] && h('div', { class: 'error', role: 'alert' }, errors['behavior.stream']), h('div', { class: 'hint' }, t('Each has data and, if wanted, event, id and delayMs.'))),
     field(t('Headers'), textarea(value.headersText, change('headersText'), { mono: true, rows: 3, placeholder: 'X-Example: value' }), { error: errors.headers, id: 'sc-headers', hint: t('One per line') }),
@@ -260,6 +258,7 @@ function scenarioEditor(endpoint, route, scenario, list, add) {
 
 // ---------------- rules ----------------
 const fieldOptions = (mock) => [['header', t('Header')], ['body', t('Body field')], ['query', t('Query parameter')], ...(mock ? [['params', t('Part of the path')], ['state', t('Remembered value')]] : []), ['method', t('Method')], ['path', t('Path')]];
+const CONTENT_TYPES = ['application/json', 'text/plain', 'text/html', 'application/xml', 'text/event-stream'];
 const opOptions = () => [['equals', t('equals')], ['≠', t('is not')], ['contains', t('contains')], ['regex', t('matches regex')], ['not_regex', t('does not match regex')], ['exists', t('exists')], ['not_exists', t('does not exist')], ['>', t('greater than')], ['<', t('less than')]];
 const PLACEHOLDER = { header: 'x-event', body: 'data.status', query: 'page', params: 'id', state: 'total' };
 // One condition, shared by forwarding rules and response rules.
@@ -295,7 +294,7 @@ function matching(endpoint, route) {
           button('', () => removeWithUndo(rule.id, `/match-rules/${rule.id}`, t('Rule deleted'), () => reload(endpoint)), { small: true, kind: 'ghost', icon: 'trash', label: t('Remove rule {n}', { n: i + 1 }) })),
         condition(value, 'when', change, `match-${rule.id}`, true),
         value.more.map((item, n) => h('div', { key: n, class: 'row' }, condition(item, 'when', (key, v) => edit(entry, (f) => { f.more[n][key] = v; }), `match-${rule.id}-${n}`, true), button('', () => edit(entry, (f) => { f.more.splice(n, 1); }), { small: true, kind: 'ghost', icon: 'x', label: t('Remove condition') }))),
-        h('div', { class: 'row wrap' }, button(t('Add condition'), () => edit(entry, (f) => { f.more.push({ when: 'header', key: '', op: 'equals', value: '' }); }), { small: true, icon: 'plus' }), value.more.length > 0 && select(value.match, [['all', t('All must match')], ['any', t('Any may match')]], (v) => change('match', v), { 'aria-label': t('Conditions'), style: 'width:auto' })()),
+        h('div', { class: 'row wrap' }, button(t('Add condition'), () => edit(entry, (f) => { f.more.push({ when: 'header', key: '', op: 'equals', value: '' }); }), { small: true, icon: 'plus' }), value.more.length > 0 && select(value.match, [['all', t('All must match')], ['any', t('Any may match')]], (v) => change('match', v), { 'aria-label': t('Conditions'), fit: true })()),
         field(t('Answer with'), select(value.then, [...targets, ['+', t('A new response…')]], (v) => (v === '+' ? newResponse(change) : change('then', v))), { id: `match-${rule.id}-then`, error: entry.errors.then, hint: h('button', { type: 'button', class: 'link', onclick: () => { replaceQuery({ ...state.route.query, part: undefined, response: value.then }); update(); } }, t('Edit this response')) }),
         saveBar(entry, save));
     }));
@@ -382,7 +381,7 @@ function editCallback(endpoint, scenario, event = null, others = []) {
           !event && others.length > 0 && toggle(t('After every response of this route'), value.everywhere, () => edit(entry, () => { value.everywhere = !value.everywhere; }), { hint: t('Off: only after “{name}”.', { name: scenario.name }) }),
           h('div', { class: 'row top' }, h('div', { style: 'width:120px' }, field(t('Method'), select(request.method, METHODS, change(request, 'method')), { id: 'ev-method' })), h('div', { class: 'grow' }, field(t('Send to'), templateInput(request.url, change(request, 'url'), suggestions, { placeholder: 'http://localhost:3000/events' }), { error: errors['request.url'], id: 'ev-url', hint: t('Variables work in the path and query, not in the host.') }))),
           h('div', { class: 'field' }, h('span', { class: 'label' }, t('Body')), codeEditor(request.payload, change(request, 'payload'), { language: languageOf(request.contentType), rows: 7, label: t('Body'), suggestions })),
-          h('div', { class: 'grid2' }, field(t('Content type'), input(request.contentType, change(request, 'contentType'), { mono: true }), { error: errors['request.contentType'], id: 'ev-type' }), field(t('Wait at most (ms)'), input(request.timeoutMs, change(request, 'timeoutMs', numeric), { type: 'number' }), { error: errors['request.timeoutMs'], id: 'ev-timeout' })),
+          h('div', { class: 'grid2' }, field(t('Content type'), suggest(request.contentType, change(request, 'contentType'), CONTENT_TYPES, { mono: true }), { error: errors['request.contentType'], id: 'ev-type' }), field(t('Wait at most (ms)'), input(request.timeoutMs, change(request, 'timeoutMs', numeric), { type: 'number' }), { error: errors['request.timeoutMs'], id: 'ev-timeout' })),
           field(t('Headers'), textarea(request.headersText, change(request, 'headersText'), { mono: true, rows: 3, placeholder: 'X-Example: value' }), { error: errors['request.headers'], id: 'ev-headers', hint: t('One per line') })),
         h('div', { class: 'stack' }, h('h3', {}, t('When')), h('div', { class: 'grid3' }, count(t('Delay (ms)'), 'delayMs'), count(t('How many times'), 'repeatCount'), count(t('Between repeats (ms)'), 'repeatIntervalMs'), count(t('Retries after a failure'), 'retryCount'), count(t('First retry after (ms)'), 'retryBaseDelayMs'))),
         h('div', { class: 'stack' }, toggle(t('Send credentials'), request.auth.enabled, () => edit(entry, () => { request.auth.enabled = !request.auth.enabled; if (request.auth.method === 'none') request.auth.method = 'bearer'; })), request.auth.enabled && credentials(request.auth, (name) => change(request.auth, name), errors, 'request.auth.')),

@@ -3,6 +3,7 @@ import * as api from './api.js';
 import { buildHash } from './router.js';
 import { emptyFeed, forgetForms, set, state, throttle, toast, update, describe } from './store.js';
 import { t } from './i18n.js';
+import { closePopup } from './popup.js';
 
 const FEED_PAGE = 50;
 const FEED_LIMIT = 5000; // summaries kept in memory while requests stream in
@@ -211,7 +212,7 @@ export function replaceQuery(q) { const { name, params } = state.route; state.ro
 export async function enter(route) {
   const before = state.route;
   state.route = route;
-  state.menu = null;
+  closePopup();
   if (route.workspace && route.workspace !== state.workspace && state.workspaces.some((item) => item.id === route.workspace)) { state.workspace = route.workspace; await loadEndpoints(); }
   if (state.route !== route) return;
   const sameEndpoint = before.params.id === route.params.id && state.endpoint && state.endpoint.id === route.params.id;

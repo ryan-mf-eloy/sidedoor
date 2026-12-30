@@ -4,10 +4,11 @@ import { beforeAction, h, render } from './core/vdom.js';
 import * as api from './core/api.js';
 import { connect } from './core/live.js';
 import { parseHash } from './core/router.js';
+import { syncPopup } from './core/popup.js';
 import { number, plural, t } from './core/i18n.js';
 import { anyDirty, closeDialog, copyText, describe, flushDeletes, forgetForms, isDirty, onUpdate, openDialog, set, settle, state, update } from './core/store.js';
 import { enter, go, href, loadAgents, loadApprovals, loadEndpoints, loadState, onLive, reloadEverything } from './core/data.js';
-import { button, closeMenu, confirm, dialogView, empty, icon, input, linkButton, loading, menu, note, protocolName, toasts } from './components/base.js';
+import { button, confirm, dialogView, empty, icon, input, linkButton, loading, menu, note, protocolName, toasts } from './components/base.js';
 import { createScreen, dashboard, deleteWorkspace, editWorkspace, endpointHref, endpointList, switchWorkspace, workspaceBadge } from './features/lists.js';
 import { endpointScreen } from './features/endpoint.js';
 import { compareScreen, requestScreen } from './features/traffic.js';
@@ -41,11 +42,11 @@ function navLink([id, label, name, to, count, alert], current) {
 function workspaceMenu() {
   const current = state.workspaces.find((item) => item.id === state.workspace);
   if (!current) return null;
-  return menu('workspaces', (props) => h('button', { type: 'button', class: 'ws-button', ...props, title: current.name }, workspaceBadge(current), h('span', { class: 'ws-text grow ellipsis' }, h('span', { class: 'small muted' }, t('Workspace')), h('br', {}), h('span', { class: 'strong' }, current.name)), h('span', { class: 'ws-text' }, icon('down', { w: 14 }))), [
+  return menu((props) => h('button', { type: 'button', class: 'ws-button', ...props, title: current.name }, workspaceBadge(current), h('span', { class: 'ws-text grow ellipsis' }, h('span', { class: 'small muted' }, t('Workspace')), h('br', {}), h('span', { class: 'strong' }, current.name)), h('span', { class: 'ws-text' }, icon('down', { w: 14 }))), [
     ...state.workspaces.map((item) => ({ label: item.name, node: workspaceBadge(item), checked: item.id === state.workspace, run: () => switchWorkspace(item.id) })), null,
     { label: t('New workspace'), icon: 'plus', run: () => editWorkspace() }, { label: t('Edit {name}', { name: current.name }), icon: 'edit', run: () => editWorkspace(current) },
     ...(state.workspaces.length > 1 ? [{ label: t('Delete…'), icon: 'trash', danger: true, run: () => deleteWorkspace(current) }] : []),
-  ], { align: 'left' });
+  ]);
 }
 function sidebar(current) {
   const items = NAV();
@@ -158,6 +159,7 @@ function title() {
 function paint() {
   render([app(), ...state.dialogs.map((dialog) => guardedDialog(dialog)), toasts()], root);
   document.title = title();
+  syncPopup();
 }
 function guardedDialog(dialog) {
   try { return dialog.render(dialog.id); } catch (error) { console.error(error); return dialogView({ id: dialog.id, title: t('This screen could not be displayed'), body: note('danger', error.message) }); }
@@ -199,9 +201,8 @@ function openHelp() {
 document.addEventListener('keydown', settle, true);
 document.addEventListener('keydown', (event) => {
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k' && !event.shiftKey && !event.altKey) { event.preventDefault(); openPalette(); return; }
-  if (event.key === 'Escape' && state.menu) { closeMenu(true); return; }
   if (event.ctrlKey || event.metaKey || event.altKey || state.dialogs.length || event.defaultPrevented) return;
-  if (event.target.closest && event.target.closest('input, textarea, select, [contenteditable]')) return;
+  if (event.target.closest && event.target.closest('input, textarea, [role=combobox], [role=menu], [contenteditable]')) return;
   if (event.key === '?') { event.preventDefault(); openHelp(); return; }
   const list = document.getElementById('feed');
   if (!list) return;
@@ -209,7 +210,6 @@ document.addEventListener('keydown', (event) => {
   else if (event.key === 'p') { state.feed.paused = !state.feed.paused; if (!state.feed.paused) reloadEverything().catch(() => {}); update(); }
   else if (['j', 'k', 'x'].includes(event.key) && !list.contains(event.target)) { list.focus({ preventScroll: true }); list.dispatchEvent(new KeyboardEvent('keydown', { key: event.key })); }
 });
-document.addEventListener('pointerdown', (event) => { if (state.menu && !event.target.closest('.menu-wrap')) closeMenu(); });
 
 // ---------------- navigation ----------------
 let shownHash = location.hash;

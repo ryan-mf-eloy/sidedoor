@@ -1,4 +1,7 @@
 // Icon markup is static and written here; nothing captured ever reaches it.
+import { h } from '../core/vdom.js';
+import { state } from '../core/store.js';
+
 const svg = (inner, o = {}) => `<svg width="${o.w || 17}" height="${o.h || o.w || 17}" viewBox="0 0 24 24" fill="none" stroke="${o.stroke || 'currentColor'}" stroke-width="${o.sw || 1.7}" stroke-linecap="round" stroke-linejoin="round" style="${o.style || ''}">${inner}</svg>`;
 
 const WS_ICON_PATHS = {
@@ -62,3 +65,16 @@ export function workspaceIcon(key, o = {}) {
 }
 // Colors reach a style attribute, so only plain hex is accepted.
 export const workspaceColor = (value) => (/^#[0-9a-f]{6}$/i.test(String(value)) ? value : WORKSPACE_COLORS[0]);
+
+// Official logos, without a background of their own. The ones that are a single
+// colour take the colour of the text, so they stay visible in both themes. The
+// name next to a logo is its text.
+const ONE_COLOUR = /\/(openai|cline|cursor|devin|zed|goose|mcp)\.svg$/;
+const logoMark = (src, size) => (ONE_COLOUR.test(src)
+  ? h('span', { class: 'logo mono', 'aria-hidden': 'true', style: `width:${size}px;height:${size}px;-webkit-mask-image:url(${src});mask-image:url(${src})` })
+  : h('img', { class: 'logo', src, alt: '', width: size, height: size }));
+export function clientLogo(clientId, size = 32) {
+  const client = state.agentOptions && state.agentOptions.clients.find((item) => item.id === clientId);
+  return logoMark((client && client.logo) || '/logos/mcp.svg', size);
+}
+export const icon = (name, options = {}) => (name === 'mcp' ? logoMark('/logos/mcp.svg', options.w || 16) : h('span', { html: icons[name]({ w: 16, ...options }), style: 'display:inline-flex', 'aria-hidden': 'true' }));

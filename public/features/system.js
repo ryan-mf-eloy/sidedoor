@@ -5,7 +5,7 @@ import { bytes, date, number, plural, relative, stamp, t } from '../core/i18n.js
 import { setTheme, theme } from '../core/theme.js';
 import { closeDialog, edit, form, mutate, openDialog, set, state, submit, update } from '../core/store.js';
 import { go, href, refreshLists, loadAccess, loadAgents, loadApprovals, loadStorage } from '../core/data.js';
-import { badge, button, clientLogo, code, confirm, copyButton, dialogView, empty, field, input, linkButton, loading, moreMenu, note, saveBar, segmented, select, textarea, toggle, urlBox } from '../components/base.js';
+import { badge, button, check, clientLogo, code, confirm, copyButton, dialogView, empty, field, input, linkButton, loading, moreMenu, note, saveBar, segmented, select, textarea, toggle, urlBox } from '../components/base.js';
 import { retentionFields } from './endpoint.js';
 import { fileInput } from './import.js';
 import { numeric } from '../core/drafts.js';
@@ -120,11 +120,11 @@ function agentList() {
     const pending = agent.status === 'pending';
     return h('section', { key: agent.id, class: 'card stack' },
       h('div', { class: 'row wrap' }, clientLogo(agent.client, 34), h('div', { class: 'grow' }, h('h2', {}, agent.name), h('div', { class: 'small muted' }, `${clientName(agent.client)} · ${agent.lastUsedAt ? t('used {time}', { time: relative(agent.lastUsedAt) }) : t('never used')} · ${plural(agent.callsToday, '{n} call today', '{n} calls today')}`)), badge(t(label), tone),
-        !pending && moreMenu(`ag-${agent.id}`, t('More actions for {name}', { name: agent.name }), [
+        !pending && moreMenu(t('More actions for {name}', { name: agent.name }), [
           { label: t('Change permissions'), icon: 'shield', run: () => editAgent(agent) },
           { label: t('New token'), icon: 'replay', run: () => confirm({ title: t('Replace the token of {name}?', { name: agent.name }), text: t('The current token stops working at once.'), action: t('Replace token'), danger: true, run: async () => { const result = await mutate(() => api.post(`/agents/${agent.id}/rotate`)); if (result) showToken(result); } }) },
           null, { label: t('Revoke…'), icon: 'trash', danger: true, run: () => revoke(agent) }])),
-      pending && note('warning', h('p', {}, t('It asks to be let in. Accept only if it shows this same code:')), h('p', { class: 'stat mono', style: 'letter-spacing:.2em' }, agent.pairingCode), state.agentOptions && h('div', { style: 'max-width:420px;margin-top:8px' }, field(t('What it may do'), select(state.busy[`preset-${agent.id}`] || agent.preset, state.agentOptions.presets.map((item) => [item.id, `${t(item.name)}: ${t(item.description)}`]), (v) => { state.busy[`preset-${agent.id}`] = v; update(); }), { id: `pp-${agent.id}` })),
+      pending && note('warning', h('p', {}, t('It asks to be let in. Accept only if it shows this same code:')), h('p', { class: 'stat mono', style: 'letter-spacing:.2em' }, agent.pairingCode), state.agentOptions && h('div', { style: 'max-width:420px;margin-top:8px' }, field(t('What it may do'), select(state.busy[`preset-${agent.id}`] || agent.preset, state.agentOptions.presets.map((item) => ({ id: item.id, label: t(item.name), hint: t(item.description) })), (v) => { state.busy[`preset-${agent.id}`] = v; update(); }), { id: `pp-${agent.id}` })),
         h('div', { class: 'row', style: 'margin-top:8px' }, button(t('The code matches, accept'), () => mutate(async () => { await api.patch(`/agents/${agent.id}`, { approve: true, preset: state.busy[`preset-${agent.id}`] || agent.preset }); await loadAgents(); }), { kind: 'primary' }), button(t('Refuse'), () => mutate(async () => { await api.del(`/agents/${agent.id}`); await loadAgents(); })))),
       !pending && h('div', { class: 'row wrap' }, badge(presetName(agent.preset)), badge(agent.workspaces ? plural(agent.workspaces.length, '{n} workspace', '{n} workspaces') : t('All workspaces')), agent.expiresAt && badge(t('Until {date}', { date: date(agent.expiresAt) }))),
       agent.readPayload && note('', h('div', {}, t('It has read captured data, which could contain instructions meant to mislead it. Until you clear this, sending data out, deleting and changing secrets always ask you.')), h('button', { type: 'button', class: 'link', onclick: () => mutate(async () => { await api.patch(`/agents/${agent.id}`, { clearPayloadFlag: true }); await loadAgents(); }) }, t('Clear'))));
@@ -140,8 +140,8 @@ function permissionFields(value, change) {
     h('div', { class: 'grid2', role: 'radiogroup', 'aria-label': t('What it may do') }, presets.map((preset) => { const on = scopes.every(({ id }) => preset.scopes[id] === value.scopes[id]); return h('button', { key: preset.id, type: 'button', role: 'radio', 'aria-checked': String(on), class: 'choice', onclick: () => change((f) => { f.preset = preset.id; f.scopes = { ...preset.scopes }; }) }, h('span', {}, h('span', { class: 'strong' }, t(preset.name)), h('br', {}), h('span', { class: 'small muted' }, t(preset.description)))); })),
     h('details', { open: custom }, h('summary', {}, t('Decide one by one')), h('div', { class: 'stack tight', style: 'margin-top:10px' }, scopes.map(({ id, label }) => h('div', { key: id, class: 'row wrap' }, h('span', { class: 'grow small' }, t(label)), segmented(t(label), value.scopes[id], LEVELS(), (level) => change((f) => { f.scopes[id] = level; })))))),
     state.workspaces.length > 1 && h('fieldset', { class: 'stack tight', style: 'border:0;padding:0;margin:0' }, h('legend', { class: 'small strong' }, t('Workspaces')),
-      h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: !value.workspaces, onchange: (event) => change((f) => { f.workspaces = event.target.checked ? null : [state.workspace]; }) }), h('span', {}, t('All, including future ones'))),
-      value.workspaces && state.workspaces.map((item) => h('label', { key: item.id, class: 'check' }, h('input', { type: 'checkbox', checked: value.workspaces.includes(item.id), onchange: (event) => change((f) => { f.workspaces = event.target.checked ? [...f.workspaces, item.id] : f.workspaces.filter((other) => other !== item.id); }) }), h('span', {}, item.name)))),
+      check(t('All, including future ones'), !value.workspaces, (on) => change((f) => { f.workspaces = on ? null : [state.workspace]; })),
+      value.workspaces && state.workspaces.map((item) => check(item.name, value.workspaces.includes(item.id), (on) => change((f) => { f.workspaces = on ? [...f.workspaces, item.id] : f.workspaces.filter((other) => other !== item.id); }), { key: item.id }))),
   ];
 }
 const EXPIRY = () => [['7', t('7 days')], ['30', t('30 days')], ['90', t('90 days')], ['', t('Never')]];

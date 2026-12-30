@@ -4,7 +4,7 @@ import * as api from '../core/api.js';
 import { bytes, clock, day, duration, number, plural, relative, stamp, t } from '../core/i18n.js';
 import { isDirty, removeWithUndo, visible, closeDialog, copyText, edit, form, mutate, openDialog, set, state, submit, throttle, toast, update } from '../core/store.js';
 import { go, href, refreshLists, loadFeed, openRequest, openSession, replaceQuery, showPreview } from '../core/data.js';
-import { button, code, confirm, copyButton, copyIcon, dialogView, empty, field, icon, input, linkButton, loading, menu, method, moreMenu, note, outcome, OUTCOME_LIST, saveBar, select, status, textarea } from '../components/base.js';
+import { button, check, code, confirm, copyButton, copyIcon, dialogView, empty, field, icon, input, linkButton, loading, menu, method, METHODS, moreMenu, note, outcome, OUTCOME_LIST, saveBar, searchInput, select, status, textarea } from '../components/base.js';
 import { needsSignature, sampleCurl } from './lists.js';
 import { openSendEvent } from './events.js';
 import { sessionBadge, transcript } from './realtime.js';
@@ -104,7 +104,7 @@ export function asCode(request, format, url) {
 const requestUrl = (request, endpoint) => (endpoint ? endpoint.urls.local.replace(/\/[^/]*$/, '') : '') + request.path;
 function copyMenu(request, endpoint) {
   const item = (label, format) => ({ label, icon: 'copy', run: () => copyText(asCode(request, format, requestUrl(request, endpoint)), 'as').then(() => toast(t('Copied. Secrets were replaced by a placeholder.'))) });
-  return menu('copy-as', (props) => button(t('Copy as'), props.onclick, { ...props, icon: 'copy', small: true }), [item('curl', 'curl'), item('fetch (JavaScript)', 'fetch'), item('requests (Python)', 'python'), item('HTTPie', 'httpie'), null, { label: t('Body only'), icon: 'copy', run: () => copyText(request.body || '', 'body').then(() => toast(t('Copied'))) }]);
+  return menu((props) => button(t('Copy as'), props.onclick, { ...props, icon: 'copy', small: true }), [item('curl', 'curl'), item('fetch (JavaScript)', 'fetch'), item('requests (Python)', 'python'), item('HTTPie', 'httpie'), null, { label: t('Body only'), icon: 'copy', run: () => copyText(request.body || '', 'body').then(() => toast(t('Copied'))) }]);
 }
 
 // ---------------- feed ----------------
@@ -221,9 +221,9 @@ function savedSearches(endpoint, filtered) {
   const save = () => openDialog({ render: (id) => {
     const entry = form('saved-search', { name: '', all: false });
     const send = async () => { if (await submit(entry, async ({ name, all }) => { state.savedFilters = await api.put('/saved-filters', { filters: [...state.savedFilters, { name, ...(all ? {} : { endpointId: endpoint.id }), query: Object.fromEntries(Object.entries(state.feed.filters).filter(([, value]) => value)) }] }); })) { delete state.forms['saved-search']; closeDialog(id); } };
-    return dialogView({ id, size: 'narrow', title: t('Save this search'), body: h('form', { class: 'stack', onsubmit: (event) => { event.preventDefault(); send(); } }, field(t('Name'), input(entry.value.name, (v) => edit(entry, (f) => { f.name = v; })), { id: 'ss-name', error: Object.values(entry.errors)[0] }), h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: entry.value.all, onchange: (event) => edit(entry, (f) => { f.all = event.target.checked; }) }), h('span', {}, t('Use it in every endpoint'))), saveBar(entry, send, { always: true, label: t('Save') })) });
+    return dialogView({ id, size: 'narrow', title: t('Save this search'), body: h('form', { class: 'stack', onsubmit: (event) => { event.preventDefault(); send(); } }, field(t('Name'), input(entry.value.name, (v) => edit(entry, (f) => { f.name = v; })), { id: 'ss-name', error: Object.values(entry.errors)[0] }), check(t('Use it in every endpoint'), entry.value.all, (on) => edit(entry, (f) => { f.all = on; })), saveBar(entry, send, { always: true, label: t('Save') })) });
   } });
-  return menu('saved', (props) => button(current ? current.name : t('Saved searches'), props.onclick, { ...props, small: true, icon: 'tag' }), [
+  return menu((props) => button(current ? current.name : t('Saved searches'), props.onclick, { ...props, small: true, icon: 'tag' }), [
     ...mine.map((item) => ({ label: item.name, checked: item === current, run: () => apply(item) })), ...(mine.length ? [null] : []),
     ...(filtered && !current ? [{ label: t('Save this search…'), icon: 'plus', run: save }] : []), ...(current ? [{ label: t('Forget “{name}”', { name: current.name }), icon: 'trash', danger: true, run: () => store(state.savedFilters.filter((item) => item !== current)) }] : []),
   ].filter((item, i, all) => item || i < all.length - 1));
@@ -236,10 +236,10 @@ export function traffic(endpoint) {
   const clearFilters = () => { for (const key of Object.keys(feed.filters)) feed.filters[key] = ''; replaceQuery({}); loadFeed(); };
   return [
     h('div', { class: 'filters', key: 'filters', role: 'search' },
-      h('input', { id: 'feed-search', type: 'search', class: 'input search', 'aria-label': t('Search requests'), placeholder: t('Search event, path, headers or body'), value: feed.filters.search, oninput: (event) => setFilter('search', event.target.value) }),
-      select(feed.filters.method, [['', t('Any method')], 'GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'QUERY'], (v) => setFilter('method', v), { 'aria-label': t('Method') })(),
-      select(feed.filters.outcome, [['', t('Any result')], ...OUTCOME_LIST.map(([id, label]) => [id, t(label)])], (v) => setFilter('outcome', v), { 'aria-label': t('Result') })(),
-      select(feed.filters.status, [['', t('Any status')], '2xx', '3xx', '4xx', '5xx'], (v) => setFilter('status', v), { 'aria-label': t('Status') })(),
+      searchInput(t('Search event, path, headers or body'), feed.filters.search, (v) => setFilter('search', v), { id: 'feed-search', 'aria-label': t('Search requests') }),
+      select(feed.filters.method, [['', t('Any method')], ...METHODS], (v) => setFilter('method', v), { 'aria-label': t('Method'), fit: true })(),
+      select(feed.filters.outcome, [['', t('Any result')], ...OUTCOME_LIST.map(([id, label]) => [id, t(label)])], (v) => setFilter('outcome', v), { 'aria-label': t('Result'), fit: true })(),
+      select(feed.filters.status, [['', t('Any status')], '2xx', '3xx', '4xx', '5xx'], (v) => setFilter('status', v), { 'aria-label': t('Status'), fit: true })(),
       h('span', { class: 'small muted nowrap', role: 'status' }, filtered ? plural(feed.total, '{n} found', '{n} found') : plural(feed.total, '{n} request', '{n} requests')),
       h('span', { class: 'grow' }), savedSearches(endpoint, filtered),
       state.selection.length > 0 && [
@@ -272,7 +272,7 @@ function preview(endpoint) {
     request.annotation && note('', request.annotation), diagnosis(request, endpoint), bodyView(request, 'preview'));
 }
 function requestMenu(request, endpoint) {
-  return moreMenu(`req-${request.id}`, t('More actions'), [
+  return moreMenu(t('More actions'), [
     { label: state.selection.includes(request.id) ? t('Unselect') : t('Select'), icon: 'check', run: () => mark(request.id) },
     { label: request.annotation ? t('Edit the note') : t('Add a note'), icon: 'edit', run: () => { state.busy.note = request.id; if (state.route.name !== 'request') go('request', { id: endpoint.id, request: request.id }); else update(); } },
     { label: request.pinned ? t('Unpin') : t('Pin: never clean up'), icon: 'pin', run: async () => { const fresh = await mutate(() => api.patch(`/requests/${request.id}`, { pinned: !request.pinned })); if (!fresh) return; state.feed.items = state.feed.items.map((item) => (item.id === fresh.id ? { ...item, pinned: fresh.pinned } : item)); if (state.feed.previewId === fresh.id) state.feed.preview = fresh; if (state.request && state.request.id === fresh.id) state.request = fresh; update(); } },
@@ -401,9 +401,9 @@ function replayPanel(request, endpoint) {
   return h('form', { class: 'card stack', onsubmit: send },
     field(t('Send again to'), input(form.target, change('target'), { mono: true }), { error: form.error }),
     h('div', { class: 'row wrap' }, targets.map(([url, label]) => button(label, () => change('target')(url), { small: true, key: url })), !form.edit && !request.bodyBase64 && button(t('Edit before sending'), () => change('edit')(true), { small: true, icon: 'edit' })),
-    form.edit && [field(t('Method'), select(form.method, ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'QUERY'], change('method'))), field(t('Headers to change'), textarea(form.headers, change('headers'), { mono: true, placeholder: 'X-Example: value' })), field(t('Body'), textarea(form.body, change('body'), { mono: true, rows: 8 }))],
-    endpoint.config.hmac.enabled && h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: form.resign, onchange: (event) => change('resign')(event.target.checked) }), h('span', {}, t('Sign again with the current time and secret'))),
-    h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: form.includeCredentials, onchange: (event) => change('includeCredentials')(event.target.checked) }), h('span', {}, t('Include credentials and signatures even when the address is new'))),
+    form.edit && [field(t('Method'), select(form.method, METHODS, change('method'))), field(t('Headers to change'), textarea(form.headers, change('headers'), { mono: true, placeholder: 'X-Example: value' })), field(t('Body'), textarea(form.body, change('body'), { mono: true, rows: 8 }))],
+    endpoint.config.hmac.enabled && check(t('Sign again with the current time and secret'), form.resign, change('resign')),
+    check(t('Include credentials and signatures even when the address is new'), form.includeCredentials, change('includeCredentials')),
     h('div', { class: 'row' }, h('button', { type: 'submit', class: 'btn primary', disabled: state.busy.replay }, state.busy.replay ? t('Sending…') : t('Send')), button(t('Close'), () => set({ replay: null }), { kind: 'ghost' })),
     result && h('div', { class: 'stack tight', role: 'status' }, result.ok ? h('div', { class: 'row wrap' }, t('Sent to {target}', { target: result.target }), '·', status(result.status), '·', duration(result.durationMs)) : note('danger', t('Not delivered to {target}: {reason}', { target: result.target, reason: result.error })), result.credentialsRemoved && h('p', { class: 'small muted' }, t('Credentials were left out because this address is new.')), result.body && code(result.body, { short: true, id: 'replayed' })));
 }

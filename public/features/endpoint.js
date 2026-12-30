@@ -5,7 +5,7 @@ import { number, plural, relative, t } from '../core/i18n.js';
 import { edit, form, mutate, state, submit, update } from '../core/store.js';
 import { href, refreshLists } from '../core/data.js';
 import { headersFromText, headersToText, numeric } from '../core/drafts.js';
-import { badge, button, code, codeEditor, copyButton, empty, field, icon, input, linkButton, loading, miniToggle, note, protocolName, saveBar, secret, segmented, select, templateSuggestions, textarea, toggle, urlBox } from '../components/base.js';
+import { badge, button, check, code, codeEditor, copyButton, empty, field, icon, input, linkButton, loading, miniToggle, note, protocolName, saveBar, secret, segmented, select, templateSuggestions, textarea, toggle, urlBox } from '../components/base.js';
 import { endpointMenu, needsSignature, PROVIDERS, sampleCurl } from './lists.js';
 import { clearHistory, traffic } from './traffic.js';
 import { conversations, openConversationTest, realtimeLimits, schemaAndFixtures, sessions } from './realtime.js';
@@ -119,8 +119,8 @@ function forwarding(endpoint) {
   return h('form', { class: 'card stack', onsubmit: (event) => { event.preventDefault(); save(); } }, h('h2', {}, t('Forwarding')),
     field(t('Forward to'), input(value.forwardTarget, change('forwardTarget'), { mono: true, placeholder: 'http://localhost:3000/webhook' }), { error: errors.forwardTarget, hint: t('Leave it empty to only capture.') }),
     value.forwardTarget && [
-      h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: value.forwardOptions.path, onchange: (event) => option('path')(event.target.checked) }), h('span', {}, t('Add the path that follows this endpoint’s address'))),
-      h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: value.forwardOptions.query, onchange: (event) => option('query')(event.target.checked) }), h('span', {}, t('Add the query string'))),
+      check(t('Add the path that follows this endpoint’s address'), value.forwardOptions.path, option('path')),
+      check(t('Add the query string'), value.forwardOptions.query, option('query')),
       field(t('Wait at most (ms)'), input(value.forwardOptions.timeoutMs, option('timeoutMs', numeric), { type: 'number', min: 100, max: 120000 }), { error: errors['forwardOptions.timeoutMs'] }),
     ],
     saveBar(entry, save));
@@ -222,7 +222,7 @@ function rateLimit(endpoint) {
     toggle(t('Limit the rate'), value.enabled, () => edit(entry, (f) => { f.enabled = !f.enabled; }), { hint: t('Refuses requests above a limit, as a real API would.') }),
     value.enabled && [h('div', { class: 'grid3' }, count(t('Requests'), 'limit'), field(t('Per'), select(value.window, [['second', t('second')], ['minute', t('minute')], ['hour', t('hour')]], change('window')), { id: 'rate-window' }), count(t('Extra burst'), 'burst')),
       h('div', { class: 'grid3' }, field(t('Counted per'), select(value.key, [['ip', t('Address of the caller')], ['endpoint', t('Whole endpoint')], ['header', t('Header')]], change('key')), { id: 'rate-key' }), value.key === 'header' && field(t('Header'), input(value.keyHeader, change('keyHeader'), { mono: true }), { id: 'rate-header' }), count(t('Status when refused'), 'status')),
-      h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: value.retryAfter, onchange: (event) => change('retryAfter')(event.target.checked) }), h('span', {}, t('Say when to try again (Retry-After)')))],
+      check(t('Say when to try again (Retry-After)'), value.retryAfter, change('retryAfter'))],
     saveBar(entry, save));
 }
 const LIMITS = ['maxAgeDays', 'maxRequests', 'maxMegabytes'];

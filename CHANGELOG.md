@@ -7,7 +7,14 @@ All notable changes are listed here. The format follows
 ## [Unreleased]
 
 ### Changed
+- Every selector is the program's own component instead of the browser's: lists,
+  suggestions while typing, tick boxes and number fields look and behave the same
+  everywhere, with keyboard and screen reader support.
 - The repository is now `ryan-mf-eloy/sidegate`. GitHub redirects the former address.
+
+### Fixed
+- Menus and lists open on top of everything and stay whole on screen. Some opened
+  under the navigation.
 
 ## [1.0.0] - 2026-12-30
 

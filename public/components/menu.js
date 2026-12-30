@@ -1,0 +1,42 @@
+// Menus of actions.
+import { h, render } from '../core/vdom.js';
+import { closePopup, isPopupOf, openPopup } from '../core/popup.js';
+import { icon } from './icons.js';
+import { button } from './controls.js';
+import { forgetTyped, isTyping, typeahead } from './select.js';
+
+function show(anchor, items) {
+  forgetTyped();
+  const panel = document.createElement('div');
+  panel.setAttribute('role', 'menu');
+  panel.setAttribute('aria-label', anchor.getAttribute('aria-label') || anchor.textContent);
+  const entries = () => [...panel.querySelectorAll('[role^=menuitem]')];
+  panel.addEventListener('keydown', (event) => {
+    const all = entries();
+    const at = all.indexOf(document.activeElement);
+    const to = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: -1 }[event.key];
+    if (to !== undefined) all.at(to % all.length).focus();
+    else if (isTyping(event)) { const next = typeahead(event.key, all.map((el) => el.textContent.trim()), at); if (next >= 0) all[next].focus(); }
+    else { if (event.key === 'Tab') closePopup(true); return; }
+    event.preventDefault();
+    event.stopPropagation();
+  });
+  render(items.map((item, i) => (!item ? h('hr', { key: `hr${i}` }) : h(item.href ? 'a' : 'button', {
+    key: item.label, type: item.href ? undefined : 'button', href: item.href, class: `popup-item ${item.danger ? 'danger' : ''}`,
+    role: item.checked === undefined ? 'menuitem' : 'menuitemradio', 'aria-checked': item.checked === undefined ? undefined : String(item.checked),
+    // Closed first: a dialog that opens now gives the focus back to the button.
+    onclick: () => { closePopup(true); if (item.run) item.run(); },
+  }, item.icon && icon(item.icon), item.node, h('span', { class: 'grow' }, item.label), item.checked && icon('check')))), panel);
+  openPopup(anchor, panel, { align: 'end', maxHeight: 420 });
+  entries()[0].focus();
+}
+
+// items: { label, icon, run | href, danger, checked } or null for a separator.
+// trigger(props) builds the button.
+export function menu(trigger, items) {
+  return trigger({
+    'aria-haspopup': 'menu', 'aria-expanded': 'false',
+    onclick: (event) => { if (isPopupOf(event.currentTarget)) closePopup(); else show(event.currentTarget, items); },
+  });
+}
+export const moreMenu = (label, items) => menu(({ onclick, ...props }) => button('', onclick, { ...props, icon: 'kebab', label }), items);

@@ -4,7 +4,7 @@ import * as api from '../core/api.js';
 import { number, plural, relative, t } from '../core/i18n.js';
 import { edit, form, forgetForms, isDirty, mutate, openDialog, set, state, submit, toast, update } from '../core/store.js';
 import { go, href, loadDashboard, loadEndpoints, loadState } from '../core/data.js';
-import { badge, button, code, codeEditor, confirm, copyButton, copyIcon, dialogView, empty, field, icon, input, linkButton, method, moreMenu, outcome, protocolName, saveBar, segmented, select, status, toggle } from '../components/base.js';
+import { badge, button, code, codeEditor, confirm, copyButton, copyIcon, dialogView, empty, field, icon, input, linkButton, method, METHODS, moreMenu, outcome, protocolName, saveBar, searchInput, segmented, select, status, suggest, toggle } from '../components/base.js';
 import { importScreen, mockStart, packScreen } from './import.js';
 import { sdlCheck } from './realtime.js';
 import { bareName, examplePath, paramsOf, pathHint, suggestionsFor } from './mock.js';
@@ -86,7 +86,7 @@ export function dashboard() {
 
 // ---------------- lists ----------------
 export function endpointMenu(endpoint, extra = []) {
-  return moreMenu(`ep-${endpoint.id}`, t('More actions for {name}', { name: endpoint.name }), [
+  return moreMenu(t('More actions for {name}', { name: endpoint.name }), [
     { label: t('Edit name and address'), icon: 'edit', run: () => editEndpoint(endpoint) },
     { label: t('Download its configuration'), icon: 'download', run: () => mutate(() => api.download(`/config?workspace=${endpoint.workspaceId}&endpoint=${endpoint.slug}`, `${endpoint.slug}.yaml`), { done: t('Downloaded') }) },
     ...extra, null,
@@ -101,7 +101,7 @@ function deleteEndpoint(endpoint) {
   });
 }
 function projectSelect(value, onpick) {
-  return [field(t('Project'), (own) => [h('input', { ...own, class: 'input', list: 'projects', value: value || '', placeholder: t('Optional. Pick one or type a new name'), oninput: (event) => onpick(event.target.value) }), h('datalist', { id: 'projects' }, state.projects.map((item) => h('option', { key: item.id, value: item.name })))])];
+  return field(t('Project'), suggest(value || '', onpick, state.projects.map((item) => item.name), { placeholder: t('Optional. Pick one or type a new name') }));
 }
 function editEndpoint(endpoint) {
   const key = `ep-${endpoint.id}-identity`;
@@ -147,7 +147,7 @@ export function endpointList(kind) {
   return h('div', { class: 'page' },
     h('div', { class: 'page-head' }, h('h1', { class: 'grow' }, title), linkButton(mocks ? t('New mock') : t('New webhook'), href('new', { kind: mocks ? 'mock' : 'webhook' }), { kind: 'primary', icon: 'plus' })),
     all.length > 0 && h('div', { class: 'row wrap' },
-      h('div', { style: 'flex:1 1 220px;max-width:360px' }, h('input', { type: 'search', class: 'input', 'aria-label': t('Search'), placeholder: t('Search by name, address or project'), value: state.listSearch, oninput: (event) => set({ listSearch: event.target.value }) })),
+      h('div', { style: 'flex:1 1 220px;max-width:360px' }, searchInput(t('Search by name, address or project'), state.listSearch, (v) => set({ listSearch: v }), { 'aria-label': t('Search') })),
       mocks && segmented(t('Protocol'), state.protocolFilter, [['all', t('All')], ['http', 'HTTP'], ['websocket', 'WebSocket'], ['socketio', 'Socket.IO'], ['graphql', 'GraphQL']], (value) => set({ protocolFilter: value }))),
     !all.length && h('div', { class: 'card' }, empty(mocks ? t('No mock servers yet') : t('No webhooks yet'), mocks ? t('A mock answers like the API you depend on, so you can build and test without it.') : t('A webhook gives you an address to register with a provider, and shows everything it sends.'), linkButton(mocks ? t('Create a mock') : t('Create a webhook'), href('new', { kind: mocks ? 'mock' : 'webhook' }), { kind: 'primary', icon: 'plus' }))),
     all.length > 0 && !shown.length && empty(t('Nothing matches your search'), null, button(t('Clear filters'), () => set({ listSearch: '', protocolFilter: 'all' }))),
@@ -156,7 +156,7 @@ export function endpointList(kind) {
       h('ul', { class: 'cards' }, items.map(endpointCard)))));
 }
 function projectMenu(project) {
-  return moreMenu(`pr-${project.id}`, t('More actions for {name}', { name: project.name }), [
+  return moreMenu(t('More actions for {name}', { name: project.name }), [
     { label: t('Rename'), icon: 'edit', run: () => {
       const key = `project-${project.id}`;
       delete state.forms[key];
@@ -205,7 +205,7 @@ export function createScreen() {
       field(t('Name'), input(value.name, change('name'), { autofocus: true, placeholder: mock ? t('e.g. Payments API') : t('e.g. Stripe'), mount: (el) => el.focus() }), { error: errors.name }),
       field(t('Address'), input(value.touched ? value.slug : slug, (v) => edit(entry, (f) => { f.slug = v; f.touched = true; }), { mono: true, onblur: () => edit(entry, (f) => { if (f.touched) f.slug = slugify(f.slug); }) }), { error: errors.slug, hint: address }),
       mock && http && [
-        h('div', { class: 'grid2' }, field(t('Method'), select(value.method, ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS', 'QUERY'], change('method'))), field(t('Path'), input(value.path, change('path'), { mono: true }), { error: errors.path, hint: pathHint(value.path) })),
+        h('div', { class: 'grid2' }, field(t('Method'), select(value.method, METHODS, change('method'))), field(t('Path'), input(value.path, change('path'), { mono: true }), { error: errors.path, hint: pathHint(value.path) })),
         field(t('Status'), input(value.status, change('status'), { type: 'number', min: 200, max: 599 }), { error: errors.status }),
         h('div', { class: 'field' }, h('span', { class: 'label' }, t('Response body')), codeEditor(value.body, change('body'), { key: `nb-${paramsOf(value.path).join()}`, label: t('Response body'), suggestions: suggestionsFor(value.path) }), bareName(value.body), errors.body && h('div', { class: 'error', role: 'alert' }, t(errors.body))),
         h('details', { open: value.auth !== 'none' || value.pathMode !== 'exact' }, h('summary', {}, t('Authentication and path options')), h('div', { class: 'stack', style: 'margin-top:12px' },

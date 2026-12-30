@@ -1,6 +1,7 @@
 // Shared state and the pieces every feature uses to change it.
 import * as api from './api.js';
 import { t } from './i18n.js';
+import { closePopup } from './popup.js';
 
 export const state = {
   ready: false, signIn: null, bootError: null, connection: 'connecting',
@@ -12,7 +13,7 @@ export const state = {
   feed: emptyFeed(), request: null, requestTab: 'body', compare: null, selection: [], replay: null,
   runs: [], run: null, sessions: [], session: null, scripts: [], fixtures: [], schema: null,
   access: null, agents: null, agentOptions: null, approvals: [], audit: [], storage: null, wizard: null,
-  forms: {}, hidden: new Set(), dialogs: [], toasts: [], menu: null, copied: null, busy: {}, conflict: null, captureError: null, savedFilters: null, packs: null,
+  forms: {}, hidden: new Set(), dialogs: [], toasts: [], copied: null, busy: {}, conflict: null, captureError: null, savedFilters: null, packs: null,
 };
 
 export function emptyFeed() {
@@ -72,7 +73,7 @@ export async function mutate(work, { done = null, busy = null, quiet = false } =
 
 // ---------------- dialogs ----------------
 // A dialog is { render(close), dirty?() }. They stack.
-export function openDialog(dialog) { state.dialogs = [...state.dialogs, { id: nextId++, ...dialog }]; state.menu = null; updateNow(); }
+export function openDialog(dialog) { state.dialogs = [...state.dialogs, { id: nextId++, ...dialog }]; closePopup(); updateNow(); }
 export function closeDialog(id) { state.dialogs = state.dialogs.filter((item) => item.id !== id); update(); }
 
 // ---------------- forms ----------------
