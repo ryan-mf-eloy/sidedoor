@@ -7,14 +7,13 @@
 //     checks: [{ status: 201 }, { body.id: { exists: true } }]
 //     save: { order: body.id }
 import { newId } from '../lib/ids.js';
-import { HMAC_PROVIDERS } from '../lib/hmac.js';
 import { RULE_FIELDS, RULE_OPS } from '../lib/match.js';
 import { bool, headerMap, int, list, nullable, obj, oneOf, str, text, validate } from '../lib/schema.js';
 import { OPS, SOURCES, checkProblem } from './checks.js';
 
 export const STEP_TYPES = ['request', 'event', 'expect', 'mock', 'wait', 'set', 'check', 'websocket', 'test', 'group'];
 export const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS', 'QUERY'];
-export const BODY_TYPES = ['none', 'json', 'text', 'form', 'multipart', 'graphql'];
+const BODY_TYPES = ['none', 'json', 'text', 'form', 'multipart', 'graphql'];
 export const LIMITS = { steps: 200, times: 1000, concurrency: 50, waitMs: 600_000, testMs: 3_600_000, rows: 1000 };
 const DEFAULT_TIMEOUT_MS = 60_000;
 
@@ -40,7 +39,6 @@ const TYPES = {
   test: [{ test: str({ minLength: 1, maxLength: 200 }), values }, ['test'], ['variable']],
   group: [{ steps: { type: 'array', maxItems: LIMITS.steps }, parallel: bool(), times: int(1, LIMITS.times), each: str({ maxLength: 100_000 }), as: str({ maxLength: 100, pattern: '^[A-Za-z_][\\w-]*$', message: 'Use letters, numbers, _ and -, starting with a letter' }) }, ['steps'], ['variable']],
 };
-export const sourcesFor = (type) => TYPES[type][2];
 const testSchema = obj({
   name: str({ minLength: 1, maxLength: 200 }), suite: str({ maxLength: 120 }), description: text({ maxLength: 5000 }), tags: list(str({ minLength: 1, maxLength: 60 }), { maxItems: 30 }), enabled: bool(),
   variables: values, data: nullable(list(values, { maxItems: LIMITS.rows })), timeoutMs: int(100, LIMITS.testMs), retries: int(0, 10), everyMinutes: nullable(int(1, 43_200)),
@@ -257,4 +255,3 @@ export function shortTest({ name, suite, description, tags, enabled, variables, 
 export function* allSteps(definition) {
   for (const step of [...(definition.steps || []), ...(definition.cleanup || [])]) { yield step; if (step && step.type === 'group') yield* allSteps({ steps: step.steps }); }
 }
-export const PROVIDER_IDS = HMAC_PROVIDERS;

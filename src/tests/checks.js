@@ -22,7 +22,7 @@ export const SOURCES = {
 };
 const NO_VALUE = new Set(['exists', 'not_exists', 'empty', 'not_empty']);
 export const OPS = ['equals', 'not_equal', 'contains', 'not_contains', 'exists', 'not_exists', 'empty', 'not_empty', '>', '>=', '<', '<=', 'regex', 'not_regex', 'in', 'type', 'length', 'matches', 'schema'];
-export const needsValue = (op) => !NO_VALUE.has(op);
+const needsValue = (op) => !NO_VALUE.has(op);
 const TYPES = ['string', 'number', 'integer', 'boolean', 'object', 'array', 'null'];
 
 const short = (value) => { const text = typeof value === 'string' ? value : JSON.stringify(value); return text === undefined ? 'nothing' : text.length > 300 ? `${text.slice(0, 300)}…` : text; };

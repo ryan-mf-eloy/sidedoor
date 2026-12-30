@@ -46,14 +46,6 @@ export function fromRequests(requests, endpointFor, { name } = {}) {
   return { name: name || (steps.length === 1 ? steps[0].name : `Recorded flow of ${steps.length} steps`), steps };
 }
 
-// One captured request as a plain request to somewhere else.
-export function asRequest(request, url) {
-  const type = String(getHeader(request.headers, 'content-type') || '');
-  const headers = kept(request.headers);
-  const search = new URLSearchParams(Object.entries(request.query || {}).flatMap(([name, value]) => [].concat(value).map((item) => [name, item]))).toString();
-  return { type: 'request', method: request.method, url: `${url}${search ? `?${search}` : ''}`, headers, ...(request.body ? { bodyType: /json/i.test(type) ? 'json' : 'text', body: request.body } : { bodyType: 'none' }) };
-}
-
 export const EXAMPLES = [
   {
     id: 'api', title: 'Test an API', text: 'Create something, read it back, delete it, and check every answer.',
