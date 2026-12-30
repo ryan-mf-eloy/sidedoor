@@ -36,12 +36,12 @@ export function parseFunnelStatus(json, ingestPort) {
   for (const [host, cfg] of Object.entries(web)) {
     const handlers = (cfg && cfg.Handlers) || {};
     for (const h of Object.values(handlers)) {
-      if (h && typeof h.Proxy === 'string' && h.Proxy.includes(':' + ingestPort)) {
-        const hostname = host.split(':')[0];
-        const funnelled = allow[host] === true
-          || Object.keys(allow).some((k) => k.split(':')[0] === hostname && allow[k]);
-        return { active: !!funnelled, baseHost: hostname };
-      }
+      if (!h || typeof h.Proxy !== 'string') continue;
+      let port;
+      try { port = Number(new URL(h.Proxy).port) || 80; } catch { continue; }
+      if (port !== Number(ingestPort)) continue;
+      // The public port is part of the address, and only that port counts.
+      return { active: allow[host] === true, baseHost: host.replace(/:443$/, '') };
     }
   }
   return { active: false };

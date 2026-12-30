@@ -27,7 +27,8 @@ export function extractField(field, key, ctx) {
 
 // Values come from strangers: an object may even break String() and Number().
 const str = (v) => (v && typeof v === 'object' ? JSON.stringify(v) : String(v));
-const num = (v) => (v && typeof v === 'object' ? NaN : Number(v));
+// Only what is really a number can be compared as one: not a missing or empty value.
+const num = (v) => (typeof v === 'number' || (typeof v === 'string' && v.trim() !== '') ? Number(v) : NaN);
 
 export function compareOp(op, actual, expected) {
   // A repeated query or form field matches when any of its values does.
@@ -38,7 +39,7 @@ export function compareOp(op, actual, expected) {
   const a = actual;
   const e = expected;
   switch (op) {
-    case 'equals': return str(a) === String(e);
+    case 'equals': return a !== undefined && str(a) === String(e);
     case '≠':
     case 'ne':
     case 'not_equal': return str(a) !== String(e);

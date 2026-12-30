@@ -560,10 +560,12 @@ export function createApiRouter() {
       : ctx.store.closeRealtimeSession(params.id, { code: 1001, reason: 'admin_disconnect' });
     return session;
   });
-  r.delete('/endpoints/:id/realtime-sessions', ({ ctx, params }) => {
+  r.delete('/endpoints/:id/realtime-sessions', ({ ctx, params, query }) => {
+    // Clearing the history leaves clients alone unless asked to disconnect them.
+    const open = query.disconnect === '1';
     assertRealtimeEndpoint(ctx.store.getEndpoint(params.id));
-    if (ctx.realtime && ctx.realtime.disconnectEndpoint) ctx.realtime.disconnectEndpoint(params.id, 'history_cleared');
-    ctx.store.clearRealtimeSessions(params.id);
+    if (open && ctx.realtime && ctx.realtime.disconnectEndpoint) ctx.realtime.disconnectEndpoint(params.id, 'history_cleared');
+    ctx.store.clearRealtimeSessions(params.id, { open });
     return { ok: true };
   });
   r.post('/endpoints/:id/realtime-test', async ({ ctx, params, body }) => {

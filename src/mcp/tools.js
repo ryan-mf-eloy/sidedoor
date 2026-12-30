@@ -643,7 +643,7 @@ export const TOOLS = [
       if (requestId) return { title: 'Delete one request', summary: `Delete request ${requestId}`, effects: ['Cannot be undone'] };
       const target = await api.call('GET', `/endpoints/${ep}`);
       const total = history === 'requests' ? (await api.call('GET', `/endpoints/${ep}/requests/page`, { query: { limit: 1 } })).total : (await api.call('GET', `/endpoints/${ep}/realtime-sessions`)).length;
-      return { title: `Delete ${count(total, history === 'requests' ? 'request' : 'session')} of ${target.name}`, summary: `Clears the ${history} history of ${target.name}`, effects: [history === 'realtime' ? 'Connected clients are disconnected' : 'Pinned requests are deleted too', 'Cannot be undone'], always: true };
+      return { title: `Delete ${count(total, history === 'requests' ? 'request' : 'session')} of ${target.name}`, summary: `Clears the ${history} history of ${target.name}`, effects: [history === 'realtime' ? 'Open connections are kept' : 'Pinned requests are deleted too', 'Cannot be undone'], always: true };
     },
     async run({ requestId, endpointId: ep, history = 'requests' }, api) {
       if (requestId) return api.call('DELETE', `/requests/${requestId}`);

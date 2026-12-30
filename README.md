@@ -179,7 +179,8 @@ by side, or export the history as JSON.
 ### HTTP mock servers
 
 Create one from **Mock Servers → New mock server → HTTP API**, or from a document,
-and add routes to it. Other methods return `405` and other paths return `404`. The
+and add routes to it. Other methods return `405` and other paths return `404`. The bare address
+`/<slug>` also answers while a mock has a single route. The
 [mock guide](docs/mocks.md) covers imports, recording, templates and stored values.
 
 Each route holds named **response scenarios**:

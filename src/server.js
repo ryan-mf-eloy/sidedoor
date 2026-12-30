@@ -2,7 +2,8 @@
 // ingest server (webhook/mock runtime, funnel-exposed) sharing one SQLite store.
 import './lib/quiet.js';
 import http from 'node:http';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import { gzipSync } from 'node:zlib';
 import { realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { readFile, stat } from 'node:fs/promises';
@@ -44,29 +45,36 @@ function sendError(res, e) {
   return sendJson(res, 500, { error: 'Internal error', code: 'internal' });
 }
 
+// Files of the UI, kept compressed in memory and sent again only when changed.
+const assets = new Map();
+async function asset(filePath) {
+  const info = await stat(filePath);
+  if (!info.isFile()) throw new Error('not a file');
+  const known = assets.get(filePath);
+  if (known && known.mtime === info.mtimeMs && known.size === info.size) return known;
+  const data = await readFile(filePath);
+  const type = MIME[extname(filePath)] || 'application/octet-stream';
+  const packed = /text|javascript|json|svg/.test(type) && data.length > 1000 ? gzipSync(data) : null;
+  const entry = { data, packed, type, mtime: info.mtimeMs, size: info.size, etag: `"${createHash('sha256').update(data).digest('base64url').slice(0, 22)}"` };
+  assets.set(filePath, entry);
+  return entry;
+}
+function sendAsset(req, res, { data, packed, type, etag }) {
+  const headers = { 'Content-Type': type, 'Cache-Control': 'no-cache', ETag: etag, Vary: 'Accept-Encoding' };
+  if (req.headers['if-none-match'] === etag) { res.writeHead(304, headers); return res.end(); }
+  const body = packed && /\bgzip\b/.test(req.headers['accept-encoding'] || '') ? packed : data;
+  res.writeHead(200, { ...headers, 'Content-Length': body.length, ...(body === packed ? { 'Content-Encoding': 'gzip' } : {}) });
+  res.end(req.method === 'HEAD' ? undefined : body);
+}
+
 async function serveStatic(config, req, res, path) {
   if (req.method !== 'GET' && req.method !== 'HEAD') return sendJson(res, 405, { error: 'Method not allowed' });
-  let rel = path === '/' ? '/index.html' : path;
-  const filePath = normalize(join(config.publicDir, rel));
+  const filePath = normalize(join(config.publicDir, path === '/' ? '/index.html' : path));
   if (!filePath.startsWith(normalize(config.publicDir + sep))) return sendJson(res, 403, { error: 'Forbidden' });
-  try {
-    const info = await stat(filePath);
-    if (!info.isFile()) throw new Error('not a file');
-    const data = await readFile(filePath);
-    res.writeHead(200, { 'Content-Type': MIME[extname(filePath)] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
-    res.end(req.method === 'HEAD' ? undefined : data);
-  } catch {
-    // SPA fallback for extensionless routes; 404 for missing assets.
-    if (!extname(path)) {
-      try {
-        const data = await readFile(join(config.publicDir, 'index.html'));
-        res.writeHead(200, { 'Content-Type': MIME['.html'] });
-        res.end(data);
-        return;
-      } catch { /* fall through */ }
-    }
-    sendJson(res, 404, { error: 'Not found' });
-  }
+  try { return sendAsset(req, res, await asset(filePath)); } catch { /* not there */ }
+  // SPA fallback for extensionless routes; 404 for missing assets.
+  if (!extname(path)) { try { return sendAsset(req, res, await asset(join(config.publicDir, 'index.html'))); } catch { /* fall through */ } }
+  sendJson(res, 404, { error: 'Not found' });
 }
 
 async function dispatchApi(ctx, req, res, url) {

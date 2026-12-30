@@ -127,7 +127,7 @@ export const ROUTES = {
   'GET /endpoints/:id/realtime-sessions': read('List realtime sessions', { owner: 'endpoint' }),
   'GET /realtime-sessions/:id': read('One session with its transcript', { owner: 'session' }),
   'POST /realtime-sessions/:id/disconnect': write('session', 'updated', 'Close a live session', none, { owner: 'session' }),
-  'DELETE /endpoints/:id/realtime-sessions': write('session', 'cleared', 'Disconnect clients and clear session history', none, { owner: 'endpoint' }),
+  'DELETE /endpoints/:id/realtime-sessions': write('session', 'cleared', 'Clear ended sessions; with ?disconnect=1 also open ones, disconnecting their clients', none, { owner: 'endpoint' }),
   'POST /endpoints/:id/realtime-test': write('session', 'created', 'Run a scripted conversation', obj({ messages: { type: 'array', maxItems: 1000 }, query: text(), variables: anything(), operationName: nullable(str()), skipDelays: bool() }), { owner: 'endpoint' }),
   'GET /endpoints/:id/realtime-scripts': read('List conversation scripts', { owner: 'endpoint' }),
   'POST /endpoints/:id/realtime-scripts': write('script', 'created', 'Add a conversation script', script, { owner: 'endpoint' }),

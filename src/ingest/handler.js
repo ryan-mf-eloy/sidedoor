@@ -8,7 +8,7 @@ import { verifyAuth } from '../lib/auth.js';
 import { HOP_HEADER, MAX_HOPS, TAG_HEADER, hopCount, slugOf } from '../lib/target.js';
 import { BodyBudget, readBody } from './body.js';
 import { handleWebhook } from './webhook.js';
-import { handleMock } from './mock.js';
+import { findRoute, handleMock } from './mock.js';
 import { handleGraphqlHttp } from './graphql.js';
 
 // X-Forwarded-For is only believed from a proxy on this machine (Tailscale
@@ -27,6 +27,13 @@ export function clientAddress(req, config) {
 const UNAUTHENTICATED_BODY_LIMIT = 64 * 1024;
 // Wrong credentials per address and minute before attempts stop being checked.
 const AUTH_FAILURES = { enabled: true, limit: 60, burst: 0, window: 'minute', key: 'ip' };
+
+function answersOptions(ctx, url) {
+  const ep = ctx.store.getEndpointForTraffic(slugOf(url.pathname));
+  if (!ep || ep.type !== 'mock' || ep.protocol !== 'http') return false;
+  const found = findRoute(ep, 'OPTIONS', `/${url.pathname.split('/').filter(Boolean).slice(1).join('/')}`);
+  return !!(found && found.route && found.route.methods.includes('OPTIONS'));
+}
 
 export function createIngestHandler(ctx) {
   const budget = ctx.bodyBudget || (ctx.bodyBudget = new BodyBudget(ctx.config.maxInflightBytes));
@@ -49,8 +56,9 @@ export function createIngestHandler(ctx) {
     try { url = new URL(`http://ingest${String(req.url).replace(/^\/*/, '/')}`); }
     catch { return respond(400, { 'Content-Type': 'application/json' }, JSON.stringify({ error: 'bad request' })); }
 
-    // CORS preflight — answered without capture.
-    if (req.method === 'OPTIONS') {
+    // CORS preflight, answered without capture. Other OPTIONS requests, such as the
+    // handshake of CloudEvents, are traffic; so are preflights a mock has a route for.
+    if (req.method === 'OPTIONS' && req.headers['access-control-request-method'] && !answersOptions(ctx, url)) {
       return respond(204, {
         'Access-Control-Allow-Methods': 'GET,POST,PUT,PATCH,DELETE,HEAD,QUERY,OPTIONS',
         'Access-Control-Allow-Headers': req.headers['access-control-request-headers'] || '*',

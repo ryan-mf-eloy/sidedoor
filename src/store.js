@@ -914,8 +914,8 @@ export class Store {
     const result = this.db.prepare("UPDATE realtime_sessions SET state='closed', closed_at=?, close_reason='server_shutdown' WHERE state='connected'").run(now);
     return result.changes || 0;
   }
-  clearRealtimeSessions(endpointId) {
-    this.db.prepare('DELETE FROM realtime_sessions WHERE endpoint_id=?').run(endpointId);
+  clearRealtimeSessions(endpointId, { open = false } = {}) {
+    this.db.prepare(`DELETE FROM realtime_sessions WHERE endpoint_id=?${open ? '' : " AND state<>'connected'"}`).run(endpointId);
   }
 
   // ---- stateful realtime mock scripts ----

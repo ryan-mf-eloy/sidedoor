@@ -12,6 +12,9 @@ import { join } from 'node:path';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { bootTestApp, api } from './helpers.js';
 import { isLoopbackHost } from '../src/lib/target.js';
+import { matchRule } from '../src/lib/match.js';
+import { slugify } from '../src/lib/ids.js';
+import { parseFunnelStatus } from '../src/lib/tailscale.js';
 import { matchPath } from '../src/lib/mockPath.js';
 import { problemsWith } from '../src/lib/jsonSchema.js';
 import { planImport } from '../src/lib/importers.js';
@@ -301,6 +304,40 @@ test('client files keep comments, links and the first backup', { skip: process.p
   await uninstall('cursor');
   assert.doesNotMatch(readFileSync(kept, 'utf8'), /"sidedoor"/);
   assert.equal(readFileSync(`${link}.before-sidedoor`, 'utf8'), commented);
+});
+
+test('OPTIONS is traffic unless it is a preflight nobody answers', async (t) => {
+  const app = await boot(t);
+  const send = (slug, headers) => fetch(`${app.ingestUrl}/${slug}`, { method: 'OPTIONS', headers });
+  const hook = await ok(app, 'POST', '/endpoints', { type: 'inspector', name: 'H', slug: 'h' });
+  assert.equal((await send('h', { 'webhook-request-origin': 'x' })).status, 200);
+  assert.equal((await send('h', { 'access-control-request-method': 'POST' })).status, 204);
+  assert.equal(app.store.countRequests(hook.id), 1);
+  await ok(app, 'POST', '/endpoints', { type: 'mock', name: 'M', slug: 'm', method: 'OPTIONS', path: '/', status: 403, body: '{}' });
+  assert.equal((await send('m', { 'access-control-request-method': 'POST' })).status, 403);
+});
+
+test('small meanings: missing fields, accents, public ports, cached files, open sessions', async (t) => {
+  const rule = (op, value) => matchRule({ when: 'body', key: 'x', op, value }, { bodyObj: {} });
+  assert.deepEqual([rule('equals', 'undefined'), rule('<', '5'), rule('>', '-1'), rule('ne', 'a'), rule('not_exists')], [false, false, false, true, true]);
+  assert.equal(slugify('Pagar.me Produção'), 'pagar-me-producao');
+  const status = (host, port, allow) => parseFunnelStatus({ Web: { [host]: { Handlers: { '/': { Proxy: `http://127.0.0.1:${port}` } } } }, AllowFunnel: allow }, 4601);
+  assert.deepEqual(status('a.ts.net:8443', 4601, { 'a.ts.net:8443': true }), { active: true, baseHost: 'a.ts.net:8443' });
+  assert.equal(status('a.ts.net:443', 46010, { 'a.ts.net:443': true }).active, false);
+  assert.equal(status('a.ts.net:443', 4601, { 'a.ts.net:8443': true }).active, false);
+  const app = await boot(t);
+  const first = await fetch(`${app.adminUrl}/`);
+  assert.match(await first.text(), /<html/i);
+  assert.equal((await fetch(`${app.adminUrl}/`, { headers: { 'if-none-match': first.headers.get('etag') } })).status, 304);
+  const ws = await ok(app, 'POST', '/endpoints', { type: 'mock', protocol: 'websocket', name: 'W', slug: 'w' });
+  const socket = new WebSocket(`${app.ingestUrl.replace('http', 'ws')}/w`);
+  await new Promise((r) => { socket.onopen = r; });
+  await ok(app, 'DELETE', `/endpoints/${ws.id}/realtime-sessions`);
+  assert.equal(app.store.listRealtimeSessions({ endpointId: ws.id }).length, 1);
+  assert.equal(socket.readyState, 1);
+  const closed = new Promise((r) => { socket.onclose = r; });
+  await ok(app, 'DELETE', `/endpoints/${ws.id}/realtime-sessions?disconnect=1`);
+  await closed;
 });
 
 test('an expired pairing cannot be approved', async (t) => {
