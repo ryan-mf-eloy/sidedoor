@@ -73,15 +73,20 @@ const textOf = (value) => (typeof value === 'object' ? JSON.stringify(value) : S
 const valuesOf = (rows) => Object.fromEntries(rows.filter((row) => row.name.trim()).map(({ name, value, was }) => [name.trim(), was !== undefined && textOf(was) === value ? was : value]));
 function values(node, test) {
   const key = `values-${node.id}`;
-  const typed = state.busy[key];
-  const rows = typed && JSON.stringify(valuesOf(typed)) === JSON.stringify(node.values || {}) ? typed : Object.entries(node.values || {}).map(([name, value]) => ({ name, value: textOf(value), was: value }));
+  // Asked again for each change: two of them can come before the screen is drawn anew.
+  const current = () => {
+    const typed = state.busy[key];
+    const { values: held = {} } = cardOf(node.id) || node;
+    return typed && JSON.stringify(valuesOf(typed)) === JSON.stringify(held) ? typed : Object.entries(held).map(([name, value]) => ({ name, value: textOf(value), was: value }));
+  };
+  const rows = current();
   const put = (next) => {
     state.busy[key] = next;
     editCard(node.id, (item) => { const named = valuesOf(next); if (Object.keys(named).length) item.values = named; else delete item.values; }, { together: key });
     update();
   };
   const names = Object.keys(test.variables || {});
-  const list = (work) => { const next = rows.map((row) => ({ ...row })); work(next); put(next); };
+  const list = (work) => { const next = current().map((row) => ({ ...row })); work(next); put(next); };
   return section(t('Values for this card'), h('p', { class: 'small muted' }, t('Used here instead of the test’s own variables. What earlier tests saved is there as {name}.', { name: '{{name}}' })),
     rows.length > 0 && h('div', { class: 'pairs' }, rows.map((row, i) => h('div', { key: i, class: 'row' }, suggest(row.name, (value) => list((next) => { next[i].name = value; }), names, { mono: true, placeholder: t('name'), 'aria-label': t('Name {n}', { n: i + 1 }) })({ id: `side-value-${i}` }), input(row.value, (value) => list((next) => { next[i].value = value; }), { mono: true, placeholder: t('value'), 'aria-label': t('Value {n}', { n: i + 1 }) })({}), button('', () => list((next) => { next.splice(i, 1); }), { small: true, kind: 'ghost', icon: 'x', label: t('Remove {name}', { name: row.name || i + 1 }) })))),
     h('div', {}, button(t('Add value'), () => { list((next) => { next.push({ name: '', value: '' }); }); requestAnimationFrame(() => requestAnimationFrame(() => { const el = document.getElementById(`side-value-${rows.length}`); if (el) el.focus(); })); }, { small: true, kind: 'ghost', icon: 'plus' })));

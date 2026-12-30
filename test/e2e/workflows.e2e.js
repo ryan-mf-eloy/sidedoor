@@ -169,6 +169,20 @@ test('a line from a test to a mock is a new step, changed and saved beside the c
   await page.getByText('Saved').first().waitFor();
 });
 
+test('values of a card keep what they are, and wait for a name', options, async (t) => {
+  const here = await place();
+  const wf = await here.workflow({ nodes: [{ test: here.order.id, values: { amount: 12, paid: true } }] });
+  const page = await open(t, `#/workflows/${wf.id}?card=${wf.nodes[0].id}`);
+  const side = page.locator('#canvas-side');
+  await side.getByRole('button', { name: 'Add value' }).click();
+  await page.waitForFunction(() => document.activeElement.getAttribute('aria-label') === 'Name 3');
+  await page.keyboard.type('note');
+  await side.getByRole('textbox', { name: /^Value/ }).nth(2).fill('late');
+  await side.getByRole('textbox', { name: /^Value/ }).nth(1).fill('no');
+  const { nodes } = await saved(wf.id, (found) => found.nodes[0].values.note === 'late' && found.nodes[0].values.paid === 'no');
+  assert.deepEqual(nodes[0].values, { amount: 12, paid: 'no', note: 'late' });
+});
+
 test('everything on the canvas can be done with the keyboard', options, async (t) => {
   const here = await place();
   const flow = await here.workflow({ testIds: [here.order.id, here.next.id] });
