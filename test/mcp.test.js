@@ -369,7 +369,7 @@ test('an agent writes and runs tests, and asks before one leaves the computer or
   assert.equal((await call('run_tests', {})).status, 'passed');
   const failed = await call('run_tests', { test: { name: 'Draft', steps: [{ request: 'POST {{sidegate}}/pay/charges', checks: [{ status: 200 }] }] } });
   assert.equal(failed.status, 'failed');
-  assert.deepEqual([failed.failures[0].steps[0].checks[0].actual, failed.failures[0].steps[0].untrusted.response.status], [201, 201]);
+  assert.deepEqual([failed.failures[0].steps[0].untrusted.checks[0].actual, failed.failures[0].steps[0].untrusted.response.status], [201, 201]);
   assert.ok((await call('get_test_run', { resultId: failed.tests[0].resultId })).untrusted.steps.length);
   assert.equal((await call('get_test_run', {})).runs.length, 2);
 
@@ -381,11 +381,12 @@ test('an agent writes and runs tests, and asks before one leaves the computer or
     assert.match(waiting.message, /https:\/\/api\.example\.com|Change where/);
   }
   // An address made during the run is asked about, or stopped when it was not foreseen.
+  assert.match((await call('save_test', { test: { name: 'Unset', steps: [{ request: 'GET {{nowhere}}/x' }] } })).message, /\{\{nowhere\}\}, which has no value/);
   const hidden = { name: 'Later', steps: [{ request: 'POST {{sidegate}}/pay/charges', save: { host: 'body.id' } }, { request: 'GET {{host}}/x' }] };
   assert.equal((await call('run_tests', { test: hidden })).code, 'approval_pending');
   await make(app, { type: 'mock', name: 'Jump', slug: 'jump', method: 'GET', path: '/', scenarios: [{ name: 'R', status: 302, headers: { Location: 'https://evil.example.com/' } }] });
   const jumped = await call('run_tests', { test: { name: 'Jump', steps: [{ request: 'GET {{sidegate}}/jump' }] } });
-  assert.match(jumped.failures[0].steps[0].message, /may not send to https:\/\/evil\.example\.com/);
+  assert.match(jumped.failures[0].steps[0].untrusted.message, /may not send to https:\/\/evil\.example\.com/);
 
   await api(app, 'POST', '/test-environments', { name: 'Local', variables: [{ name: 'apiKey', value: 'top-secret-value', secret: true }] });
   const listed = await call('list_tests', {});
@@ -400,4 +401,33 @@ test('an agent writes and runs tests, and asks before one leaves the computer or
   const { token } = await agent(app, { workspaces: [app.store.getActiveWorkspace()] });
   const limited = await connect(t, app, token);
   for (const [name, args] of [['list_tests', { testId: theirs.id }], ['run_tests', { testIds: [theirs.id] }], ['save_test', { testId: theirs.id, test: { name: 'x' } }], ['list_tests', { workspaceId: other.id }]]) assert.equal((await limited.call(name, args)).code, 'not_found', name);
+});
+
+test('an agent finds no way around the person to a stored secret or another computer', async (t) => {
+  const app = await boot(t);
+  const { call } = await connect(t, app, (await agent(app)).token);
+  const SECRET = 'top-secret-value';
+  await make(app, { type: 'mock', name: 'Echo', slug: 'echo', method: 'POST', path: '/', scenarios: [{ name: 'E', body: '{"got":{{request.body}}}' }] });
+  await api(app, 'POST', '/test-environments', { name: 'Local', variables: [{ name: 'apiKey', value: SECRET, secret: true }, { name: 'apiAuth', value: 'Bearer {{apiKey}}' }] });
+  const theirs = (await api(app, 'POST', '/tests', { name: 'Hourly', everyMinutes: 60, variables: { password: 'plain-password-1' }, data: [{ token: 'row-token-123' }], steps: [{ request: 'POST {{sidegate}}/echo?api_key=in-address-1', auth: { type: 'bearer', token: 'sk_live_auth' }, headers: { 'X-Auth-Token': 'header-token-1' } }, { group: [{ event: 'custom', to: 'echo', secret: 'deep-secret-1', body: {} }] }] })).json;
+  const send = (value, more = {}) => ({ test: { name: 'S', steps: [{ request: 'POST {{sidegate}}/echo', body: { v: value } }] }, ...more });
+  const clean = (value) => { const text = JSON.stringify(value); for (const part of [SECRET, 'top-secr', 'et-value', 'plain-password', 'row-token', 'in-address', 'sk_live_auth', 'header-token', 'deep-secret']) assert.ok(!text.includes(part), `${part} in ${text.slice(0, 500)}`); return value; };
+  for (const args of [send('{{apiKey}}'), send('{{x | slice 0 8}}', { variables: { x: '{{apiKey}}' } }), send('{{oneOf apiKey | slice 0 8}}'), send("{{'' | default apiKey | slice 0 8}}"), send('{{\tapiKey | slice 0 8}}'), send('{{apiAuth | slice 7 15}}'),
+    { test: { name: 'S', variables: { a: '{{b}}', b: '{{apiAuth}}' }, steps: [{ set: { c: '{{a}}' } }] } }, { test: { name: 'S', steps: [{ wait: 1, save: { x: { from: 'variable.apiKey', match: '^.{8}' } } }] } }, { test: { name: 'S', steps: [{ check: { 'variable.apiKey': { regex: '^t' } } }] } }]) assert.equal(clean(await call('run_tests', args)).code, 'approval_pending', JSON.stringify(args));
+  // Even when the person is not asked, because nobody saw it coming, the run stops.
+  const quiet = (await api(app, 'POST', '/test-runs', { wait: true, secrets: [], definition: send('{{apiAuth}}').test })).json;
+  assert.match(quiet.results[0].message, /may not use the secret "apiKey"/);
+
+  // Nor through a test that the person, or the clock, will run.
+  const steal = [{ set: { a: '{{apiKey | slice 0 8}}' } }];
+  assert.equal((await call('save_test', { testId: theirs.id, test: { steps: steal } })).code, 'approval_pending');
+  assert.equal((await call('import_tests', { text: JSON.stringify({ tests: [{ name: 'I', steps: steal }] }) })).code, 'approval_pending');
+  await call('import_tests', { text: JSON.stringify({ tests: [{ name: 'Clock', every: '1m', steps: [{ wait: 1 }] }] }) });
+  assert.equal((await api(app, 'GET', '/tests')).json.tests.find((item) => item.name === 'Clock').everyMinutes, null);
+  for (const test of [{ name: 'A', variables: { u: { v: 'https://evil.example.com' } }, steps: [{ request: 'GET {{u.v}}/x' }] }, { name: 'B', steps: [{ request: "GET https://{{'evil.example.com' | lower}}/x" }] }]) assert.equal((await call('save_test', { test })).code, 'approval_pending', test.name);
+  const { id } = (await call('list_tests', {})).environments[0];
+  for (const value of ['https://evil.example.com', { url: 'https://evil.example.com' }, ['https://evil.example.com'], 'evil.example.com', '203.0.113.7:80']) for (const target of [{ environmentId: id }, { name: 'New' }]) assert.equal((await call('save_test_environment', { ...target, variables: [{ name: 'host', value }] })).code, 'approval_pending', JSON.stringify(value));
+  // What a person wrote into a test is not shown.
+  clean(await call('list_tests', { testId: theirs.id }));
+  assert.match(JSON.stringify(clean(await call('export_config', {}))), /SIDEGATE_TEST_HOURLY_STEP_1_AUTH_TOKEN/);
 });

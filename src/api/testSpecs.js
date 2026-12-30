@@ -12,7 +12,7 @@ export const testFields = {
 };
 const names = (description) => list(str({ maxLength: 200 }), { maxItems: 1000, description });
 export const selection = { testIds: names('Ids of tests'), names: names('Names of tests'), suites: names('Every test of these suites'), tags: names('Every test with one of these tags') };
-export const runOptions = { ...selection, environment: str({ description: 'Name of the environment; the active one when left out' }), environmentId: nullable(str()), variables: { type: 'object', description: 'Values that win over all others' }, bail: bool({ description: 'Stop after the first test that fails' }), destinations: list(str({ maxLength: 500 }), { maxItems: 100, description: 'Origins outside this computer that the run may send to, such as https://api.example.com. No limit when left out' }) };
+export const runOptions = { ...selection, environment: str({ description: 'Name of the environment; the active one when left out' }), environmentId: nullable(str()), variables: { type: 'object', description: 'Values that win over all others' }, bail: bool({ description: 'Stop after the first test that fails' }), destinations: list(str({ maxLength: 500 }), { maxItems: 100, description: 'Origins outside this computer that the run may send to, such as https://api.example.com. No limit when left out' }), secrets: list(str({ maxLength: 100 }), { maxItems: 500, description: 'Secrets of the environment that the run may use, by name. All of them when left out' }) };
 const source = { text: text({ maxLength: 30_000_000 }), workspaceId: str(), suite: str({ maxLength: 120 }), split: { type: 'string', enum: ['folder', 'request'] } };
 
 const test = (action, summary, body = none, extra = {}) => ({ summary, entity: 'test', action, body, ...extra });
@@ -29,9 +29,9 @@ export const TEST_ROUTES = {
   'POST /tests/:id/duplicate': test('created', 'Copy a test', none, { owner: 'test' }),
   'POST /tests/order': test('updated', 'Set the order of tests', obj({ ids: list(str(), { maxItems: 5000 }) }, ['ids'])),
   'POST /tests/examples/:id': test('created', 'Create a test from an example', obj({ workspaceId: str() })),
-  'POST /tests/from-requests': test('created', 'Create a test from captured requests', obj({ requestIds: list(str(), { maxItems: 100 }), name: str({ maxLength: 200 }) }, ['requestIds'])),
+  'POST /tests/from-requests': test('created', 'Create a test from captured requests', obj({ requestIds: list(str(), { maxItems: 100, description: 'At least one' }), name: str({ maxLength: 200 }) }, ['requestIds'])),
   'POST /tests/import/preview': { summary: 'Read tests of another tool without creating anything', body: obj(source, ['text']) },
-  'POST /tests/import': test('created', 'Create tests from a file of another tool', obj({ ...source, names: names('Only these') }, ['text'])),
+  'POST /tests/import': test('created', 'Create tests from a file of another tool', obj({ ...source, names: names('Only these'), unscheduled: bool({ description: 'Leave out when they would run by themselves' }) }, ['text'])),
   'POST /test-environments': env('created', 'Create an environment', obj({ ...environment, workspaceId: str() }, ['name'])),
   'PATCH /test-environments/:id': env('updated', 'Change an environment', obj(environment), { owner: 'test-environment' }),
   'DELETE /test-environments/:id': env('deleted', 'Delete an environment', none, { owner: 'test-environment' }),

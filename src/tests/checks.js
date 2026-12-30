@@ -2,7 +2,7 @@
 // the outcome is told.
 import { tryParse } from '../lib/json.js';
 import { getHeader } from '../lib/hmac.js';
-import { regexProblem, regexTest } from '../lib/safeRegex.js';
+import { regexAnswer, regexProblem } from '../lib/safeRegex.js';
 import { problemsWith, schemaProblem } from '../lib/jsonSchema.js';
 
 // Where a value is taken from, and what `path` means there.
@@ -49,21 +49,22 @@ export function equal(a, b) {
 }
 
 // Does `actual` contain everything `expected` says? "*" is any value.
-export function difference(expected, actual, at = '') {
+// show(value, path) decides what of a value may be told.
+export function difference(expected, actual, at = '', show = (value) => value) {
   const where = at || 'the value';
   if (expected === '*') return actual === undefined ? `${where} is missing` : null;
   if (Array.isArray(expected)) {
-    if (!Array.isArray(actual)) return `${where} should be a list, but is ${short(actual)}`;
+    if (!Array.isArray(actual)) return `${where} should be a list, but is ${short(show(actual, at))}`;
     if (actual.length < expected.length) return `${where} has ${actual.length} items instead of at least ${expected.length}`;
-    for (const [i, item] of expected.entries()) { const found = difference(item, actual[i], `${at}[${i}]`); if (found) return found; }
+    for (const [i, item] of expected.entries()) { const found = difference(item, actual[i], `${at}[${i}]`, show); if (found) return found; }
     return null;
   }
   if (isObject(expected)) {
-    if (!isObject(actual)) return `${where} should be an object, but is ${short(actual)}`;
-    for (const [key, item] of Object.entries(expected)) { const found = difference(item, Object.hasOwn(actual, key) ? actual[key] : undefined, at ? `${at}.${key}` : key); if (found) return found; }
+    if (!isObject(actual)) return `${where} should be an object, but is ${short(show(actual, at))}`;
+    for (const [key, item] of Object.entries(expected)) { const found = difference(item, Object.hasOwn(actual, key) ? actual[key] : undefined, at ? `${at}.${key}` : key, show); if (found) return found; }
     return null;
   }
-  return equal(expected, actual) ? null : `${where} should be ${short(expected)}, but is ${short(actual)}`;
+  return equal(expected, actual) ? null : `${where} should be ${short(show(expected, at))}, but is ${short(show(actual, at))}`;
 }
 
 const SIMPLE = {
@@ -76,7 +77,7 @@ const SIMPLE = {
   '>=': [(a, e) => numeric(a) >= numeric(e), (e) => `is at least ${short(e)}`],
   '<': [(a, e) => numeric(a) < numeric(e), (e) => `is less than ${short(e)}`],
   '<=': [(a, e) => numeric(a) <= numeric(e), (e) => `is at most ${short(e)}`],
-  regex: [(a, e) => regexTest(e, a == null ? '' : isObject(a) ? JSON.stringify(a) : a), (e) => `matches ${e}`],
+  regex: [(a, e) => regexAnswer(e, a == null ? '' : isObject(a) ? JSON.stringify(a) : a), (e) => `matches ${e}`],
   in: [(a, e) => asList(e).some((item) => equal(a, item)), (e) => `is one of ${asList(e).map(short).join(', ')}`],
   type: [(a, e) => (e === 'integer' ? Number.isInteger(a) : typeOf(a) === e), (e) => `is of type ${e}`],
   length: [(a, e) => a != null && (a.length ?? (isObject(a) ? Object.keys(a).length : NaN)) === numeric(e), (e) => `has ${short(e)} items`],
@@ -110,20 +111,23 @@ export function read({ on, path }, subject) {
   if (on === 'body') return path ? byPath(subject.body, path) : subject.body;
   if (on === 'header') return subject.headers && getHeader(subject.headers, path);
   if (on === 'query') return subject.query && subject.query[path];
-  if (on === 'variable') return Object.hasOwn(subject.variables || {}, path) ? subject.variables[path] : byPath(subject.variables, path);
+  if (on === 'variable') return subject.find ? subject.find(path) : byPath(subject.variables, path);
   if (on === 'result') return path ? byPath(subject.result, path) : subject.result;
   return subject[on];
 }
 
 // → { label, passed, actual, expected, message }
-export function evaluateCheck(check, subject) {
+export function evaluateCheck(check, subject, show = (value) => value) {
   const { op, value } = check;
   const actual = read(check, subject);
   const name = nameOf(check);
-  const done = (passed, says, message) => ({ label: `${name} ${says}`, passed, op, actual: clip(actual), ...(needsValue(op) ? { expected: clip(value) } : {}), ...(passed ? {} : { message }) });
+  const seen = show(actual, check.path);
+  const wish = show(value, check.path);
+  const done = (passed, says, message) => ({ label: `${name} ${says}`, passed: passed === true, op, actual: clip(seen), ...(needsValue(op) ? { expected: clip(wish) } : {}), ...(passed ? {} : { message }) });
+  if (actual instanceof Error) return done(false, 'can be read', actual.message);
   if (op === 'matches') {
     const wanted = asJson(value);
-    const found = difference(wanted, isObject(wanted) ? asJson(actual) : actual);
+    const found = difference(wanted, isObject(wanted) ? asJson(actual) : actual, '', (part, at) => show(part, `${check.path || ''}.${at}`));
     return done(!found, 'has the expected content', found && (check.path ? `${name}: ${found}` : found));
   }
   if (op === 'schema') {
@@ -131,8 +135,12 @@ export function evaluateCheck(check, subject) {
     return done(!problems.length, 'fits the schema', problems.slice(0, 5).join('; '));
   }
   const [test, says] = SIMPLE[op];
-  const passed = test(actual, value);
-  return done(passed, says(value), `${name} ${says(value)}, but got ${short(actual)}`);
+  if (/regex$/.test(op)) {
+    const problem = regexProblem(value);
+    // A pattern that cannot answer is a failure, also for "does not match".
+    if (problem || SIMPLE.regex[0](actual, value) === null) return done(false, says(value), problem ? `The pattern ${value} is not valid: ${problem}` : `The pattern ${value} took too long`);
+  }
+  return done(test(actual, value), says(wish), `${name} ${says(wish)}, but got ${short(seen)}`);
 }
 const clip = (value) => (typeof value === 'string' && value.length > 2000 ? `${value.slice(0, 2000)}…` : isObject(value) && JSON.stringify(value).length > 4000 ? `${JSON.stringify(value).slice(0, 4000)}…` : value === undefined ? null : value);
 

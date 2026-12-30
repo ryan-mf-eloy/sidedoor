@@ -2,7 +2,7 @@
 import { sendRequest } from '../lib/proxy.js';
 import { tryParse } from '../lib/json.js';
 import { StepError } from './errors.js';
-import { shownBody, shownHeaders } from './variables.js';
+import { SENSITIVE_NAME, shownBody, shownHeaders } from './variables.js';
 
 const MAX_REDIRECTS = 10;
 const lower = (headers, name) => Object.keys(headers).find((key) => key.toLowerCase() === name);
@@ -67,6 +67,7 @@ export async function prepare(step, run) {
   }
   if (!lower(headers, 'user-agent')) headers['User-Agent'] = 'Sidegate';
   const body = await bodyOf(step, variables, headers);
+  if (body && body.length && (step.method === 'GET' || step.method === 'HEAD')) throw new StepError(`A ${step.method} request cannot carry a body. Use another method, or take the body out`);
   return { url: url.toString(), method: step.method, headers, body };
 }
 
@@ -92,7 +93,8 @@ export async function send(prepared, step, run) {
     if (redirects.length >= MAX_REDIRECTS) return { ok: false, error: `More than ${MAX_REDIRECTS} redirects`, url, timeMs };
     redirects.push(`${sent.status} ${url}`);
     const to = new URL(next, url);
-    if (to.origin !== new URL(url).origin) headers = Object.fromEntries(Object.entries(headers).filter(([name]) => !/^(authorization|cookie|x-api-key)$/i.test(name)));
+    // Credentials are for the one they were given to.
+    if (to.origin !== new URL(url).origin) headers = Object.fromEntries(Object.entries(headers).filter(([name, value]) => !SENSITIVE_NAME.test(name) && !/[-_]key$/i.test(name) && !run.secrets.holds(value)));
     if (sent.status === 303 || (sent.status < 303 && method === 'POST')) {
       method = method === 'HEAD' ? 'HEAD' : 'GET';
       body = null;
@@ -102,10 +104,26 @@ export async function send(prepared, step, run) {
   }
 }
 
+// Text in the encoding the server says, not only UTF-8. null for what is not text.
+function textOf({ text, bytes, headers }) {
+  if (text !== null) return text;
+  const type = String(headers['content-type'] || '');
+  const [, charset] = /charset=["']?([\w-]+)/i.exec(type) || [];
+  if (!charset && !/^text\/|json|xml|javascript|urlencoded/i.test(type)) return null;
+  try { return new TextDecoder(charset || 'latin1').decode(bytes); } catch { return null; }
+}
+// Numbers too long for a number stay as they were written, as text.
+export function parseJson(text) {
+  if (!text || !text.trim()) return undefined;
+  try { return /\d{16}/.test(text) ? JSON.parse(text, (_key, value, { source } = {}) => (typeof value === 'number' && source && !Number.isSafeInteger(value) && /^-?\d{16,}$/.test(source) ? source : value)) : JSON.parse(text); }
+  catch { return undefined; }
+}
+
 // What checks look at.
 export function subjectOf(answer, extra = {}) {
-  const parsed = answer.text ? tryParse(answer.text) : { ok: false };
-  return { status: answer.status, headers: answer.headers, text: answer.text ?? '', body: parsed.ok ? parsed.value : answer.text || undefined, time: answer.timeMs, size: answer.bytes.length, ...extra };
+  const text = textOf(answer);
+  const value = parseJson(text);
+  return { status: answer.status, headers: answer.headers, text: text ?? '', body: value !== undefined ? value : text || undefined, time: answer.timeMs, size: answer.bytes.length, ...extra };
 }
-export const shownRequest = ({ url, method, headers, body }) => ({ method, url, headers: shownHeaders(headers), ...shownBody(body ? body.toString('utf8') : null) });
-export const shownResponse = (answer) => ({ status: answer.status, headers: shownHeaders(answer.headers), ...shownBody(answer.text === null ? `[${answer.bytes.length} bytes that are not text]` : answer.text), timeMs: answer.timeMs, size: answer.bytes.length, ...(answer.redirects.length ? { redirects: answer.redirects } : {}) });
+export const shownRequest = ({ url, method, headers, body }, clean) => ({ method, url: clean(url), headers: shownHeaders(headers), ...shownBody(body ? body.toString('utf8') : null, clean) });
+export const shownResponse = (answer, clean) => ({ status: answer.status, headers: shownHeaders(answer.headers), ...shownBody(textOf(answer) ?? `[${answer.bytes.length} bytes that are not text]`, clean), timeMs: answer.timeMs, size: answer.bytes.length, ...(answer.redirects.length ? { redirects: answer.redirects } : {}) });

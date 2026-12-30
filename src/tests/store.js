@@ -31,7 +31,7 @@ export class TestStore {
   list(workspaceId) { return this.db.prepare('SELECT * FROM tests WHERE workspace_id=? ORDER BY suite COLLATE NOCASE, position, rowid').all(workspaceId).map(testRow); }
   get(id) { return testRow(this.db.prepare('SELECT * FROM tests WHERE id=?').get(id)); }
   byName(workspaceId, name) { return testRow(this.db.prepare('SELECT * FROM tests WHERE workspace_id=? AND name=?').get(workspaceId, name) || this.db.prepare('SELECT * FROM tests WHERE workspace_id=? AND name=? COLLATE NOCASE').get(workspaceId, name)); }
-  freeName(workspaceId, name) { for (let n = 1; ; n++) { const free = n === 1 ? name : `${name.slice(0, 190)} (${n})`; if (!this.db.prepare('SELECT 1 FROM tests WHERE workspace_id=? AND name=?').get(workspaceId, free)) return free; } }
+  freeName(workspaceId, name) { for (let n = 1; ; n++) { const free = n === 1 ? name : `${name.slice(0, 190)} (${n})`; if (!this.db.prepare('SELECT 1 FROM tests WHERE workspace_id=? AND name=? COLLATE NOCASE').get(workspaceId, free)) return free; } }
   create(workspaceId, { name, suite, enabled, everyMinutes, ...definition }) {
     const id = newId('test');
     const now = Date.now();
@@ -114,14 +114,16 @@ export class TestStore {
 
 // Bodies of steps that passed are the first to go when a result is very large.
 function fitting(detail) {
-  if (JSON.stringify(detail).length <= MAX_DETAIL) return detail;
+  const small = (value) => { try { return JSON.stringify(value).length <= MAX_DETAIL; } catch { return false; } }; // too long for a text at all
+  if (small(detail)) return detail;
   const slim = (all) => function step(item) {
     const { request, response, messages, attempts, ...rest } = item;
     const light = all || item.status !== 'failed';
     return { ...rest, ...(item.children ? { children: item.children.map(step) } : {}), ...(light ? {} : { request, response, messages, attempts }), ...(light && (request || response) ? { shortened: true } : {}) };
   };
   for (const all of [false, true]) {
-    const small = { ...detail, steps: detail.steps.map(slim(all)), cleanup: detail.cleanup.map(slim(all)) };
-    if (all || JSON.stringify(small).length <= MAX_DETAIL) return small;
+    const less = { ...detail, steps: detail.steps.map(slim(all)), cleanup: detail.cleanup.map(slim(all)) };
+    if (small(less)) return less;
   }
+  return { steps: [], cleanup: [], shortened: true };
 }

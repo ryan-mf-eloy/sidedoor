@@ -236,6 +236,59 @@ test('cookies go only where they belong', () => {
   assert.equal(jar.header('https://api.shop.test/a'), 'c=3');
   assert.equal(jar.header('http://shop.test/'), 'a=1');
   assert.equal(jar.header('https://shop.test/admin/x'), 'a=1; e=5');
-  jar.store('https://shop.test/', 'a=; Max-Age=0');
+  jar.store('https://shop.test/', 'a=; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT');
   assert.equal(jar.header('http://shop.test/'), '');
+});
+
+test('values from outside stay values, whoever passes them on', async () => {
+  await sg.mock({ slug: 'evil', path: '/', body: '{"evil":"{{token}}"}', behavior: { raw: true } });
+  await sg.call('POST', '/test-environments', { body: { name: 'Layers', variables: [{ name: 'auth', value: 'Bearer {{token}}' }, { name: 'token', value: 'layer-secret', secret: true }, { name: 'where', value: base }, { name: 'loopA', value: '{{loopB}}' }, { name: 'loopB', value: '{{loopA}}' }] } });
+  await sg.call('POST', '/tests', { body: { name: 'Greet', variables: { greeting: 'Hi {{name}}', name: 'nobody', where: 'default' }, steps: [{ request: `POST ${base}/echo`, body: { text: '{{greeting}}', where: '{{where}}' }, save: { said: 'body.body' } }] } });
+  await sg.call('POST', '/tests', { body: { name: 'New order', variables: { orderId: '' }, steps: [{ set: { orderId: '{{uuid}}' } }] } });
+  const steps = [
+    // An answer that looks like a template is not one.
+    { request: `GET ${sg.url}/evil`, save: { raw: 'body.evil' } }, { test: 'Greet', values: { name: '{{raw}}' } }, { check: { 'variable.said': { regex: 'Hi .{2}token' } } },
+    { test: 'New order' }, { set: { first: '{{orderId}}' } }, { test: 'New order' }, { check: { 'variable.orderId': { not: '{{first}}' } } },
+    // The order of variables does not matter, and a value may build on the one below it.
+    { request: 'GET {{shop}}/echo', headers: { Authorization: '{{auth}}' }, checks: [{ 'body.headers.authorization': { length: 19 } }] },
+    { check: [{ 'variable.shop2': `${base}/v2` }, { 'variable.where': { not_empty: true } }] },
+  ];
+  const run = await sg.test({ name: 'T', variables: { shop: base, shop2: '{{shop}}/v2' }, steps }, { environment: 'Layers' }).catch((error) => error.run);
+  assert.equal(run.status, 'passed', run.results[0].message);
+  assert.ok(!JSON.stringify(run).includes('layer-secret'));
+  assert.match((await bad([{ check: { 'variable.loopA': 1 } }], {}, { environment: 'Layers' })).message, /uses itself/);
+  // What the run was given wins over everything, in reused tests too.
+  const given = await sg.test({ name: 'G', variables: { a: '1' }, steps: [{ set: { a: '2' } }, { check: { 'variable.a': 3 } }, { test: 'Greet' }, { check: { 'variable.said': { matches: { where: 'given' } } } }] }, { variables: { a: 3, where: 'given' } });
+  assert.equal(given.status, 'passed');
+});
+
+test('checks can name a place with a variable, and rounds that run together keep apart', async () => {
+  const at = (op) => ({ request: 'POST {{shop}}/login', checks: [{ 'body.user.roles[{{i}}]': op }], save: { role: 'body.user.roles[{{i}}]' } });
+  await ok([{ set: { i: 0 } }, at({ exists: true }), at('admin'), { check: { 'variable.role': 'admin' } }]);
+  assert.match((await bad([{ set: { i: 0 } }, at({ exists: false })])).message, /does not exist, but got admin/);
+  await ok([{ group: [{ set: { mine: '{{who}}' } }, { wait: 20 }, { check: { 'variable.mine': '{{who}}' } }], each: ['a', 'b', 'c'], as: 'who', parallel: true }, { check: { 'variable.mine': 'c' } }]);
+  await sg.call('POST', '/tests', { body: { name: 'Inner clean-up', steps: [{ wait: 1 }], cleanup: [{ set: { x: 1 } }] } });
+  await sg.call('POST', '/tests', { body: { name: 'Outer clean-up', steps: [{ wait: 1 }], cleanup: [{ test: 'Inner clean-up' }] } });
+  assert.equal((await ok([{ test: 'Outer clean-up' }])).cleanup.length, 2);
+  // Exactly the time that was given, and one last try at its end.
+  assert.equal((await bad([{ request: 'GET {{shop}}/broken', retry: { within: '200ms', every: '200ms' } }])).steps[0].tries, 2);
+  assert.match((await bad([{ request: 'GET {{shop}}/echo', checks: [{ text: { not_regex: '{{p}}' } }] }], { variables: { shop: base, p: '(' } })).message, /pattern \( is not valid/);
+  assert.match((await bad([{ request: 'GET {{shop}}/echo', body: { a: 1 } }])).message, /GET request cannot carry a body/);
+});
+
+test('credentials are cut out of everything a result says', async () => {
+  const run = await sg.test({ name: 'Leaks', data: [{ user: 'bob', password: 'row-password-1' }], variables: { shop: base }, steps: [
+    { request: 'POST {{shop}}/login', checks: [{ body: { is: { nothing: 1 } } }, { text: { contains: 'nope' } }, { body: { matches: { access_token: 'x' } } }], save: { session: 'body' }, continueOnFailure: true },
+    { request: 'GET {{shop}}/echo?access_token=in-the-address-1', query: { api_key: 'in-the-query-22' }, checks: [{ 'body.query.access_token': 'x' }], continueOnFailure: true },
+    { request: 'GET {{shop}}/echo', headers: { X: `${'long '.repeat(56)}{{password}}` }, checks: [{ 'body.headers.x': 'short' }] },
+  ] }).catch((error) => error.run);
+  for (const text of [JSON.stringify(run), junit(run, run.results), html(run, run.results)]) for (const secret of ['tok_very', 'row-pass', 'in-the-address', 'in-the-query']) assert.ok(!text.includes(secret), `${secret} in ${text.slice(Math.max(0, text.indexOf(secret) - 80), text.indexOf(secret) + 30)}`);
+  assert.equal(run.results[0].steps[0].saved.session.user.roles[0], 'admin', 'only the credential is hidden');
+});
+
+test('a call counts when it comes in, and starting over undoes what the test chose', async () => {
+  await sg.mock({ slug: 'slow', name: 'Slow', path: '/', scenarios: [{ name: 'Late', status: 200, delay: 800 }] });
+  assert.match((await bad([{ group: [{ request: `GET ${sg.url}/slow` }, { group: [{ wait: 100 }, { expect: 'slow', exactly: 0, within: '200ms' }] }], parallel: true }])).message, /Slow received 1/);
+  const buy = (status) => ({ request: 'POST {{shop}}/checkout', body: { amount: 1 }, checks: [{ status }] });
+  await ok([{ mock: 'payments', respond: 'Declined' }, buy(402), { mock: 'payments', reset: true }, buy(201), { mock: 'payments', fail: 3 }, { mock: 'payments', reset: true }, buy(201)]);
 });

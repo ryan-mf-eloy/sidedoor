@@ -74,7 +74,7 @@ export function exportConfig(store, workspaceId, only = null) {
     }
     return compact(out);
   });
-  const { environments, tests } = only ? {} : exportTests(store, workspaceId, (env, name) => variableFor('env', env, name).replace(/_{2,}/g, '_'));
+  const { environments, tests } = only ? {} : exportTests(store, workspaceId, (...names) => variableFor(...names).replace(/_{2,}/g, '_').replace(/_\}$/, '}'));
   return { sidegate: FORMAT, endpoints: escapeReferences(endpoints), ...(environments ? { environments: escapeReferences(environments) } : {}), ...(tests ? { tests: escapeReferences(tests) } : {}) };
 }
 

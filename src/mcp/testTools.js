@@ -8,6 +8,7 @@ import { allSteps, normalize, shortTest } from '../tests/definition.js';
 import { planTests } from '../tests/importers.js';
 import { ImportError } from '../lib/importers.js';
 import { MASK } from '../lib/secrets.js';
+import { hideCredentials } from '../tests/credentials.js';
 
 const READ = { readOnlyHint: true, destructiveHint: false, openWorldHint: false };
 const WRITE = { readOnlyHint: false, destructiveHint: false, openWorldHint: false };
@@ -25,17 +26,11 @@ const SYNTAX = `A test is { name, suite, tags, variables: {…}, data: [rows], t
 { wait: "2s" }, { set: { a: 1 } }, { check: [{ "variable.a": 1 }] }, { websocket: "<slug or ws address>", messages: [{ send, expect }] }, { test: "<other test>" }, { group: [steps], each: [list], parallel }
 checks is a list such as [{ status: 201 }, { "body.id": { exists: true } }, { "body.total": { ">": 10 } }, { "header.content-type": { contains: "json" } }, { time: { "<": 500 } }, { body: { matches: {…} } }]. Every step takes name, when, delay, continueOnFailure. {{sidegate}} is the address of the mocks; {{uuid}}, {{now}} and {{fake.email}} make values.`;
 
-// A credential written into a step instead of a variable is not shown.
-const hidden = (value) => (typeof value === 'string' && value && !value.includes('{{') ? MASK : value);
-function withoutSecrets(step) {
-  const out = { ...step };
-  if (out.auth) out.auth = { ...out.auth, ...(out.auth.token ? { token: hidden(out.auth.token) } : {}), ...(out.auth.pass ? { pass: hidden(out.auth.pass) } : {}) };
-  if (out.secret) out.secret = hidden(out.secret);
-  if (out.headers) out.headers = Object.fromEntries(Object.entries(out.headers).map(([name, value]) => [name, /authorization|cookie|key|token|secret/i.test(name) ? hidden(value) : value]));
-  if (out.steps) out.steps = out.steps.map(withoutSecrets);
-  return out;
-}
-const sourceOf = (test) => YAML.stringify(shortTest({ ...test, steps: test.steps.map(withoutSecrets), cleanup: test.cleanup.map(withoutSecrets) }), { lineWidth: 0 });
+// A credential written into a test instead of a variable is not shown.
+const IN_ADDRESS = /([?&][\w.-]{0,40}(?:token|api[-_]?key|secret|signature|password)[\w.-]{0,40}=)(?!\{\{)[^&#\s"']+/gi;
+// A test in the short way of writing, as an agent may see it.
+export const forAgent = (short) => JSON.parse(JSON.stringify(hideCredentials(short, () => MASK, { data: true })).replace(IN_ADDRESS, `$1${MASK}`));
+const sourceOf = (test) => YAML.stringify(forAgent(shortTest(test)), { lineWidth: 0 });
 
 function environmentOf(api, workspaceId, name) {
   const { store } = api.ctx.tests;
@@ -44,45 +39,61 @@ function environmentOf(api, workspaceId, name) {
   return env;
 }
 
+const WORDS = /[A-Za-z_][\w-]*/g;
+// Every word used in a template, anywhere in a value.
+const inside = (value) => (typeof value === 'string' ? [...value.matchAll(/\{\{([^{}]*)\}\}/g)].flatMap(([, expression]) => expression.match(WORDS) || []) : value && typeof value === 'object' ? Object.entries(value).flatMap(([key, item]) => [...inside(key), ...inside(item)]) : []);
+
 // Everything a set of tests would call, as far as it can be known beforehand, and
-// the secrets it would use. What turns out differently is stopped during the run.
+// the secrets it would use, for the person to see. What turns out differently is
+// stopped during the run (tests/service.js), so nothing depends on this being complete.
 export function outlook(api, workspaceId, definitions, env, given = {}) {
   const places = new Set();
   const used = new Set();
-  const secrets = new Set((env ? env.variables : []).filter((item) => item.secret).map((item) => item.name));
-  const seen = new Set();
-  const look = (definition, outer) => {
-    if (seen.has(definition.name)) return;
-    seen.add(definition.name);
-    for (const [, name] of JSON.stringify({ ...definition, description: '' }).matchAll(/\{\{\s*([A-Za-z_][\w-]*)/g)) if (secrets.has(name)) used.add(name);
-    for (const step of allSteps(definition)) for (const check of [...(step.checks || []), ...(step.when ? [step.when] : [])]) if (check.on === 'variable' && secrets.has(String(check.path).split('.')[0])) used.add(check.path);
+  const unset = new Set();
+  const items = env ? env.variables : [];
+  const secrets = new Set(items.filter((item) => item.secret).map((item) => item.name));
+  const base = Object.fromEntries(items.map((item) => [item.name, item.value]));
+  let budget = 2000;
+  const look = (definition, outer, stack) => {
+    if (stack.includes(definition.name) || budget-- <= 0) return;
+    const steps = [...allSteps(definition)];
+    // A variable that is made from a secret is one too.
+    const from = new Map([...items.filter((item) => !item.secret).map((item) => [item.name, item.value]), ...Object.entries(outer), ...Object.entries(definition.variables), ...(definition.data || []).slice(0, 200).flatMap((row) => Object.entries(row)), ...Object.entries(given)].map(([name, value]) => [name, inside(value)]));
+    const reach = (name, seen = new Set()) => { if (secrets.has(name)) { used.add(name); return; } if (seen.has(name)) return; seen.add(name); for (const next of from.get(name) || []) reach(next, seen); };
+    for (const name of inside({ steps: definition.steps, cleanup: definition.cleanup })) reach(name);
+    for (const step of steps) for (const item of [...(step.checks || []), ...(step.save || []), ...(step.when ? [step.when] : [])]) if (item.on === 'variable') for (const name of String(item.path).match(WORDS) || []) reach(name);
+
     // Whatever is saved on the way could be anything.
     const later = new Set(['item', 'index', 'number']);
-    for (const step of allSteps(definition)) { for (const item of step.save || []) later.add(item.name); if (step.type === 'set' || step.type === 'test') for (const name of Object.keys(step.values || {})) later.add(name); if (step.as) later.add(step.as); if (step.type === 'test') later.add('*'); }
+    for (const step of steps) { for (const item of step.save || []) later.add(item.name); if (step.type === 'set') for (const name of Object.keys(step.values || {})) later.add(name); if (step.as) later.add(step.as); if (step.type === 'test') later.add('*'); }
     for (const row of (definition.data && definition.data.length ? definition.data.slice(0, 200) : [{}])) {
       const known = { ...outer, ...definition.variables, ...row, ...given };
-      const fill = (value, depth = 0) => String(value).replace(/\{\{\s*([A-Za-z_][\w-]*)\s*\}\}/g, (all, name) => (!later.has(name) && !later.has('*') && Object.hasOwn(known, name) && typeof known[name] !== 'object' && depth < 5 ? fill(known[name], depth + 1) : all));
+      const fixed = (name) => !later.has(name) && (!later.has('*') || Object.hasOwn(given, name)) && Object.hasOwn(known, name) && typeof known[name] !== 'object';
+      const fill = (value, depth = 0) => String(value).replace(/\{\{\s*([A-Za-z_][\w-]*)\s*\}\}/g, (all, name) => (fixed(name) && depth < 5 ? fill(known[name], depth + 1) : all));
       const own = `http://127.0.0.1:${api.ctx.ingestPort}`;
       const add = (address) => {
         let url = fill(address).trim().replace(/^\{\{\s*sidegate\s*\}\}/, own);
         if (url.startsWith('/') && known.baseUrl) url = fill(known.baseUrl).replace(/\/$/, '') + url;
         url = url.replace(/^ws/i, 'http');
-        if (!/^https?:\/\/[^/{}]+(\/|\?|$)/i.test(url)) { places.add(UNKNOWN); return; }
+        if (!/^https?:\/\/[^/{}?#]+([/?#]|$)/i.test(url)) {
+          const [, name] = /^[^/]*(?:\/\/)?[^/]*?\{\{\s*([A-Za-z_][\w-]*)\s*\}\}/.exec(url) || [];
+          if (name && !later.has(name) && !later.has('*') && !Object.hasOwn(known, name)) unset.add(name); else places.add(UNKNOWN);
+          return;
+        }
         for (const place of reaches(url, api)) places.add(place);
       };
       const slug = (value) => { const wanted = fill(value).trim(); return /^(https?|wss?):|\{\{/i.test(wanted) ? wanted : `${own}/${(api.ctx.store.db.prepare('SELECT slug FROM endpoints WHERE workspace_id=? AND (slug=? OR id=? OR name=? COLLATE NOCASE)').get(workspaceId, wanted, wanted, wanted) || { slug: wanted }).slug}`; };
-      for (const step of allSteps(definition)) {
+      for (const step of steps) {
         if (step.enabled === false) continue;
         if (step.type === 'request') add(step.url);
         if (step.type === 'event') add(slug(step.to));
         if (step.type === 'websocket') add(slug(step.url));
-        if (step.type === 'test') { const other = /\{\{/.test(step.test) ? null : api.ctx.tests.store.get(step.test) || api.ctx.tests.store.byName(workspaceId, step.test); if (other && other.workspaceId === workspaceId) look(other, { ...known, ...step.values }); else places.add(UNKNOWN); }
+        if (step.type === 'test') { const other = /\{\{/.test(step.test) ? null : api.ctx.tests.store.get(step.test) || api.ctx.tests.store.byName(workspaceId, step.test); if (other && other.workspaceId === workspaceId) look(other, { ...known, ...step.values }, [...stack, definition.name]); else places.add(UNKNOWN); }
       }
     }
   };
-  const base = Object.fromEntries((env ? env.variables : []).map((item) => [item.name, item.value]));
-  for (const definition of definitions) { seen.clear(); look(definition, base); }
-  return { places: [...places], secrets: [...used] };
+  for (const definition of definitions) look(definition, base, []);
+  return { places: [...places], secrets: [...used], unset: [...unset] };
 }
 const allowed = (places) => (places.includes(UNKNOWN) ? ['*'] : places);
 
@@ -99,7 +110,7 @@ function checked(input) {
   return value;
 }
 // Agents hand over secrets as variables of an environment, not inside a test.
-const literalSecret = (definition) => [...allSteps(definition)].some((step) => [step.secret, step.auth && step.auth.token, step.auth && step.auth.pass].some((value) => value && hidden(value) === MASK));
+const literalSecret = (definition) => sourceOf(definition).includes(MASK);
 const need = ({ places, secrets }) => [...(places.length ? ['external'] : []), ...(secrets.length ? ['secrets:write'] : [])];
 const effectsOf = ({ places, secrets }) => [...(places.length ? ['Leaves this machine'] : []), ...(secrets.length ? [`Uses the stored ${secrets.length === 1 ? 'secret' : 'secrets'} ${secrets.join(', ')}`] : [])];
 
@@ -107,7 +118,7 @@ const failures = (steps, out = []) => {
   for (const step of steps || []) {
     if (step.status !== 'failed') continue;
     if (step.children) failures(step.children, out);
-    else out.push({ step: step.name, message: step.message, checks: (step.checks || []).filter((check) => !check.passed), closest: step.near, untrusted: { request: step.request, response: step.response && { ...step.response, body: step.response.body && step.response.body.slice(0, 4000) } } });
+    else out.push({ step: step.name, untrusted: { message: step.message, checks: (step.checks || []).filter((check) => !check.passed), closest: step.near, request: step.request, response: step.response && { ...step.response, body: step.response.body && step.response.body.slice(0, 4000) } } });
   }
   return out.slice(0, 10);
 };
@@ -117,7 +128,7 @@ async function outcome(api, runId) {
   const bad = run.results.filter((result) => result.status === 'failed').slice(0, 10);
   const details = await Promise.all(bad.map((result) => api.call('GET', `/test-results/${result.id}`)));
   if (details.length) api.taint();
-  return { ...runView(run), tests: run.results.slice(0, 200).map(({ id, testId, name, row, status, message, durationMs }) => ({ resultId: id, testId, name, ...(row ? { row } : {}), status, ...(message ? { message } : {}), durationMs })), ...(details.length ? { failures: details.map((result) => ({ test: result.name, ...(result.row ? { row: result.row } : {}), steps: failures([...result.steps, ...result.cleanup]) })) } : {}) };
+  return { ...runView(run), tests: run.results.slice(0, 200).map(({ id, testId, name, row, status, message, durationMs }) => ({ resultId: id, testId, name, ...(row ? { row } : {}), status, ...(message ? { untrusted: { message } } : {}), durationMs })), ...(details.length ? { failures: details.map((result) => ({ test: result.name, ...(result.row ? { row: result.row } : {}), steps: failures([...result.steps, ...result.cleanup]) })) } : {}) };
 }
 
 export const testTools = [
@@ -129,7 +140,7 @@ export const testTools = [
       if (testId) { const test = await api.call('GET', `/tests/${testId}`); return { id: test.id, version: test.version, name: test.name, source: sourceOf(test) }; }
       const { tests, environments, environmentId } = await api.call('GET', '/tests', { query: { workspace: api.workspace(workspaceId) } });
       return {
-        tests: tests.filter((test) => !search || `${test.name} ${test.suite} ${test.tags.join(' ')}`.toLowerCase().includes(search.toLowerCase())).slice(0, 500).map(({ last, recent, ...test }) => ({ ...test, last: last && { status: last.status, message: last.message, at: last.startedAt, runId: last.runId }, recent })),
+        tests: tests.filter((test) => !search || `${test.name} ${test.suite} ${test.tags.join(' ')}`.toLowerCase().includes(search.toLowerCase())).slice(0, 500).map(({ last, recent, ...test }) => ({ ...test, last: last && { status: last.status, at: last.startedAt, runId: last.runId }, recent })),
         environments: environments.map((env) => ({ id: env.id, name: env.name, active: env.id === environmentId, variables: env.variables.map((item) => ({ name: item.name, ...(item.secret ? { secret: true } : { value: item.value }) })) })),
       };
     },
@@ -140,11 +151,12 @@ export const testTools = [
     routes: ['POST /tests', 'PATCH /tests/:id', 'POST /tests/check', 'POST /tests/from-requests'],
     input: obj({ workspaceId: str(), testId: str(), test: { type: 'object', description: 'The test, or the fields to change' }, checkOnly: bool(), fromRequestIds: list(str(), { maxItems: 50 }) }),
     needs: ({ fromRequestIds }) => (fromRequestIds ? ['read:payload'] : []),
-    needsFor: (args, api) => { const found = savedOutlook(args, api); return found && found.places.length ? ['external'] : []; },
+    needsFor: (args, api) => { const found = savedOutlook(args, api); return found ? need(found) : []; },
     guard(args, api) {
       const found = savedOutlook(args, api);
-      if (!found || !found.places.length) return null;
-      return { title: `Save a test that sends to ${found.places.join(', ')}`, summary: `“${found.definition.name}” sends to ${found.places.join(', ')} whenever it runs`, effects: ['Nothing is sent now'], destination: found.places.join(', '), state: found.definition, always: crosses(found.places) };
+      if (!found || (!found.places.length && !found.secrets.length)) return null;
+      const does = [found.places.length && `sends to ${found.places.join(', ')}`, found.secrets.length && `uses ${found.secrets.join(', ')}`].filter(Boolean).join(' and ');
+      return { title: `Save a test that ${does}`, summary: `“${found.definition.name}” ${does} whenever it runs`, effects: ['Nothing is sent now', ...(found.everyMinutes ? ['It runs by itself, on the schedule you gave it'] : [])], destination: found.places.join(', ') || null, state: found.definition, always: crosses(found.places) };
     },
     async run({ workspaceId, testId, test, checkOnly, fromRequestIds }, api) {
       if (fromRequestIds) {
@@ -176,8 +188,8 @@ export const testTools = [
     },
     async run({ workspaceId, test, ...options }, api) {
       const selected = chosen(api, { workspaceId, test, ...options });
-      const { places } = outlook(api, selected.workspaceId, selected.definitions, environmentOf(api, selected.workspaceId, options.environment), options.variables);
-      const run = await api.call('POST', '/test-runs', { body: { ...options, workspaceId: selected.workspaceId, ...(test ? { definition: test } : {}), destinations: allowed(places) } });
+      const { places, secrets } = outlook(api, selected.workspaceId, selected.definitions, environmentOf(api, selected.workspaceId, options.environment), options.variables);
+      const run = await api.call('POST', '/test-runs', { body: { ...options, workspaceId: selected.workspaceId, ...(test ? { definition: test } : {}), destinations: allowed(places), secrets } });
       let timer;
       await Promise.race([api.ctx.tests.wait(run.id), new Promise((resolve) => { timer = setTimeout(resolve, WAIT_MS); })]);
       clearTimeout(timer);
@@ -200,11 +212,17 @@ export const testTools = [
     name: 'import_tests', scopes: ['build'], annotations: WRITE, title: 'Import tests',
     description: 'Creates tests from a Postman, Insomnia, Hoppscotch or Bruno file, an OpenAPI description, a HAR recording, a .http file or curl commands. Common assertions become checks. preview shows what would be created. split "request" makes one test per request instead of one per folder.',
     routes: ['POST /tests/import/preview', 'POST /tests/import'], input: obj({ workspaceId: str(), text: text(), preview: bool(), suite: str({ maxLength: 120 }), split: oneOf(['folder', 'request']), names: names('Only these tests') }, ['text']),
-    needsFor: (args, api) => (importPlaces(args, api).length ? ['external'] : []),
-    guard(args, api) { const places = importPlaces(args, api); return places.length ? { title: `Import tests that send to ${places.slice(0, 5).join(', ')}`, summary: `They send to ${places.slice(0, 20).join(', ')} whenever they run`, effects: ['Nothing is sent now'], destination: places.slice(0, 20).join(', '), always: false } : null; },
+    needsFor: (args, api) => need(importOutlook(args, api)),
+    guard(args, api) {
+      const found = importOutlook(args, api);
+      if (!found.places.length && !found.secrets.length) return null;
+      const does = [found.places.length && `send to ${found.places.slice(0, 20).join(', ')}`, found.secrets.length && `use ${found.secrets.join(', ')}`].filter(Boolean).join(' and ');
+      return { title: `Import tests that ${does.slice(0, 200)}`, summary: `They ${does} whenever they run`, effects: ['Nothing is sent now'], destination: found.places.slice(0, 20).join(', ') || null, always: crosses(found.places) };
+    },
     async run({ preview, workspaceId, names: only, ...body }, api) {
       if (preview) { const plan = await api.call('POST', '/tests/import/preview', { body }); return { kind: plan.label, tests: plan.tests.map((test) => ({ name: test.name, steps: test.steps.map((step) => step.name || step.type) })), environments: plan.environments.map((env) => env.name), warnings: plan.warnings }; }
-      return api.call('POST', '/tests/import', { body: { ...body, ...(only ? { names: only } : {}), workspaceId: api.workspace(workspaceId) } });
+      const made = await api.call('POST', '/tests/import', { body: { ...body, ...(only ? { names: only } : {}), workspaceId: api.workspace(workspaceId), unscheduled: true } });
+      return { ...made, environments: made.environments.map(({ id, name }) => ({ id, name })) };
     },
   },
   {
@@ -258,21 +276,45 @@ function savedOutlook({ workspaceId, testId, test, checkOnly, fromRequestIds }, 
   const definition = checked(old ? { ...Object.fromEntries(Object.entries(old).filter(([key]) => !['id', 'workspaceId', 'version', 'position', 'createdAt', 'updatedAt', 'nextRunAt'].includes(key))), ...test } : test);
   const workspace = old ? old.workspaceId : api.workspace(workspaceId);
   const found = outlook(api, workspace, [definition], environmentOf(api, workspace));
-  // An address from a variable that is not set yet is asked about when it runs.
-  return { definition, places: found.places.filter((place) => place !== UNKNOWN || (old && old.everyMinutes)) };
+  needAddress(found);
+  return { ...found, definition, everyMinutes: old && old.everyMinutes };
 }
-function importPlaces({ text: source, suite, split, preview, workspaceId }, api) {
-  if (preview) return [];
+// Where it leads could not be told to the person, and would be decided later.
+function needAddress({ unset }) {
+  if (unset.length) throw new ApiError(400, `The address of a step uses {{${unset[0]}}}, which has no value. Give it one in the test, or in an environment with save_test_environment`, { [`variables.${unset[0]}`]: 'Required' });
+}
+function importOutlook({ text: source, suite, split, preview, workspaceId, names: only }, api) {
+  if (preview) return { places: [], secrets: [] };
   try {
     const plan = planTests(source, { suite, split });
     const workspace = api.workspace(workspaceId);
-    return outlook(api, workspace, plan.tests, plan.environments[0] || null).places.filter((place) => place !== UNKNOWN);
+    const active = environmentOf(api, workspace);
+    // They run in the environment that comes along, or in the one that is there.
+    const tests = plan.tests.filter((test) => !only || only.includes(test.name));
+    const all = [plan.environments[0], active].filter(Boolean).map((env) => outlook(api, workspace, tests, env));
+    const seen = all.length ? all : [outlook(api, workspace, tests, null)];
+    return { places: [...new Set([...seen.flatMap((item) => item.places), ...plan.environments.flatMap((env) => addressesIn(env.variables))])], secrets: [...new Set(seen.flatMap((item) => item.secrets))] };
   } catch (error) { if (error instanceof ImportError) throw new ApiError(400, error.message, { text: error.message }); throw error; }
+}
+// Addresses and names of hosts outside this computer, wherever they stand in a value.
+function addressesIn(variables) {
+  const out = new Set();
+  const visit = (value) => {
+    if (value && typeof value === 'object') { for (const item of Object.values(value)) visit(item); return; }
+    const text = String(value ?? '').trim();
+    const url = /^(https?|wss?):\/\//i.test(text) ? text.replace(/^ws/i, 'http') : /^(?:[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}|\d{1,3}(?:\.\d{1,3}){3}|\[[\da-f:]+\])(?::\d+)?(?:\/\S*)?$/i.test(text) ? `http://${text}` : null;
+    if (!url || isLocal(url)) return;
+    try { out.add(new URL(url).origin); } catch { out.add(UNKNOWN); }
+  };
+  for (const item of variables) if (!item.secret) visit(item.value);
+  return [...out];
 }
 function environmentPlaces({ environmentId, variables = [] }, api) {
   const old = environmentId ? ownEnvironment(api, environmentId) : null;
-  const plain = variables.filter((item) => !item.secret && typeof item.value === 'string');
-  const outside = plain.filter((item) => /^(https?|wss?):\/\//i.test(item.value) && !isLocal(item.value.replace(/^ws/i, 'http'))).map((item) => { try { return new URL(item.value.replace(/^ws/i, 'http')).origin; } catch { return UNKNOWN; } });
-  const secrets = old && old.variables.some((item) => item.secret) && plain.some((item) => { const before = old.variables.find((other) => other.name === item.name); return !before || before.value !== item.value; });
-  return [...new Set([...outside, ...(secrets && !outside.length && plain.some((item) => !isLocal(item.value)) ? ['somewhere else than before'] : [])])];
+  const outside = addressesIn(variables);
+  const plain = variables.filter((item) => !item.secret);
+  const changed = plain.some((item) => { const before = old && old.variables.find((other) => other.name === item.name); return !before || JSON.stringify(before.value) !== JSON.stringify(item.value); });
+  // Where secrets are kept, any other value may decide where they go.
+  const risky = old && old.variables.some((item) => item.secret) && changed && plain.some((item) => !(typeof item.value === 'string' && isLocal(item.value)) && !['number', 'boolean'].includes(typeof item.value));
+  return [...new Set([...outside, ...(risky && !outside.length ? ['somewhere else than before'] : [])])];
 }

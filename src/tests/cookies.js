@@ -1,7 +1,8 @@
 // Cookies of one test, so that a login carries over to the next call. Kept in
 // memory and gone when the test ends.
 export class CookieJar {
-  constructor() { this.cookies = []; }
+  constructor(cookies = []) { this.cookies = cookies; }
+  copy() { return new CookieJar([...this.cookies]); }
 
   store(url, headers) {
     const { hostname, pathname } = new URL(url);
@@ -18,7 +19,7 @@ export class CookieJar {
           Object.assign(cookie, { host: domain, exact: false });
         } else if (/^path$/i.test(key) && value.startsWith('/')) cookie.path = value;
         else if (/^max-age$/i.test(key)) cookie.expires = Date.now() + Number(value) * 1000;
-        else if (/^expires$/i.test(key) && cookie.expires === Infinity) cookie.expires = Date.parse(value) || Infinity;
+        else if (/^expires$/i.test(key) && cookie.expires === Infinity) { const at = Date.parse(value); if (!Number.isNaN(at)) cookie.expires = at; }
         else if (/^secure$/i.test(key)) cookie.secure = true;
       }
       if (!cookie.name) continue;

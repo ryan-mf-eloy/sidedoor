@@ -38,7 +38,7 @@ const TYPES = {
   check: [{}, [], ['variable']],
   websocket: [{ url: str({ minLength: 1, maxLength: 8192 }), headers: headerMap(), messages: list(obj({ send: text(), expect: text(), withinMs: int(0, LIMITS.waitMs) }), { maxItems: 200 }) }, ['url'], ['body', 'text', 'count', 'result', 'variable']],
   test: [{ test: str({ minLength: 1, maxLength: 200 }), values }, ['test'], ['variable']],
-  group: [{ steps: { type: 'array', maxItems: LIMITS.steps }, parallel: bool(), times: int(1, LIMITS.times), each: str({ maxLength: 200 }), as: str({ maxLength: 100, pattern: '^[A-Za-z_][\\w-]*$', message: 'Use letters, numbers, _ and -, starting with a letter' }) }, ['steps'], ['variable']],
+  group: [{ steps: { type: 'array', maxItems: LIMITS.steps }, parallel: bool(), times: int(1, LIMITS.times), each: str({ maxLength: 100_000 }), as: str({ maxLength: 100, pattern: '^[A-Za-z_][\\w-]*$', message: 'Use letters, numbers, _ and -, starting with a letter' }) }, ['steps'], ['variable']],
 };
 export const sourcesFor = (type) => TYPES[type][2];
 const testSchema = obj({
@@ -79,10 +79,14 @@ function checks(list_) {
   });
 }
 // { order: 'body.id' } → [{ name: 'order', on: 'body', path: 'id' }]
+const asRule = ({ on, path, op, value }) => ({ field: on, key: path || '', op, ...(value === undefined ? {} : { value: asText(value) }) });
 const saves = (value) => (isObject(value) ? Object.entries(value).map(([name, from]) => (isObject(from) ? { name, ...('on' in from ? {} : place(from.from || '')), ...Object.fromEntries(Object.entries(from).filter(([key]) => key !== 'from')) } : { name, ...place(from) })) : value);
 
-function longStep(step) {
-  if (!isObject(step)) return step;
+const MAX_DEPTH = 5;
+const kindOf = (body) => (typeof body !== 'string' || /^\s*[[{"]/.test(body) ? 'json' : body === '' ? 'none' : 'text');
+function longStep(step, depth = 0) {
+  // What is nested deeper is refused by checkStep, so there is no need to read it.
+  if (!isObject(step) || depth > MAX_DEPTH + 1) return step;
   const out = { ...step };
   if (!out.type) {
     out.type = STEP_TYPES.find((type) => type in step && !(type === 'test' && 'request' in step));
@@ -125,13 +129,14 @@ function longStep(step) {
       if (type === 'graphql') { out.body = isObject(out.graphql) ? out.graphql.query : out.graphql; if (isObject(out.graphql) && out.graphql.variables !== undefined) out.variables = asText(out.graphql.variables); } else out.body = asText(out[type]);
       delete out[type];
     }
-    if (out.body !== undefined && !out.bodyType) out.bodyType = typeof out.body !== 'string' || /^\s*[[{"]/.test(out.body) ? 'json' : out.body === '' ? 'none' : 'text';
+    if (out.body !== undefined && !out.bodyType) out.bodyType = kindOf(out.body);
     out.body = asText(out.body);
   } else if ('body' in out) out.body = asText(out.body);
   if (Array.isArray(out.messages)) out.messages = out.messages.map((message) => (isObject(message) ? Object.fromEntries(Object.entries(message).map(([key, value]) => (key === 'within' ? ['withinMs', duration(value)] : [key, key === 'withinMs' ? value : asText(value)]))) : message));
-  if (Array.isArray(out.where)) out.where = out.where.map((rule) => (isObject(rule) && !('field' in rule) ? { field: rule.when, ...Object.fromEntries(Object.entries(rule).filter(([key]) => key !== 'when')) } : rule)).map((rule) => (isObject(rule) && rule.value != null ? { ...rule, value: asText(rule.value) } : rule));
-  else if (isObject(out.where)) out.where = Object.entries(out.where).map(([key, value]) => { const { on, path } = place(key); return { field: on, key: path, op: 'equals', value: asText(value) }; });
-  if (Array.isArray(out.steps)) out.steps = out.steps.map(longStep);
+  if (Array.isArray(out.where)) out.where = out.where.map((rule) => (isObject(rule) && 'when' in rule ? { field: rule.when, ...Object.fromEntries(Object.entries(rule).filter(([key]) => key !== 'when')) } : rule)).map((rule) => (isObject(rule) && rule.value != null ? { ...rule, value: asText(rule.value) } : rule));
+  else if (isObject(out.where)) out.where = checks(out.where).map(asRule);
+  if (Array.isArray(out.where)) out.where = out.where.flatMap((rule) => (isObject(rule) && !('field' in rule) && Object.keys(rule).length === 1 ? checks([rule]).map(asRule) : [rule]));
+  if (Array.isArray(out.steps)) out.steps = out.steps.map((child) => longStep(child, depth + 1));
   if (Array.isArray(out.each)) out.each = JSON.stringify(out.each);
   return out;
 }
@@ -153,7 +158,7 @@ function checkStep(step, at, problems, depth) {
   if (value.type === 'mock' && value.action === 'respond' && !value.response) fail('response', 'Required');
   if (value.type === 'request' && ['form', 'multipart'].includes(value.bodyType) && value.body) { try { JSON.parse(value.body.replace(/\{\{[^{}]*\}\}/g, '0')); } catch { fail('body', 'Must be JSON'); } }
   if (value.type === 'group') {
-    if (depth >= 5) return fail('steps', 'Groups are nested too deeply');
+    if (depth >= MAX_DEPTH) return fail('steps', 'Groups are nested too deeply');
     value.steps = value.steps.map((child, i) => checkStep(child, `${at}.steps.${i}`, problems, depth + 1));
   }
   return value;
@@ -166,7 +171,7 @@ export function normalize(input) {
   if (typeof source.tags === 'string') source.tags = source.tags.split(/[,\s]+/).filter(Boolean);
   if ('timeout' in source) { source.timeoutMs = duration(source.timeout); delete source.timeout; }
   if ('every' in source) { source.everyMinutes = Math.max(1, Math.round(duration(source.every) / 60_000)) || source.every; delete source.every; }
-  for (const key of ['steps', 'cleanup']) if (Array.isArray(source[key])) source[key] = source[key].map(longStep);
+  for (const key of ['steps', 'cleanup']) if (Array.isArray(source[key])) source[key] = source[key].map((step) => longStep(step));
   const found = validate(testSchema, source);
   const problems = { ...found.fields };
   if (found.fields) return { value: null, problems };
@@ -183,7 +188,19 @@ export function normalize(input) {
 const without = (object, defaults) => Object.fromEntries(Object.entries(object).filter(([key, value]) => value !== undefined && value !== null && value !== '' && JSON.stringify(value) !== JSON.stringify(defaults[key]) && !(isObject(value) && !Object.keys(value).length) && !(Array.isArray(value) && !value.length)));
 const spot = ({ on, path }) => (path ? `${on}${path.startsWith('[') ? '' : '.'}${path}` : on);
 const shortChecks = (items) => items.map((check) => ({ [spot(check)]: check.op === 'equals' && !isObject(check.value) ? check.value : { [check.op]: /^(not_)?(exists|empty)$/.test(check.op) ? true : check.value } }));
-const fromJson = (text) => { try { const value = JSON.parse(text); return value !== null && typeof value === 'object' && JSON.stringify(value).length === text.replace(/\s+(?=(?:[^"\\]|\\.|"(?:[^"\\]|\\.)*")*$)/g, '').length ? value : text; } catch { return text; } };
+// JSON without the blanks between its parts.
+function compactJson(text) {
+  let out = '';
+  let from = 0;
+  let inside = false;
+  for (let i = 0; i < text.length; i++) {
+    if (inside) { if (text[i] === '\\') i++; else if (text[i] === '"') inside = false; } else if (text[i] === '"') inside = true;
+    else if (/\s/.test(text[i])) { out += text.slice(from, i); from = i + 1; }
+  }
+  return out + text.slice(from);
+}
+// As a value when nothing is lost by it: long numbers, for one, are.
+const fromJson = (text) => { try { const value = JSON.parse(text); return value !== null && typeof value === 'object' && JSON.stringify(value) === compactJson(text) ? value : text; } catch { return text; } };
 
 export function shortStep(step) {
   const { id, type, name, enabled, delayMs, when, retry, continueOnFailure, checks: checked = [], save = [], ...rest } = step;
@@ -193,10 +210,10 @@ export function shortStep(step) {
     Object.assign(out, { request: `${method} ${url}` }, without({ ...others, timeoutMs: undefined, timeout: rest.timeoutMs && spelled(rest.timeoutMs) }, { followRedirects: true, times: 1, concurrency: 1 }));
     if (body && bodyType === 'graphql') out.graphql = without({ query: body, variables: variables && fromJson(variables) }, {});
     else if (body && bodyType !== 'none') out[['form', 'multipart'].includes(bodyType) ? bodyType : 'body'] = bodyType === 'text' ? body : fromJson(body);
-    if (bodyType === 'text' && body && /^\s*[[{"]/.test(body)) out.bodyType = 'text';
+    if (body && (bodyType === 'json' || bodyType === 'text') && kindOf(out.body) !== bodyType) out.bodyType = bodyType;
   } else if (type === 'event') {
     const { provider, event, body, ...others } = rest;
-    Object.assign(out, { event: [provider, event].filter(Boolean).join(' ') || 'custom' }, without(others, { sign: true, copies: 1, duplicates: 0, shuffle: false, concurrency: 1, retries: 0, badSignatures: 0 }));
+    Object.assign(out, { event: provider ? [provider, event].filter(Boolean).join(' ') : 'custom' }, without(others, { sign: true, copies: 1, duplicates: 0, shuffle: false, concurrency: 1, retries: 0, badSignatures: 0 }));
     if (body) out.body = fromJson(body);
   } else if (type === 'expect') {
     const { endpoint, withinMs, where, ...others } = rest;

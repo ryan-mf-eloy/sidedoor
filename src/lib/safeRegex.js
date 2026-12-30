@@ -19,6 +19,12 @@ export function regexTest(pattern, input) {
   catch { return false; }
 }
 
+// true, false, or null when the pattern took too long to say.
+export function regexAnswer(pattern, input) {
+  try { return script.runInContext(give(pattern, input), { timeout: TIMEOUT_MS }); }
+  catch { return null; }
+}
+
 // The first group, or everything that matched; undefined when nothing did.
 export function regexFind(pattern, input) {
   let found = '';

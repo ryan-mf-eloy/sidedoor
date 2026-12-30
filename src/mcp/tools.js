@@ -9,7 +9,7 @@ import { waitForRequest } from '../lib/verify.js';
 import { slugOf } from '../lib/target.js';
 import { SENSITIVE, maskNamed } from './redact.js';
 import { crosses, destinationsOf, originOf, ownAddress, reaches, scenariosOf } from '../api/reach.js';
-import { testTools } from './testTools.js';
+import { forAgent, testTools } from './testTools.js';
 
 const id = (what) => str({ minLength: 1, maxLength: 80, description: `Id of the ${what}` });
 const endpointId = id('endpoint, from list_endpoints');
@@ -438,7 +438,7 @@ export const TOOLS = [
     name: 'export_config', scopes: ['read'], annotations: READ, title: 'Configuration as a file',
     description: 'All webhooks and mocks of a workspace as a document to keep in Git. Credentials appear as ${VARIABLES}. Applying a file is done by a person: sidegate apply sidegate.yaml.',
     routes: ['GET /config'], input: obj({ workspaceId: str() }),
-    run: ({ workspaceId }, api) => api.call('GET', '/config', { query: { workspace: api.workspace(workspaceId), format: 'json' } }),
+    async run({ workspaceId }, api) { const doc = await api.call('GET', '/config', { query: { workspace: api.workspace(workspaceId), format: 'json' } }); return doc.tests ? { ...doc, tests: doc.tests.map(forAgent) } : doc; },
   },
   {
     name: 'configure_async_events', scopes: ['build'], annotations: OUTSIDE, title: 'Callbacks of a mock',

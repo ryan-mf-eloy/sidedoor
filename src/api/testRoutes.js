@@ -28,7 +28,7 @@ export function environmentInput({ name, variables = [] }, old = []) {
     seen.add(item.name);
     // A masked value comes back untouched: keep what is stored.
     const kept = item.value === MASK ? (old.find((other) => other.name === item.name) || old[i] || {}).value : item.value;
-    if (item.value === MASK && kept === undefined) problems[`variables.${i}.value`] = 'Enter the value again';
+    if (item.value === MASK && (kept === undefined || !item.secret)) problems[`variables.${i}.value`] = 'Enter the value again';
     return { name: item.name, value: kept ?? '', ...(item.secret ? { secret: true } : {}) };
   });
   if (Object.keys(problems).length) throw new ApiError(400, Object.values(problems)[0], problems);
@@ -87,6 +87,7 @@ export function addTestRoutes(r) {
     return create(ctx, workspaceOf(ctx, body.workspaceId), checked(example.test), { rename: true });
   });
   r.post('/tests/from-requests', ({ ctx, body }) => {
+    if (!body.requestIds.length) throw new ApiError(400, 'Choose at least one request', { requestIds: 'Required' });
     const requests = body.requestIds.map((id) => ctx.store.getRequest(id) || (() => { throw new ApiError(404, 'Request not found'); })()).sort((a, b) => a.receivedAt - b.receivedAt || a.seq - b.seq);
     const endpoints = new Map(requests.map((request) => [request.endpointId, ctx.store.getRawEndpoint(request.endpointId)]));
     const workspaces = new Set([...endpoints.values()].map((ep) => ep.workspace_id));
@@ -102,7 +103,7 @@ export function addTestRoutes(r) {
     if (!tests.length && !plan.environments.length) throw new ApiError(400, 'Nothing was selected', { names: 'Nothing matches' });
     const { store } = ctx.tests;
     return ctx.store.tx(() => {
-      const created = tests.map((test) => create(ctx, workspaceId, checked(test), { rename: true }));
+      const created = tests.map((test) => create(ctx, workspaceId, checked({ ...test, ...(body.unscheduled ? { everyMinutes: null } : {}) }), { rename: true }));
       const environments = plan.environments.map((env) => {
         let { name } = env;
         for (let n = 2; store.environmentByName(workspaceId, name); n++) name = `${env.name} (${n})`;

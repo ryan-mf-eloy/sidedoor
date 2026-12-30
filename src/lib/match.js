@@ -13,7 +13,8 @@ export function extractField(field, key, ctx) {
   switch (field) {
     case 'header': return getHeader(ctx.headers, key);
     case 'query': return ctx.query ? ctx.query[key] : undefined;
-    case 'body': return getPath(ctx.bodyObj, key);
+    // items[0].id is the same as items.0.id
+    case 'body': return getPath(ctx.bodyObj, key && key.includes('[') ? key.replace(/\[(\d+)\]/g, '.$1').replace(/^\./, '') : key);
     case 'params': return ctx.params ? ctx.params[key] : undefined;
     case 'state': {
       const name = ctx.render && key.includes('{{') ? ctx.render(key) : key;
