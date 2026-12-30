@@ -36,3 +36,28 @@ export function verdict(node, links, done, nameOf) {
   if (!link) return { go: false, why: `Not reached: “${nameOf(links[0].from)}” did not run` };
   return { go: false, why: link.when === 'passed' ? `Only when “${nameOf(link.from)}” passes; it ${status}` : `Only when “${nameOf(link.from)}” fails; it ${status}` };
 }
+
+// Two people changed the same workflow, or a person and an agent. base: what both began
+// with. → theirs with my changes put in, card by card and field by field.
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const fields = (base, mine, theirs) => Object.fromEntries([...new Set([...Object.keys(theirs), ...Object.keys(mine)])].map((key) => [key, same(mine[key], base[key]) ? theirs[key] : mine[key]]).filter(([, value]) => value !== undefined));
+function entries(base, mine, theirs, keyOf) {
+  const by = (list) => new Map(list.map((item) => [keyOf(item), item]));
+  const [before, own] = [by(base), by(mine)];
+  const other = new Set(theirs.map(keyOf));
+  return [
+    // What I took away stays away, also when it was changed there.
+    ...theirs.filter((item) => own.has(keyOf(item)) || !before.has(keyOf(item))).map((item) => { const key = keyOf(item); return own.has(key) ? fields(before.get(key) || {}, own.get(key), item) : item; }),
+    ...mine.filter((item) => !other.has(keyOf(item)) && !before.has(keyOf(item))),
+  ];
+}
+export function combine(base, mine, theirs) {
+  if (same(base, mine)) return theirs;
+  const { nodes: _nodes, links: _links, ...rest } = theirs;
+  const nodes = entries(base.nodes, mine.nodes, theirs.nodes, (node) => node.id);
+  const there = new Set(nodes.map((node) => node.id));
+  const links = [];
+  // An arrow of theirs and one of mine may only together go in a circle: theirs stays.
+  for (const link of entries(base.links, mine.links, theirs.links, (item) => `${item.from} ${item.to}`)) if (there.has(link.from) && there.has(link.to) && !after(link.to, links).includes(link.from)) links.push(link);
+  return { ...Object.fromEntries(Object.keys(rest).map((key) => [key, same(mine[key], base[key]) ? theirs[key] : mine[key]])), nodes, links };
+}

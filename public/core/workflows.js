@@ -7,7 +7,7 @@ import { describe, isDirty, mutate, set, state, throttle, toast, update } from '
 import { followWorkspace, go, replaceQuery } from './data.js';
 import { finished, lookAt } from './tests.js';
 import { arrange, boundsOf } from './board-layout.js';
-import { after, inOrder } from './board-plan.js';
+import { after, combine, inOrder } from './board-plan.js';
 
 const SAVE_AFTER = 350;
 const UNDO = 100;
@@ -125,13 +125,15 @@ export const redo = () => travel('future', 'past');
 // Cards that are moved by something else than the hand go there visibly.
 export function glide() { const { board } = state; board.glide = true; clearTimeout(board.gliding); board.gliding = setTimeout(() => { board.glide = false; update(); }, 350); }
 
+// What the server has now, with what changed here since `sent`.
 function take(board, fresh, sent) {
-  const ahead = JSON.stringify(board.draft) !== sent;
+  const theirs = draftOf(fresh);
+  board.draft = combine(JSON.parse(sent), board.draft, theirs);
   board.version = fresh.version;
+  board.base = JSON.stringify(theirs);
   if (state.board === board) state.workflow = fresh;
-  if (!ahead) board.draft = draftOf(fresh);
-  board.base = ahead ? sent : JSON.stringify(board.draft);
 }
+const isSaved = (board) => JSON.stringify(board.draft) === board.base;
 // One after another, each with what is there by then.
 export async function save(options) {
   const { board } = state;
@@ -139,27 +141,41 @@ export async function save(options) {
   clearTimeout(board.timer);
   board.timer = null;
   while (board.saving) await board.saving;
-  const sent = JSON.stringify(board.draft);
-  if (sent === board.base) return;
+  if (isSaved(board)) return;
   board.saving = (async () => {
-    try { take(board, await api.request('PATCH', `/workflows/${board.id}`, { ...JSON.parse(sent), baseVersion: board.version }, options), sent); board.failed = null; if (state.workflows) refreshWorkflows(); }
-    catch (error) {
-      if (error.status === 409 && !Object.keys(error.fields).length) { if (state.board === board) { await reloadBoard(); toast(t('This workflow was changed somewhere else. Your last change was not kept.'), { kind: 'error' }); } } else if (error.status === 404) { if (state.board === board) set({ missing: true }); } else board.failed = describe(error);
+    try {
+      // Somebody else was faster: both changes are kept.
+      for (let tries = 0; !isSaved(board); tries++) {
+        const sent = JSON.stringify(board.draft);
+        try { take(board, await api.request('PATCH', `/workflows/${board.id}`, { ...JSON.parse(sent), baseVersion: board.version }, options), sent); break; }
+        catch (error) { if (error.status !== 409 || Object.keys(error.fields).length || tries > 4) throw error; adopt(board, await api.get(`/workflows/${board.id}`)); }
+      }
+      board.failed = null;
+      if (state.workflows) refreshWorkflows();
+    } catch (error) {
+      if (error.status === 404) { if (state.board === board) set({ missing: true }); } else board.failed = describe(error);
     } finally { board.saving = null; update(); }
   })();
   await board.saving;
+}
+// What was changed somewhere else can be undone here like a change of one's own.
+function adopt(board, fresh) {
+  const before = JSON.stringify(board.draft);
+  take(board, fresh, board.base);
+  if (JSON.stringify(board.draft) === before) return false;
+  board.past.push(before);
+  if (board.past.length > UNDO) board.past.shift();
+  Object.assign(board, { together: null, future: [] });
+  if (state.board === board) glide();
+  return true;
 }
 // Something only the server can do: it knows what the tests use.
 export async function ask(body) {
   await save();
   const { board } = state;
-  const before = JSON.stringify(board.draft);
   const fresh = await mutate(() => api.patch(`/workflows/${board.id}`, { ...body, baseVersion: board.version }));
   if (!fresh || state.board !== board) return null;
-  board.past.push(before);
-  Object.assign(board, { future: [], together: null });
-  glide();
-  take(board, fresh, JSON.stringify(board.draft));
+  adopt(board, fresh);
   update();
   return fresh;
 }
@@ -167,11 +183,12 @@ export async function reloadBoard() {
   const { board } = state;
   if (!board) return;
   try {
+    while (board.saving) await board.saving;
     const fresh = await api.get(`/workflows/${board.id}`);
     if (state.board !== board) return;
-    const moved = fresh.version !== board.version;
-    if (moved) glide();
-    take(board, fresh, moved && !board.timer ? JSON.stringify(board.draft) : board.base);
+    // Asked before the last change arrived there.
+    if (board.saving || fresh.version < board.version) { await reloadBoard(); return; }
+    if (fresh.version === board.version) state.workflow = fresh; else adopt(board, fresh);
     update();
   } catch (error) { if (error.status === 404 && state.board === board) set({ missing: true }); }
 }

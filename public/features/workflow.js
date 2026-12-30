@@ -93,8 +93,8 @@ export function fit({ least = MIN } = {}) {
   if (!el || !el.clientWidth) return;
   const box = bounds();
   const z = box.w ? Math.min(1, Math.max(least, Math.min((el.clientWidth - 2 * ROOM) / box.w, (el.clientHeight - 2 * ROOM - 40) / box.h))) : 1;
-  // At the top when it is not full: a workflow is read from there.
-  state.board.view = { z, x: Math.max(16, (el.clientWidth - box.w * z) / 2) - box.x * z, y: Math.max(ROOM + 16, (el.clientHeight - box.h * z) / 2 - 40) - box.y * z };
+  // Nearer to the top when it is not full: a workflow is read from there.
+  state.board.view = { z, x: Math.max(16, (el.clientWidth - box.w * z) / 2) - box.x * z, y: Math.max(ROOM + 16, (el.clientHeight - box.h * z) / 3) - box.y * z };
   update();
 }
 // Brings what was reached with the keyboard into view, clear of the tools.

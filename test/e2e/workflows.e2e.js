@@ -205,6 +205,15 @@ test('what an agent or another window changes appears on the canvas at once', op
   const now = await ok('GET', `/workflows/${flow.id}`);
   await ok('PATCH', `/workflows/${flow.id}`, { nodes: [...now.nodes, { id: 'next', kind: 'test', ref: here.next.id }], links: [{ from: now.nodes[0].id, to: 'next' }] });
   await card(page, 'Next').waitFor();
+  // Both change it in the same moment: neither is lost, and what the other did can be undone.
+  let held = false;
+  await page.route(/\/workflows\/[^/]+$/, async (route) => { if (route.request().method() === 'PATCH' && !held) { held = true; const late = await ok('GET', `/workflows/${flow.id}`); await ok('PATCH', `/workflows/${flow.id}`, { nodes: [...late.nodes, { id: 'theirs', kind: 'note', text: 'From the agent' }] }); } await route.continue(); });
+  const spot = await center(card(page, 'Order').locator('.board-title'));
+  await drag(page, card(page, 'Order').locator('.board-title'), [spot[0] + 80, spot[1]]);
+  await card(page, 'From the agent').waitFor();
+  await saved(flow.id, (item) => item.nodes.find((node) => node.ref === here.order.id).x === now.nodes[0].x + 80 && item.nodes.some((node) => node.id === 'theirs'));
+  await page.keyboard.press('Control+z');
+  await saved(flow.id, (item) => !item.nodes.some((node) => node.id === 'theirs') && item.nodes.find((node) => node.ref === here.order.id).x === now.nodes[0].x + 80);
   // A run that was started elsewhere is followed here.
   await ok('POST', '/test-runs', { workflowId: flow.id, workspaceId: here.workspaceId, wait: true });
   await status(page, 'Order', 'passed');

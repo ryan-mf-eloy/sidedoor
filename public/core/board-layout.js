@@ -78,6 +78,7 @@ export function arrange(nodes, links, edges, contentOf) {
   // What they call, beside the lines that call it.
   const line = (id, row) => { const at = out.get(id); return at ? at.y + lineAt(nodes.find((node) => node.id === id), contentOf(nodes.find((node) => node.id === id)), row) : null; };
   let x = START + (tests.length ? columns * (SIZE.test + GAP.column) - GAP.column + GAP.side : 0);
+  let free = { x, y: START };
   for (const kind of ['place', 'endpoint']) {
     const list = nodes.filter((node) => node.kind === kind);
     if (!list.length) continue;
@@ -89,11 +90,11 @@ export function arrange(nodes, links, edges, contentOf) {
       out.set(node.id, { x, y: snap(at) });
       y = at + height(node) + GAP.stack;
     }
+    free = { x, y };
     x += SIZE[kind] + GAP.side;
   }
-  // Notes in a column of their own, in the order they had.
-  let y = START;
-  for (const node of nodes.filter((item) => item.kind === 'note').sort((a, b) => (a.y ?? 0) - (b.y ?? 0))) { out.set(node.id, { x: out.size && (tests.length || x > START) ? x : START, y: snap(y) }); y += height(node) + GAP.stack; }
+  // Notes below the last column, in the order they had.
+  for (const node of nodes.filter((item) => item.kind === 'note').sort((a, b) => (a.y ?? 0) - (b.y ?? 0))) { out.set(node.id, { x: free.x, y: snap(free.y) }); free.y += height(node) + GAP.stack; }
   return out;
 }
 

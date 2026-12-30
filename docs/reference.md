@@ -231,7 +231,7 @@ in place of the database.
 | <kbd>P</kbd> | Pause or resume the list |
 | <kbd>Ctrl</kbd> <kbd>Enter</kbd> | Run the open test |
 | <kbd>Ctrl</kbd> <kbd>S</kbd> | Save the open test |
-| <kbd>?</kbd> | Show this list |
+| <kbd>?</kbd> | Show this list, with the keys of the [canvas](workflows.md#keys) |
 | <kbd>Esc</kbd> | Close |
 
 ## Coming from Sidedoor

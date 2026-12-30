@@ -33,6 +33,7 @@ you do not control. Sidegate runs on your computer and plays both sides of the c
 | Receive events without an account there | [Signed events of 11 providers](#provider-events), also repeated, out of order or forged |
 | Work before the real API is ready | [A mock server](#mock-servers) with answers, errors, delays and callbacks of your choice |
 | Know that the whole flow works | [End-to-end tests](#end-to-end-tests) of your API, your webhooks and what your app sends to others |
+| See how everything connects | [A canvas](#workflows) where tests run one after another, with the mocks and webhooks they use |
 | Leave the work to an agent | [48 tools for Claude, ChatGPT, Gemini, Cursor and others](#ai-agents), within limits you set |
 
 No account, no cloud, no telemetry. Everything stays in one SQLite file. It is a tool for
@@ -49,7 +50,7 @@ npx sidegate start --open
 ```
 
 **2. Look around.** Choose **Load sample data** on the first screen: a mock, a webhook and a
-test that work together. One click removes them again.
+test that work together, and a canvas that shows how. One click removes them again.
 
 **3. Receive your first request.** Create a webhook called *Example* and send it something. It
 appears on screen at once.
@@ -66,7 +67,7 @@ To keep Sidegate, and to connect AI agents, install it:
 npm install --global sidegate
 ```
 
-<p align="center"><img src="https://raw.githubusercontent.com/ryan-mf-eloy/sidegate/main/docs/screenshots/how-it-works.webp" alt="The page How it works, with the three things Sidegate does and the words it uses" width="820"><br><sub><b>How it works</b>, in the menu, explains the three things Sidegate does and every word it uses.</sub></p>
+<p align="center"><img src="https://raw.githubusercontent.com/ryan-mf-eloy/sidegate/main/docs/screenshots/how-it-works.webp" alt="The page How it works, with what Sidegate does and the words it uses" width="820"><br><sub><b>How it works</b>, in the menu, explains what Sidegate does and every word it uses.</sub></p>
 
 <details>
 <summary><b>With Docker</b></summary>
@@ -111,7 +112,7 @@ Sidegate used to be called Sidedoor. [What you had keeps working](https://github
 
 ## Features
 
-**[Webhooks](#webhooks)** · **[Provider events](#provider-events)** · **[Mock servers](#mock-servers)** · **[Realtime and GraphQL](#realtime-and-graphql)** · **[End-to-end tests](#end-to-end-tests)** · **[AI agents](#ai-agents)** · **[Public access](#public-access)** · **[In your code and CI](#in-your-code-and-ci)** · **[The interface](#the-interface)**
+**[Webhooks](#webhooks)** · **[Provider events](#provider-events)** · **[Mock servers](#mock-servers)** · **[Realtime and GraphQL](#realtime-and-graphql)** · **[End-to-end tests](#end-to-end-tests)** · **[Workflows](#workflows)** · **[AI agents](#ai-agents)** · **[Public access](#public-access)** · **[In your code and CI](#in-your-code-and-ci)** · **[The interface](#the-interface)**
 
 ### Webhooks
 
@@ -251,6 +252,25 @@ sidegate test --file sidegate.yaml --start "npm start" --wait-for http://localho
 
 Guide: [End-to-end tests](https://github.com/ryan-mf-eloy/sidegate/blob/main/docs/tests.md)
 
+### Workflows
+
+Your tests on a canvas, in the order they run, with every webhook, mock and server they call.
+Connect them, press Run and watch each step.
+
+<a href="https://github.com/ryan-mf-eloy/sidegate/blob/main/docs/workflows.md"><img src="https://raw.githubusercontent.com/ryan-mf-eloy/sidegate/main/docs/screenshots/workflow.webp" alt="A workflow on its canvas: tests from top to bottom, with lines to the mocks and webhooks they use"></a>
+
+- **Drag to connect:** a test runs after another one, gets what it saved, and can be the way out
+  when it failed.
+- **Everything in one place:** edit a step, choose what a mock answers and read the latest
+  requests without leaving the canvas.
+- **Always true:** the lines come from what the steps do, and light up when something happens.
+- **For people and agents:** an AI agent can build, change and run the same canvas while you look
+  on. It is plain text in `sidegate.yaml`, and one command in CI.
+
+<a href="https://github.com/ryan-mf-eloy/sidegate/blob/main/docs/workflows.md#change-things-where-you-see-them"><img src="https://raw.githubusercontent.com/ryan-mf-eloy/sidegate/main/docs/screenshots/workflow-step.webp" alt="A step of a test, open beside the canvas"></a>
+
+Guide: [Workflows](https://github.com/ryan-mf-eloy/sidegate/blob/main/docs/workflows.md)
+
 ### AI agents
 
 An MCP server with **48 tools**. Your agent creates mocks, sends events, reads what arrived,
@@ -355,6 +375,7 @@ All of them, with every option and setting, are in the [reference](https://githu
 | [Mock servers](https://github.com/ryan-mf-eloy/sidegate/blob/main/docs/mocks.md) | Imitate an HTTP API |
 | [Realtime and GraphQL](https://github.com/ryan-mf-eloy/sidegate/blob/main/docs/realtime.md) | Script conversations and answer operations |
 | [End-to-end tests](https://github.com/ryan-mf-eloy/sidegate/blob/main/docs/tests.md) | Test your API, webhooks and what your app sends to others |
+| [Workflows](https://github.com/ryan-mf-eloy/sidegate/blob/main/docs/workflows.md) | Connect tests on a canvas and watch the whole flow run |
 | [AI agents](https://github.com/ryan-mf-eloy/sidegate/blob/main/docs/agents.md) | Connect an agent and decide what it may do |
 | [In your own tests](https://github.com/ryan-mf-eloy/sidegate/blob/main/docs/testing.md) | Use Sidegate from test code or a pipeline |
 | [Public access](https://github.com/ryan-mf-eloy/sidegate/blob/main/docs/public-access.md) | Let a real provider reach your computer |

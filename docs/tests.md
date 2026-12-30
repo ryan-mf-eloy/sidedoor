@@ -149,6 +149,12 @@ share, as JUnit XML for a CI server, or as JSON. Runs are cleaned up with the re
 Under **Settings → Run by itself**, a test can run every few minutes, hours or days while
 Sidegate is running. A failure appears on screen and beside **Tests** in the sidebar.
 
+## Several tests as one flow
+
+Tests do not depend on each other. When one needs what another one did, connect them in a
+[workflow](workflows.md): a canvas where a test runs after another, gets the values it saved,
+and can be the way out when it failed.
+
 ## In a file and in CI
 
 Tests and environments live in `sidegate.yaml` next to mocks and webhooks, or in a file of

@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { bootTestApp, api } from './helpers.js';
 import { normalize, placeOf, short } from '../src/workflows/definition.js';
-import { after, inOrder, verdict } from '../public/core/board-plan.js';
+import { after, combine, inOrder, verdict } from '../public/core/board-plan.js';
 import { SIZE, arrange, boundsOf, heightOf, lineAt, linesOf, placeNew, widthOf } from '../public/core/board-layout.js';
 
 const BIN = fileURLToPath(new URL('../bin/sidegate.js', import.meta.url));
@@ -290,4 +290,21 @@ test('the example runs as it is, and takes the other way once its mock refuses',
   // And a second one beside it has names and addresses of its own.
   const other = await ok(app, 'POST', '/workflows/example', {});
   assert.notEqual(other.name, flow.name);
+});
+
+test('changes made in two places at once are both kept', () => {
+  const card = (id, more) => ({ id, kind: 'test', ref: id, x: 0, y: 0, ...more });
+  const base = { name: 'A', description: '', nodes: [card('a'), card('b'), card('c')], links: [{ from: 'a', to: 'b', when: 'passed' }] };
+  const mine = { ...base, name: 'Mine', nodes: [card('a', { x: 8 }), card('b'), card('own')], links: [{ from: 'a', to: 'b', when: 'failed' }, { from: 'b', to: 'own', when: 'passed' }] };
+  const theirs = { ...base, description: 'Theirs', nodes: [card('a', { values: { n: 1 } }), card('b'), card('c', { x: 80 }), card('new')], links: [...base.links, { from: 'b', to: 'new', when: 'passed' }] };
+  const both = combine(base, mine, theirs);
+  assert.deepEqual([both.name, both.description], ['Mine', 'Theirs']);
+  assert.deepEqual(both.nodes.map((node) => node.id), ['a', 'b', 'new', 'own'], 'one was taken away here, one added on each side');
+  assert.deepEqual(both.nodes[0], card('a', { x: 8, values: { n: 1 } }), 'two fields of one card');
+  assert.deepEqual(both.links.map((link) => `${link.from} ${link.to} ${link.when}`), ['a b failed', 'b new passed', 'b own passed']);
+  assert.equal(combine(base, base, theirs), theirs);
+  // Taken away there, and not touched here.
+  assert.deepEqual(combine(base, { ...base, name: 'x' }, { ...base, nodes: [card('a')], links: [] }).nodes.map((node) => node.id), ['a']);
+  // Only together these two would go in a circle.
+  assert.deepEqual(combine({ ...base, links: [] }, { ...base, links: [{ from: 'b', to: 'a', when: 'passed' }] }, base).links, base.links);
 });

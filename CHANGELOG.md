@@ -7,6 +7,15 @@ All notable changes are listed here. The format follows
 ## [Unreleased]
 
 ### Added
+- [Workflows](docs/workflows.md): a canvas with your tests in the order they run, the
+  webhooks, mocks and servers they call, and what happened in each run. Drag from one test to
+  the next to connect them, choose whether it runs when the first passed, failed or either
+  way, and hand on what was saved. Steps are edited, mocks switched and requests read beside
+  the canvas. With undo, notes, values for each card, a list for phones, and everything within
+  reach of the keyboard.
+- Workflows in `sidegate.yaml`, `sidegate test --workflow` for CI, on a schedule, and three
+  tools with which an agent builds, changes and runs the same canvas.
+- A test, a webhook and a mock say which tests and workflows use them.
 - Agents can set what was only possible on screen: the answer of a webhook with the address
   check of Meta and Slack, the check of bodies against a schema, recording a real API, random
   responses on the first route of a mock, forwarding options, history per endpoint, signatures

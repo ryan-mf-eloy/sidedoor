@@ -61,6 +61,11 @@ You can also do all of this in the app: **AI agents → Connect an agent**.
 
 > Make my mock sign its callback the way my webhook expects, and send it again.
 
+> Put our checkout on a canvas: order, payment and refund, one test after the other, and run
+> it.
+
+On the canvas of a [workflow](workflows.md) you see what the agent builds while it does.
+
 There are 48 tools, and ready-made prompts for the most common of these tasks. What you can
 set on screen, an agent can set too, except for what is [kept for you](#what-only-you-can-do).
 
@@ -117,7 +122,7 @@ the preset:
 ### What only you can do
 
 - See and type secrets, connect agents, change what they may do, and approve.
-- Apply a configuration file, and put a test on a schedule.
+- Apply a configuration file, and put a test or a workflow on a schedule.
 - Change how long history is kept in general, compact the database, and back it up.
 - Pin requests, write notes on them, and save searches.
 
