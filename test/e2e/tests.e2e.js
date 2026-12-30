@@ -72,7 +72,7 @@ test('a test is written, run, corrected and kept', options, async (t) => {
   await page.getByRole('button', { name: 'JSON', exact: true }).click();
   await page.locator('sd-json-editor textarea').first().fill('{ "total": 4990 }');
   await page.getByRole('button', { name: 'Run without saving' }).click();
-  await page.getByText('Status should be 200, but got 201').waitFor();
+  await page.getByText('Status should be 200, but got 201').first().waitFor();
   await page.getByText('Got 201', { exact: true }).waitFor();
   assert.deepEqual(await signs(page), ['Failed']);
 
@@ -295,6 +295,8 @@ test('data is edited as a table, and the environment has the last word', options
   await page.keyboard.press('Control+Enter');
   await page.getByRole('navigation', { name: 'Parts of this test' }).getByRole('link', { name: 'Steps' }).click();
   await becomes(() => signs(page), ['Passed']);
+  // Over, not only its first row: until then things still move.
+  await page.getByRole('button', { name: 'Run without saving' }).waitFor();
   await pick(page.getByLabel('Result of the row'), /none/);
   await page.keyboard.press('Control+s');
   await page.getByText('Saved at').waitFor();
@@ -302,8 +304,8 @@ test('data is edited as a table, and the environment has the last word', options
   // Drafts leave no mark on the stored test.
   assert.equal((await ok('GET', `/tests?workspace=${ws}`)).tests[0].last, null);
   await page.getByRole('button', { name: 'Run', exact: true }).click();
-  await page.getByRole('button', { name: 'Run', exact: true }).waitFor();
-  assert.equal(await page.evaluate(() => document.activeElement.textContent), 'Run');
+  await becomes(async () => ((await ok('GET', `/tests?workspace=${ws}`)).tests[0].last || {}).status, 'passed');
+  await becomes(() => page.evaluate(() => document.activeElement.textContent), 'Run');
 });
 
 test('what an agent wrote says what it may do, and one click allows the rest', options, async (t) => {
@@ -403,4 +405,32 @@ test('the first environment changes nothing, and a failure is explained at the t
   await becomes(async () => (await ok('GET', `/tests/${id}`)).name, 'Orders are kept');
   await page.getByRole('button', { name: 'Add environment' }).first().click();
   await becomes(async () => (await ok('GET', `/tests?workspace=${ws}`)).environments.map((item) => [item.name, item.variables.map((one) => one.value)]), [['Local', [base]]]);
+});
+
+test('nothing is lost when things happen at the same moment', options, async (t) => {
+  const ws = await place('At once');
+  const { id } = await ok('POST', '/tests', { workspaceId: ws, name: 'At once', variables: { baseUrl: base }, data: [{ name: 'a', total: 1 }, { name: 'b', total: 2 }], steps: [{ request: 'POST {{baseUrl}}/orders', body: { total: 1 }, checks: [{ status: 201 }] }] });
+  const page = await open(t, `#/w/${ws}/tests/${id}/data`);
+  // Two cells before the page is drawn again.
+  await page.getByLabel('name, row 2').waitFor();
+  await page.evaluate(() => { for (const [label, value] of [['name, row 2', 'second'], ['total, row 2', '7']]) { const el = document.querySelector(`[aria-label="${label}"]`); el.value = value; el.dispatchEvent(new Event('input', { bubbles: true })); } });
+  await page.keyboard.press('Control+s');
+  await page.getByText('Saved at').waitFor();
+  assert.deepEqual((await ok('GET', `/tests/${id}`)).data, [{ name: 'a', total: 1 }, { name: 'second', total: 7 }]);
+  // The run ends while the first answer about it is still on its way.
+  let held = false;
+  await page.route(/\/test-runs\/run-[^/?]+$/, async (route) => {
+    if (held) return route.continue();
+    held = true;
+    const response = await route.fetch();
+    const run = await response.json();
+    await becomes(async () => ['passed', 'failed'].includes((await ok('GET', `/test-runs/${run.id}`)).status), true);
+    await page.waitForTimeout(200);
+    return route.fulfill({ response, json: { ...run, status: 'running', finishedAt: null, results: run.results.map((item) => ({ ...item, status: 'queued', durationMs: null })) } });
+  });
+  await page.evaluate((to) => { location.hash = to; }, `#/w/${ws}/tests`);
+  await page.getByRole('button', { name: 'Run all' }).click();
+  await page.getByText('2 passed').first().waitFor();
+  await page.getByRole('button', { name: 'Run again' }).waitFor();
+  assert.ok(held);
 });

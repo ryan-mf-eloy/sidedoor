@@ -38,10 +38,14 @@ export async function openTest(id) {
 }
 export async function reloadTest() { const { test } = state; if (test) { const fresh = await api.get(`/tests/${test.id}`); if (state.test && state.test.id === fresh.id) set({ test: fresh }); } }
 
+// A run may end while the answer about it is on its way. It is only said once, so the
+// answer would be the last word, and wrong.
+const ended = new Set();
+async function newestRun(id) { const run = await api.get(`/test-runs/${id}`); return finished(run) || !ended.has(id) ? run : api.get(`/test-runs/${id}`); }
 // Reads a run into the open test: all its rows, and in full the one to look at.
 async function follow(runId, wanted) {
   const view = state.testView;
-  const run = await api.get(`/test-runs/${runId}`);
+  const run = await newestRun(runId);
   if (state.testView !== view) return;
   // What is run from the editor has only this test, stored or not.
   const rows = view.own === run.id ? run.results : run.results.filter((item) => item.testId === view.testId);
@@ -58,6 +62,7 @@ async function follow(runId, wanted) {
     if (bad && state.route.name === 'test' && !state.route.params.part) replaceQuery({ ...state.route.query, step: bad.id });
   }
   update();
+  if (!finished(run) && ended.has(runId)) await follow(runId, wanted);
 }
 export const showRow = (id) => mutate(() => follow(state.testView.run.id, id));
 export async function runDraft(test, definition) {
@@ -96,7 +101,7 @@ export async function runTests(selection, { open = false } = {}) {
 }
 export const stopRun = (id) => mutate(() => api.post(`/test-runs/${id}/cancel`));
 export async function openTestRun(id, resultId) {
-  const run = await api.get(`/test-runs/${id}`);
+  const run = await newestRun(id);
   if (state.route.params.run !== id) return;
   const before = state.testRun && state.testRun.id === id ? state.testRun : null;
   set({ testRun: run, ...(before ? {} : { testResult: null }) });
@@ -116,6 +121,7 @@ const refreshView = throttle(async () => { const view = state.testView; if (view
 
 // ---------------- live ----------------
 export function onRun(run) {
+  if (finished(run)) { ended.add(run.id); if (ended.size > 200) ended.delete(ended.values().next().value); }
   if (run.workspaceId !== state.workspace || !state.tests) return;
   const others = state.tests.running.filter((item) => item.id !== run.id);
   state.tests.running = finished(run) ? others : [...others, run];

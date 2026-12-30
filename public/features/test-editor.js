@@ -127,8 +127,9 @@ function pairsEditor(list, change, { id, name = t('name'), value: hint = t('valu
 }
 
 // Data as a table, as it would be in a spreadsheet.
-function tableEditor(table, put) {
-  const change = (work) => { const next = { columns: [...table.columns], rows: table.rows.map((row) => [...row]) }; work(next); put(textFromTable(next)); };
+function tableEditor(table, put, latest) {
+  // From what is there now, not from what was drawn: two cells may change in between.
+  const change = (work) => { const table = latest(); const next = { columns: [...table.columns], rows: table.rows.map((row) => [...row]) }; work(next); put(textFromTable(next)); };
   const free = () => { let name = 'column'; for (let n = 2; table.columns.includes(name); n++) name = `column${n}`; return name; };
   return h('div', { class: 'scroll-x' }, h('table', { class: 'data sheet' },
     h('thead', {}, h('tr', {}, table.columns.map((name, i) => h('th', { key: i, scope: 'col' }, h('div', { class: 'row', style: 'gap:2px' }, input(name, () => {}, { mono: true, 'aria-label': t('Name of column {n}', { n: i + 1 }), onchange: (event) => { const wanted = event.target.value.trim(); if (wanted && !table.columns.includes(wanted)) change((next) => { next.columns[i] = wanted; }); else event.target.value = name; } })({}), button('', () => change((next) => { next.columns.splice(i, 1); for (const row of next.rows) row.splice(i, 1); }), { small: true, kind: 'ghost', icon: 'x', label: t('Remove column {name}', { name }) })))), h('th', {}, button('', () => change((next) => { next.columns.push(free()); for (const row of next.rows) row.push(''); }), { small: true, kind: 'ghost', icon: 'plus', label: t('Add column') })))),
@@ -139,6 +140,7 @@ function dataPart(entry) {
   const environment = environmentOf();
   const covered = environment ? value.variables.filter((item) => environment.variables.some((other) => other.name === item.name.trim() && other.value !== '')).map((item) => item.name.trim()) : [];
   const put = (text) => edit(entry, (f) => { f.dataText = text; });
+  const latest = () => tableOf(entry.value.dataText);
   const load = (text) => { const rows = rowsFromCsv(text); put(rows ? JSON.stringify(rows, null, 2) : text); };
   const table = value.dataText ? tableOf(value.dataText) : null;
   const mode = table && state.busy.dataMode !== 'json' ? 'table' : 'json';
@@ -151,7 +153,7 @@ function dataPart(entry) {
     h('section', { class: 'card stack' }, h('div', { class: 'row wrap' }, h('div', { class: 'grow' }, h('h2', {}, t('Data')), h('p', { class: 'small muted' }, t('Optional. The test runs once for each row, and the columns are variables. A column called “name” names the row. A CSV file can be loaded.'))),
       table && segmented(t('View'), mode, [['table', t('Table')], ['json', 'JSON']], (v) => { state.busy.dataMode = v; update(); }), fileInput(load, '.csv,.tsv,.json,.txt'), value.dataText && button(t('Remove data'), () => put(''), { small: true, kind: 'ghost' })),
     !value.dataText ? h('div', {}, button(t('Add rows'), () => put(JSON.stringify([{ name: 'small', amount: 100 }, { name: 'large', amount: 999900 }], null, 2)), { small: true, icon: 'plus' }))
-      : mode === 'table' ? [tableEditor(table, put), h('div', {}, button(t('Add row'), () => put(textFromTable({ columns: table.columns, rows: [...table.rows, table.columns.map(() => '')] })), { small: true, icon: 'plus' }))]
+      : mode === 'table' ? [tableEditor(table, put, latest), h('div', {}, button(t('Add row'), () => { const { columns, rows } = latest(); put(textFromTable({ columns, rows: [...rows, columns.map(() => '')] })); }, { small: true, icon: 'plus' }))]
         : codeEditor(value.dataText, put, { rows: 12, label: t('Data') }),
     errors.data ? h('div', { class: 'error', role: 'alert' }, t(errors.data)) : count > 0 && h('p', { class: 'small muted' }, plural(count, 'Runs {n} time.', 'Runs {n} times.'))));
 }

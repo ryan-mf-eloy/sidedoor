@@ -987,7 +987,7 @@ async function becomesRuns(id, count) {
 }
 test('a callback can be signed the way a webhook here expects it', options, async (t) => {
   const mock = await create({ type: 'mock', name: 'Signs', slug: 'signs-ui', method: 'POST', path: '/pay', body: '{"id":"p_1"}' });
-  await create({ type: 'inspector', name: 'Picky', slug: 'picky-ui', validate: true, provider: 'stripe', secret: 'whsec_picky' });
+  await create({ type: 'inspector', name: 'Picky', slug: 'picky-ui', validate: true, provider: 'stripe', hmacSecret: 'whsec_picky' });
   const page = await open(t, `#/endpoints/${mock.id}/behavior?part=callbacks`);
   const dialog = page.getByRole('dialog');
   await page.getByRole('button', { name: 'Add callback' }).click();
