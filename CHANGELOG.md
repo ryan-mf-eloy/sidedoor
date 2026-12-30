@@ -7,6 +7,14 @@ All notable changes are listed here. The format follows
 ## [Unreleased]
 
 ### Added
+- Steps of a test [run at the same time](docs/tests.md#at-the-same-time): put one beside another,
+  with several steps in a lane if needed, and say how many must pass and when it ends. For
+  races, for what arrives while a request is still running, and to save time. In a file it is
+  `together`; branches of a workflow can run at the same time as well.
+- The steps of a test are a picture: cards on a line, side by side where they run together, in
+  a frame where they repeat. Add one between two others, drag them with a mouse or a finger, or
+  move them with the keyboard. After a run, bars show when each one ran.
+- An example for it that works without an app of your own.
 - [Workflows](docs/workflows.md): a canvas with your tests in the order they run, the
   webhooks, mocks and servers they call, and what happened in each run. Drag from one test to
   the next to connect them, choose whether it runs when the first passed, failed or either
@@ -27,7 +35,13 @@ All notable changes are listed here. The format follows
 - Code, JSON and long texts have one frame everywhere: they scroll inside, their lines wrap or
   not (the choice is kept), they can take their full height, and they can be copied.
 
+### Changed
+- Less to read: what explains a field or a part of a page waits behind a small sign, and shows
+  when it is pointed at, tapped or reached with the keyboard. What a step does besides is
+  switched on where it was unfolded before.
+
 ### Fixed
+- An agent that was allowed to save or run a test it had written was asked again each time.
 - A custom signature accepts `{{timestamp}}.{{body}}` as well as `{timestamp}.{body}`. The
   first is what the form showed as an example, and it never matched.
 - Callbacks sent again are filled from the request that caused them. Those with values of the

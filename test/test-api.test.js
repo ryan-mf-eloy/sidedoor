@@ -144,6 +144,9 @@ test('captured traffic and examples become tests', async (t) => {
   assert.equal((await run(app, { definition: { name: 'Again', steps: made.steps.slice(0, 1) } })).status, 'passed');
   assert.equal((await api(app, 'POST', '/tests/from-requests', { requestIds: ['nope'] })).status, 404);
   for (const { id } of await ok(app, 'GET', '/tests/examples')) assert.ok((await ok(app, 'POST', `/tests/examples/${id}`, {})).steps.length > 1);
+  // One of them needs no app of your own: it passes as it comes, also the second time.
+  const { tests: all } = await ok(app, 'GET', '/tests');
+  for (let i = 0; i < 2; i++) { const run = await ok(app, 'POST', '/test-runs', { testIds: [all.find((test) => test.name === 'Only one gets the last item').id], wait: true }); assert.equal(run.status, 'passed', JSON.stringify(run.results)); }
 });
 
 const FILE = `sidegate: 1

@@ -67,7 +67,7 @@ function testRow(test) {
 }
 let examples = null;
 const loadExamples = () => { if (!examples) { examples = []; api.get('/tests/examples').then((list) => { examples = list; update(); }, () => {}); } };
-const EXAMPLE_ICON = { api: 'send', webhook: 'webhook', provider: 'mock' };
+const EXAMPLE_ICON = { api: 'send', webhook: 'webhook', provider: 'mock', race: 'together' };
 const useExample = async (id) => { const made = await mutate(() => api.post(`/tests/examples/${id}`, { workspaceId: state.workspace })); if (made) { const before = new Set(state.endpoints.map((item) => item.id)); await Promise.all([loadTests(), loadEndpoints(), loadState()]); const added = state.endpoints.find((item) => !before.has(item.id)); if (added) toast(t('The mock “{name}” was added for this test.', { name: added.name }), { kind: 'success', action: { label: t('Look at it'), run: () => go('endpoint', { id: added.id, tab: 'overview' }) } }); go('test', { test: made.id, part: '' }); } };
 function startHere() {
   return h('div', { class: 'stack' },

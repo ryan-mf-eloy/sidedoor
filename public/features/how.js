@@ -149,7 +149,7 @@ const WORDS = () => [
 export const SHORTCUTS = () => [
   [t('Anywhere'), [[['Ctrl', 'K'], t('Search anything')], [['?'], t('Shortcuts')], [['Esc'], t('Close')]]],
   [t('In a list of requests'), [[['/'], t('Search the requests')], [['J'], t('Next request')], [['K'], t('Previous request')], [['Enter'], t('Open the selected request')], [['X'], t('Choose a request to compare')], [['P'], t('Pause or resume')]]],
-  [t('In a test'), [[['Ctrl', 'Enter'], t('Run the open test')], [['Ctrl', 'S'], t('Save the open test')], [['Alt', '↑'], t('Move the chosen step')]]],
+  [t('In a test'), [[['Ctrl', 'Enter'], t('Run the open test')], [['Ctrl', 'S'], t('Save the open test')], [['↑', '↓', '←', '→'], t('Go from step to step')], [['Alt', '↑'], t('Move the chosen step')], [['Alt', '→'], t('Run it together with the one above')]]],
   [t('On a canvas'), [[['Ctrl', 'Enter'], t('Run the workflow')], [['←', '→'], t('Move the chosen cards, further with Shift')], [['Delete'], t('Take them off the canvas')], [['Ctrl', 'Z'], t('Undo, and with Shift redo')], [['Ctrl', 'A'], t('Choose all cards')], [['+', '−'], t('Zoom')], [['1'], t('Show everything')]]],
 ];
 export const shortcutList = () => h('div', { class: 'stack' }, SHORTCUTS().map(([title, rows]) => h('div', { key: title, class: 'stack tight' }, h('h3', {}, title), h('dl', { class: 'keys' }, rows.map(([keys, text]) => h('div', { key: text, class: 'row' }, h('dt', { style: 'width:130px' }, keys.map((key) => h('kbd', { key, class: 'badge', style: 'margin-right:4px' }, key))), h('dd', {}, text)))))));

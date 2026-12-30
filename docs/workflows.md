@@ -43,7 +43,9 @@ between them do not share anything.
 
 A test with several arrows runs when **all** of them agree, or when **one is enough**, as you
 choose. One whose condition was not met is shown as not run, and does not count as a failure.
-Tests run one at a time, from top to bottom where the arrows leave a choice.
+Tests run one at a time, from top to bottom where the arrows leave a choice. Turn on
+**Branches at the same time** beside the canvas and those that do not wait for each other run
+together, up to ten at once. Leave it off when they change the answers of the same mock.
 
 Each card can have **values** of its own, used instead of the variables of the test, and a
 **wait** before it begins. That way the same test can stand on the canvas twice, once for each
@@ -53,7 +55,7 @@ case.
 
 | Card | |
 | --- | --- |
-| Test | Its number in the order, its steps and what became of each |
+| Test | Its number in the order, its steps and what became of each. A bar beside some of them marks steps that run at the same time |
 | Webhook or mock | Its address, its routes and which response is active |
 | Server | Your app (`{{baseUrl}}`) or another address that the tests call |
 | Note | A text in one of six colors, for whoever reads this next |

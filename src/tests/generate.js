@@ -75,4 +75,18 @@ export const EXAMPLES = [
         { name: 'The shop says so', request: 'POST {{baseUrl}}/checkout', body: { amount: 4990 }, checks: [{ status: 402 }] },
       ] },
   },
+  {
+    // It needs no app: the mock is the shop. So it can be run, and changed, right away.
+    id: 'race', title: 'Test what happens at the same time', text: 'Two people buy the last item in the same moment. Only one may get it.', ready: true,
+    mock: { name: 'Shop with one item left', slug: 'last-item', method: 'POST', path: '/orders', mode: 'sequence', selection: { onEnd: 'stay' }, scenarios: [{ name: 'Sold', status: 201, body: { id: 'ord_{{uuid}}', customer: '{{request.body.customer}}' } }, { name: 'Sold out', status: 409, body: { error: 'sold_out' } }] },
+    test: { name: 'Only one gets the last item', suite: 'Checkout', description: 'The mock stands for your shop. Change the two addresses to those of your app.', variables: { shop: 'last-item' },
+      steps: [
+        { name: 'One item is left', mock: 'last-item', reset: true },
+        { name: 'Both buy at once', passes: 1, together: [
+          { name: 'Ana buys', request: 'POST {{sidegate}}/{{shop}}/orders', body: { customer: 'Ana' }, checks: [{ status: 201 }] },
+          { name: 'Bo buys', request: 'POST {{sidegate}}/{{shop}}/orders', body: { customer: 'Bo' }, checks: [{ status: 201 }] },
+        ] },
+        { name: 'Both orders came in', expect: 'last-item', method: 'POST', exactly: 2, watch: '200ms' },
+      ] },
+  },
 ];

@@ -103,7 +103,7 @@ export function addTestRoutes(r) {
       for (let n = 2; (found = ctx.store.getEndpointBySlug(slug)) && found.workspace_id !== workspaceId; n++) slug = `${example.mock.slug}-${n}`;
       if (!found) await callRoute(ctx, 'POST', '/endpoints', { body: { ...example.mock, slug, type: 'mock', workspaceId }, actor });
       test = JSON.parse(JSON.stringify(test).replaceAll(`"${example.mock.slug}"`, `"${slug}"`));
-      test.description = `Uses the mock “${example.mock.name}”. Point your app to ${localBase(ctx.config)}/${slug} instead of the real provider, then change the variable baseUrl to the address of your app.`;
+      if (!example.ready) test.description = `Uses the mock “${example.mock.name}”. Point your app to ${localBase(ctx.config)}/${slug} instead of the real provider, then change the variable baseUrl to the address of your app.`;
     }
     return create(ctx, workspaceId, checked(test), { rename: true, limits: limitsFor(actor) });
   });

@@ -214,11 +214,13 @@ Guide: [Realtime and GraphQL](https://github.com/ryan-mf-eloy/sidegate/blob/main
 A test calls your API, sends the webhooks a provider would send, watches what your app sends
 to the services it depends on, and compares all of it with what you expect.
 
-<a href="https://github.com/ryan-mf-eloy/sidegate/blob/main/docs/tests.md"><img src="https://raw.githubusercontent.com/ryan-mf-eloy/sidegate/main/docs/screenshots/test-editor.webp" alt="A test with its steps on the left and the request and checks of one of them"></a>
+<a href="https://github.com/ryan-mf-eloy/sidegate/blob/main/docs/tests.md"><img src="https://raw.githubusercontent.com/ryan-mf-eloy/sidegate/main/docs/screenshots/test-editor.webp" alt="A test with its steps as a picture, two of them side by side, and the request and checks of one of them"></a>
 
 - **Written by clicking:** run a step and click a value of the answer to check it, or to use it
   later. Captured requests become a test as well.
 - **Both ends:** expect that your app called a mock once, twice or not at all, and with what.
+- **At the same time:** drag one step beside another and both start together. Say how many may
+  pass, and a race for the last item is a test.
 - **What real tests need:** environments with secrets, rows of data, loops, retries, conditions,
   shared steps and a clean-up that always runs.
 - **Runs anywhere:** by hand, on a schedule, or in CI, with JUnit, HTML and JSON reports.

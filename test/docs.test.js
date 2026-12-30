@@ -107,6 +107,7 @@ test('the tests of the guide run as written, and its words are all of them', asy
   const sg = await startSidegate();
   const secret = 'whsec_guide_secret';
   const orders = new Map();
+  const sold = new Set();
   // The shop the guide speaks about.
   const shop = http.createServer(async (req, res) => {
     let body = '';
@@ -114,13 +115,15 @@ test('the tests of the guide run as written, and its words are all of them', asy
     const answer = (status, value) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(value)); };
     const [, at, id] = req.url.split('/');
     if (at === 'checkout') {
-      const { amount } = JSON.parse(body);
+      const { amount, item } = JSON.parse(body);
+      if (item) return answer(sold.has(item) ? 409 : sold.add(item) && 201, {});
       const paid = await fetch(`${sg.url}/payments/charges`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ amount }) });
       if (!paid.ok) return answer(402, { message: 'The card was declined' });
       const order = `ord_${orders.size + 1}`;
       orders.set(order, Date.now());
       return answer(201, { id: order, status: 'paid' });
     }
+    if (at === 'items') return answer(200, { id, left: 1 });
     if (at === 'orders') { if (req.method === 'DELETE') orders.delete(id); return answer(200, { state: Date.now() - orders.get(id) > 700 ? 'confirmed' : 'new' }); }
     const [, time, given] = /t=(\d+),v1=(\w+)/.exec(req.headers['stripe-signature'] || '') || [];
     return answer(given === createHmac('sha256', secret).update(`${time}.${body}`).digest('hex') ? 200 : 400, {});
@@ -130,7 +133,7 @@ test('the tests of the guide run as written, and its words are all of them', asy
   const [, yaml] = /```yaml\n([\s\S]*?)```/.exec(guide);
   assert.deepEqual((await sg.call('POST', '/config/apply', { body: { text: yaml, variables: { STRIPE_WEBHOOK_SECRET: secret } } })).problems, []);
   const run = await sg.runTests({ variables: { shop: `http://127.0.0.1:${shop.address().port}` } });
-  assert.deepEqual([run.passed, run.failed, orders.size], [4, 0, 0]);
+  assert.deepEqual([run.passed, run.failed, orders.size], [5, 0, 0]);
 
   const words = guide.slice(guide.indexOf('### All the words'), guide.indexOf('## Bring tests'));
   for (const word of [...STEP_TYPES, ...OPS.filter((op) => !['equals', 'not_equal'].includes(op)), 'copies', 'duplicates', 'shuffle', 'retries', 'badSignatures', 'onlyNew', 'followRedirects', 'multipart', 'cleanup', 'every']) assert.ok(new RegExp(`\`[^\`]*${word.replace(/[<>=]/g, '\\$&')}[^\`]*\``).test(words), word);
