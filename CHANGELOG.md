@@ -19,7 +19,14 @@ All notable changes are listed here. The format follows
   write JUnit, HTML or JSON. Tests and environments are part of `sidegate.yaml`.
 - Tests on a schedule, `test` and `runTests` in the library, and seven tools for agents.
 
+- Every endpoint shows what happens to a call, in order, and each part leads to where it is
+  changed. New endpoints show it while the form is filled in.
+- **How it works**: a page with what Sidegate does, the words used in it and the shortcuts.
+
 ### Changed
+- Screens with nothing in them yet say what they are for and what to do first. The menu keeps
+  its labels on laptops, public access is a list of steps, and the parts of a mock route are in
+  the order a call goes through them.
 - Every selector is the program's own component instead of the browser's: lists,
   suggestions while typing, tick boxes and number fields look and behave the same
   everywhere, with keyboard and screen reader support.

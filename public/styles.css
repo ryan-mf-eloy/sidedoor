@@ -258,6 +258,7 @@ a.flow-stop:hover, button.flow-stop:hover { background: var(--surface-2); border
 .off .flow-title { font-weight: 500; color: var(--text-2); } a.flow-stop .flow-text:not(.on), button.flow-stop .flow-text:not(.on) { text-decoration: underline; text-underline-offset: 2px; }
 @container (max-width: 640px) { .flow { flex-direction: column; gap: 22px; } .flow > * + *::before { left: 27px; top: -13px; transform: translateY(-50%) rotate(135deg); } .flow-stop { flex-direction: row; align-items: center; } }
 .plain .flow-stop { border: 0; padding: 0; background: transparent; align-items: center; } .plain .flow-title { font-weight: 400; } .plain .flow { gap: 22px; } .plain .flow > * + *::before { left: -15px; top: 16px; }
+@container (max-width: 480px) { .flow[role='tablist'] { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; } .flow[role='tablist'] > * + *::before { display: none; } .flow[role='tablist'] .flow-stop { padding: 9px; gap: 9px; } .flow[role='tablist'] .flow-icon { width: 26px; height: 26px; } }
 @container (max-width: 640px) { .plain .flow { gap: 14px; } .plain .flow > * + *::before { left: 12px; top: -7px; } }
 .ways { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr)); gap: var(--sp-4); } .way { display: flex; flex-direction: column; } .way-action { margin-top: auto; padding-top: var(--sp-2); } .way > .row.top { align-items: flex-start; }
 .way-empty { padding: 28px; gap: 24px; } .way-empty p { max-width: 70ch; margin-top: 4px; } .way-empty .flow-box { max-width: 760px; }

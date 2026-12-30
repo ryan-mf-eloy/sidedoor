@@ -25,8 +25,9 @@ routes below it. Point your app there instead of at the real API.
    curl http://localhost:4601/my-api/orders/42
    ```
 
-3. Add routes, responses and rules under **Routes and answers**. What was received, and what was
-   answered, is under **Traffic**.
+3. Add routes, responses and rules under **Routes and answers**. Each route shows the way of
+   a call: its address, the rules, the response, and what is sent afterwards. What was
+   received, and what was answered, is under **Traffic**.
 
 Another method on a known path answers `405`, an unknown path `404`. While a mock has a
 single route, the bare address answers too.
@@ -46,8 +47,9 @@ The import leaves out the second and tells you. The Pix API of the Central Bank
 is such a case: `GET /cobv/{pixUrlAccessToken}` and `GET /cobv/{txid}` belong to
 different servers there, so 55 of its 57 operations are imported.
 
-**Record a real API.** Give the mock the address of the real one and choose
-*record*: requests pass through and each answer is kept, one per path and query.
+**Record a real API.** Under **Any other call**, below the routes, give the mock the address
+of the real one and choose *record*: requests pass through and each answer is kept, one per
+path and query.
 Turn it off and the recordings answer alone. With *fallback*, only what the mock
 does not know goes out. Bodies of a POST are not told apart.
 
