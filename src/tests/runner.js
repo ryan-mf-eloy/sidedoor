@@ -80,6 +80,8 @@ function saveValues(step, outcome, run, strict) {
     }
     if (value === undefined) { if (strict) throw new StepError(`Nothing to save as "${item.name}": ${nameOf(item)}${item.match ? ' has no match' : ' is missing'}`); continue; }
     if (isCredentialName(item.path || '')) run.secrets.add(value);
+    // Too long for a number, so it is kept as text, but sent as it came.
+    if (typeof value === 'string' && /^-?\d{16,}$/.test(value) && new RegExp(`(?<!["\\d.])${value}(?!["\\d.])`).test(outcome.subject && outcome.subject.text || '')) run.variables.numbers.add(value);
     run.variables.set(item.name, value);
     saved[item.name] = value;
   }

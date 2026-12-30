@@ -92,9 +92,17 @@ export function addTestRoutes(r) {
     const example = EXAMPLES.find((item) => item.id === params.id);
     if (!example) throw new ApiError(404, 'Example not found');
     const workspaceId = workspaceOf(ctx, body.workspaceId);
-    // The mock it speaks about comes along, unless there is one.
-    if (example.mock && !ctx.store.getEndpointBySlug(example.mock.slug)) await callRoute(ctx, 'POST', '/endpoints', { body: { ...example.mock, type: 'mock', workspaceId }, actor });
-    return create(ctx, workspaceId, checked(example.test), { rename: true, limits: limitsFor(actor) });
+    let { test } = example;
+    // The mock it speaks about comes along, unless there is one. Slugs are unique in
+    // all workspaces, so in the next one it has another.
+    if (example.mock) {
+      let { slug } = example.mock;
+      let found;
+      for (let n = 2; (found = ctx.store.getEndpointBySlug(slug)) && found.workspace_id !== workspaceId; n++) slug = `${example.mock.slug}-${n}`;
+      if (!found) await callRoute(ctx, 'POST', '/endpoints', { body: { ...example.mock, slug, type: 'mock', workspaceId }, actor });
+      test = JSON.parse(JSON.stringify(test).replaceAll(`"${example.mock.slug}"`, `"${slug}"`));
+    }
+    return create(ctx, workspaceId, checked(test), { rename: true, limits: limitsFor(actor) });
   });
   r.post('/tests/from-requests', ({ ctx, body, actor }) => {
     if (!body.requestIds.length) throw new ApiError(400, 'Choose at least one request', { requestIds: 'Required' });

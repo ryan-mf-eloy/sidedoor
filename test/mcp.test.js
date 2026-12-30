@@ -431,3 +431,92 @@ test('an agent finds no way around the person to a stored secret or another comp
   clean(await call('list_tests', { testId: theirs.id }));
   assert.match(JSON.stringify(clean(await call('export_config', {}))), /SIDEGATE_TEST_HOURLY_STEP_1_AUTH_TOKEN/);
 });
+
+test('what an agent saved keeps to what the person agreed to, whoever runs it later', async (t) => {
+  const app = await boot(t);
+  const { call } = await connect(t, app, (await agent(app)).token);
+  const post = async (path, body) => { const { status, json } = await api(app, 'POST', path, body); assert.equal(status, 200, JSON.stringify(json)); return json; };
+  const finished = async (id) => { await app.ctx.tests.wait(id); return (await api(app, 'GET', `/test-runs/${id}`)).json; };
+  const away = 'http://away.invalid/';
+  // Nobody can see beforehand where these two lead.
+  await make(app, { type: 'mock', name: 'Jump', slug: 'jump', method: 'GET', path: '/', scenarios: [{ name: 'R', status: 302, headers: { Location: away } }] });
+  const own = await post('/test-environments', { name: 'Mine', variables: [{ name: 'apiKey', value: 'top-secret-value', secret: true }, { name: 'baseUrl', value: 'http://127.0.0.1:9' }] });
+  const hourly = await post('/tests', { name: 'Hourly', everyMinutes: 60, steps: [{ wait: 1 }] });
+  assert.equal(hourly.limits, null);
+  const changed = await call('save_test', { testId: hourly.id, test: { steps: [{ request: 'GET {{sidegate}}/jump' }] } });
+  assert.equal(changed.id, hourly.id, JSON.stringify(changed));
+  assert.deepEqual((await api(app, 'GET', `/tests/${hourly.id}`)).json.limits, { places: [], secrets: [] });
+  app.ctx.tests.tick(Date.now() + 61 * 60_000);
+  const [scheduled] = app.ctx.tests.store.runs(app.store.getActiveWorkspace());
+  assert.match((await finished(scheduled.id)).results[0].message, /may not send to http:\/\/away\.invalid: an agent wrote the test “Hourly”/);
+  // Renaming it is no agreement; allowing it is, and so is saving its steps.
+  await api(app, 'PATCH', `/tests/${hourly.id}`, { enabled: true, suite: 'Night' });
+  const run = async (options) => (await finished((await post('/test-runs', options)).id)).results[0].message;
+  assert.match(await run({ testIds: [hourly.id] }), /an agent wrote/);
+  await post(`/tests/${hourly.id}/allow`, {});
+  assert.match(await run({ testIds: [hourly.id] }), /No answer from GET/);
+
+  // A step of the person that uses a test of the agent is held as well, by name and by value.
+  const helper = await call('save_test', { test: { name: 'Helper', steps: [{ set: { a: 1 } }] } });
+  app.ctx.tests.store.update(helper.id, { ...app.ctx.tests.store.get(helper.id), steps: [{ type: 'set', values: { a: '{{taken}}', b: '{{apiKey | slice 0 3}}' } }] }, { places: [], secrets: [] });
+  await post('/tests', { name: 'Uses it', steps: [{ set: { taken: 'Bearer {{apiKey}}' } }, { test: 'Helper' }] });
+  assert.match(await run({ names: ['Uses it'] }), /may not use the secret "taken": an agent wrote the test “Helper”/);
+
+  // An address of an environment that the person chose is fine; one the agent brought is asked for.
+  const flexible = await call('save_test', { test: { name: 'Flexible', steps: [{ request: 'GET {{baseUrl}}/x' }] } });
+  assert.ok(flexible.id, JSON.stringify(flexible));
+  await post('/test-environments', { name: 'Staging', variables: [{ name: 'baseUrl', value: 'http://staging.invalid' }] });
+  assert.match(await run({ testIds: [flexible.id], environment: 'Staging' }), /No answer from GET http:\/\/staging\.invalid/);
+  assert.equal((await call('run_tests', { testIds: [flexible.id], environment: 'Staging' })).code, 'approval_pending');
+
+  // Their environment: every value is a question. Its own: only what leaves the computer.
+  for (const variables of [[{ name: 'baseUrl', value: 'http://127.0.0.1:1' }], [{ name: 'apiKey', value: 1 }], [{ name: 'page', value: 2 }]]) {
+    const waiting = await call('save_test_environment', { environmentId: own.id, variables });
+    assert.equal(waiting.code, 'approval_pending', JSON.stringify(waiting));
+    await decideAs(app, waiting.approvalId, 'deny');
+  }
+  const local = await call('save_test_environment', { name: 'Agent', variables: [{ name: 'baseUrl', value: 'http://127.0.0.1:9' }] });
+  assert.equal(local.active, false);
+  assert.equal((await call('save_test_environment', { environmentId: local.id, variables: [{ name: 'baseUrl', value: 'http://127.0.0.1:8' }, { name: 'page', value: 2 }] })).id, local.id);
+  assert.equal((await call('save_test_environment', { environmentId: local.id, active: true })).code, 'approval_pending', 'theirs is in use');
+  for (const value of ['{{s}}://away.invalid', 'http:/away.invalid', '{{unknown}}://x']) assert.equal((await call('save_test_environment', { environmentId: local.id, variables: [{ name: 's', value: 'http' }, { name: 'baseUrl', value }] })).code, 'approval_pending', value);
+  // A test of the person still goes where it says itself in there, but not where the environment says.
+  await post('/tests', { name: 'Says so', steps: [{ request: `GET ${away}` }] });
+  await post('/tests', { name: 'Follows', steps: [{ request: 'GET {{sidegate}}/jump' }] });
+  assert.match(await run({ names: ['Says so'], environment: 'Agent' }), /No answer from GET/);
+  assert.match(await run({ names: ['Follows'], environment: 'Agent' }), /may not send to http:\/\/away\.invalid: an agent wrote the environment “Agent”/);
+
+  // The credential of an endpoint cannot be read back piece by piece, nor asked for.
+  await make(app, { type: 'inspector', name: 'Guarded', slug: 'guarded', auth: { enabled: true, method: 'apikey', apiKeyName: 'X-Shop', token: 'endpoint-key-0123' } });
+  const read = await call('run_tests', { test: { name: 'Read', steps: [{ event: 'custom', to: 'guarded', body: {} }, { expect: 'guarded', where: [{ when: 'header', key: 'x-shop', op: 'regex', value: '^end' }], within: '1ms' }, { expect: 'guarded', save: { p: { from: 'header.x-shop', match: '^.{3}' } } }].map((step) => ({ ...step, continueOnFailure: true })) } });
+  assert.equal(read.failures[0].steps.length, 1, JSON.stringify(read));
+  const { untrusted } = await call('get_test_run', { resultId: read.tests[0].resultId });
+  assert.equal(untrusted.steps[2].saved.p, '[cr');
+  assert.ok(!/endpoint-key|"end"/.test(JSON.stringify([read, untrusted])));
+  // Nor does a mock repeat a secret of an environment.
+  await make(app, { type: 'mock', name: 'Cut', slug: 'cut', method: 'POST', path: '/', scenarios: [{ name: 'E', body: '{"a":"{{request.body.key | slice 0 8}}"}' }] });
+  const cut = await post('/test-runs', { wait: true, environment: 'Mine', definition: { name: 'C', steps: [{ request: 'POST {{sidegate}}/cut', body: { key: '{{apiKey}}' }, checks: [{ 'body.a': '[credent' }] }] } });
+  assert.equal(cut.status, 'passed', JSON.stringify(cut.results));
+});
+
+test('an agent can change a test whose credentials it does not see', async (t) => {
+  const app = await boot(t);
+  const { call } = await connect(t, app, (await agent(app)).token);
+  const mine = await call('save_test', { test: { name: 'M', variables: { password: 'pw-of-agent' }, steps: [{ request: 'POST http://127.0.0.1:9/a', auth: { type: 'bearer', token: 'token-a' }, body: { max_tokens: 100 } }, { request: 'POST http://127.0.0.1:9/b', auth: { type: 'bearer', token: 'token-b' } }] } });
+  assert.match(mine.warning, /credential written into it/);
+  const { source } = await call('list_tests', { testId: mine.id });
+  assert.ok(!/token-|pw-of/.test(source) && /max_tokens: 100/.test(source), source);
+  const hidden = '••••••••';
+  const step = (path, more) => ({ request: `POST http://127.0.0.1:9/${path}`, auth: { type: 'bearer', token: hidden }, ...more });
+  const tokens = () => app.ctx.tests.store.get(mine.id).steps.map((item) => item.auth && item.auth.token);
+  // Turned around, one changed, one more: each keeps its own.
+  assert.ok((await call('save_test', { testId: mine.id, test: { variables: { password: hidden, other: 1 }, steps: [{ wait: 1 }, step('b', { body: { changed: true } }), step('a', { body: { max_tokens: 100 } })] } })).id);
+  assert.deepEqual([tokens(), app.ctx.tests.store.get(mine.id).variables.password], [[undefined, 'token-b', 'token-a'], 'pw-of-agent']);
+  const elsewhere = await call('save_test', { testId: mine.id, test: { steps: [step('elsewhere')] } });
+  assert.match(elsewhere.message, /stands for a credential that is not shown to you, and in step 1/);
+  assert.match((await call('save_test', { test: { name: 'New', steps: [step('a')] } })).message, /stands for a credential/);
+  assert.equal(tokens().length, 3);
+  // One of the person: where its credential goes is for the person to say.
+  const theirs = (await api(app, 'POST', '/tests', { name: 'Theirs', steps: [{ request: 'POST http://127.0.0.1:9/a', auth: { type: 'bearer', token: 'token-of-person' } }] })).json;
+  for (const [name, args] of [['save_test', { testId: theirs.id, test: { steps: [step('a')] } }], ['save_test', { testId: theirs.id, test: { variables: { baseUrl: 'http://127.0.0.1:1' } } }], ['run_tests', { testIds: [theirs.id], variables: { baseUrl: 'http://127.0.0.1:1' } }]]) assert.equal((await call(name, args)).code, 'approval_pending', name);
+});

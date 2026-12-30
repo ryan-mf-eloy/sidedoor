@@ -227,8 +227,8 @@ function savedOutlook({ workspaceId, testId, test, checkOnly, fromRequestIds }, 
   // What was hidden comes back as dots: they stand for what is stored.
   const short = shortTest(definition);
   if (JSON.stringify(short).includes(MASK)) {
-    const { value, lost } = old ? fillGaps(short, shortTest(old), MASK) : { value: null, lost: ['it'] };
-    if (lost.length) throw new ApiError(400, `${MASK} stands for a credential that is not shown to you, and in ${lost.slice(0, 5).join(', ')} nothing stored fits it. Leave that step as it was, or use a variable such as {{token}}`, { test: 'Has a hidden value' });
+    const { value, lost } = old ? fillGaps(short, shortTest(old), new RegExp(MASK)) : { value: null, lost: [{ where: 'a new test' }] };
+    if (lost.length) throw new ApiError(400, `${MASK} stands for a credential that is not shown to you, and in ${lost.slice(0, 5).map((item) => item.where).join(', ')} nothing stored fits it. Leave that step as it was, or use a variable such as {{token}}`, { test: 'Has a hidden value' });
     definition = checked(value);
   }
   const workspace = old ? old.workspaceId : api.workspace(workspaceId);

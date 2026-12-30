@@ -12,7 +12,7 @@ import { coverFor } from '../ingest/shown.js';
 import { history, matchesRequest, mismatch } from '../lib/verify.js';
 import { difference } from './checks.js';
 import { StepError } from './errors.js';
-import { parseJson, prepare, send, shownRequest, shownResponse, subjectOf } from './http.js';
+import { asNumbers, parseJson, prepare, send, shownRequest, shownResponse, subjectOf } from './http.js';
 import { looksJson, shownBody, shownHeaders } from './variables.js';
 
 export const pause = (ms, signal) => new Promise((resolve, reject) => {
@@ -121,7 +121,7 @@ async function event(step, run) {
   const parsed = parseJson(sent.body);
   return {
     request: shown, response: { status: sent.status, headers: shownHeaders(sent.headers), ...shownBody(sent.body, run.secrets.clean), timeMs: sent.durationMs }, requestIds: sent.requestId ? [sent.requestId] : [],
-    subject: { status: sent.status, headers: sent.headers, text: sent.body || '', body: parsed !== undefined ? parsed : sent.body, time: sent.durationMs, result: { sent: tryParse(sent.sentBody).value ?? sent.sentBody, signed: sent.signed, outcome: sent.outcome, signature: sent.signature } },
+    subject: { status: sent.status, headers: sent.headers, text: sent.body || '', body: parsed !== undefined ? parsed : sent.body, ...asNumbers(sent.body), time: sent.durationMs, result: { sent: tryParse(sent.sentBody).value ?? sent.sentBody, signed: sent.signed, outcome: sent.outcome, signature: sent.signature } },
   };
 }
 
@@ -179,7 +179,7 @@ async function expect(step, run) {
   return {
     label: `${ep.name} received ${wanted}`, summary: { received: found.length, wanted, others: rows.length - found.length }, near, requestIds: found.slice(-20).map((row) => row.id), endpointId: ep.id,
     ...(last ? { request: { method: last.method, url: last.path, headers: shownHeaders(last.headers), ...shownBody(last.body, run.secrets.clean) } } : {}),
-    subject: { count: found.length, ...(last ? { method: last.method, path: last.path, query: last.query, headers: last.headers, text: last.body || '', body: body !== undefined ? body : last.body, status: last.status } : {}) },
+    subject: { count: found.length, ...(last ? { method: last.method, path: last.path, query: last.query, headers: last.headers, text: last.body || '', body: body !== undefined ? body : last.body, ...asNumbers(last.body), status: last.status } : {}) },
     checks: [{ label: `Received ${wanted}`, passed, actual: found.length, expected: wanted, ...(passed ? {} : { message: `${ep.name} received ${found.length === 0 ? 'none' : found.length}${rows.length > found.length ? ` that match, and ${plural(rows.length - found.length)} that do not` : ''}${found.length < atLeast ? ` in ${withinMs} ms` : ''}` }) }],
   };
 }

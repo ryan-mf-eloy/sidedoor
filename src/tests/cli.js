@@ -19,7 +19,7 @@ function startProgram(command) {
   const keep = (data) => { output = (output + data).slice(-20_000); };
   child.stdout.on('data', keep);
   child.stderr.on('data', keep);
-  const program = { output: () => output, ended: null, stop: async () => {
+  const program = { output: () => output, ended: null, kill: () => { try { if (process.platform === 'win32') spawnSync('taskkill', ['/pid', String(child.pid), '/t', '/f']); else process.kill(-child.pid, 'SIGKILL'); } catch { /* already gone */ } }, stop: async () => {
     if (process.platform === 'win32') { if (program.ended === null) spawnSync('taskkill', ['/pid', String(child.pid), '/t', '/f']); return; }
     // The shell may be gone while what it started goes on: the whole group is asked.
     const signal = (name) => { try { process.kill(-child.pid, name); return true; } catch { return false; } };
@@ -59,10 +59,13 @@ export async function testCommand(names, values, { print }) {
     }
     await stop();
   };
-  const interrupted = () => { if (stopping) process.exit(130); stopping = true; process.stderr.write('Stopping, and cleaning up. Again to leave at once.\n'); halt().finally(() => process.exit(130)); };
+  const interrupted = () => { if (stopping) { if (program) program.kill(); process.exit(130); } stopping = true; process.stderr.write('Stopping, and cleaning up. Again to leave at once.\n'); halt().finally(() => process.exit(130)); };
   for (const name of SIGNALS) process.on(name, interrupted);
+  // A terminal that was closed cannot be written to, which is no reason to leave things running.
+  for (const stream of [process.stdout, process.stderr]) stream.on('error', () => {});
   try {
     let file = values.file;
+    if (file && values.port) throw new Problem('Use --file or --port, not both: the tests of a file run in an app of their own');
     let base = file ? null : await findApp({ autostart: false, ...(values.port ? { url: `http://127.0.0.1:${values.port}` } : {}) });
     if (!base && !file && values.port) throw new Problem(`No Sidegate answers at port ${values.port}`);
     if (!base && !file) file = FILES.find((name) => existsSync(name));

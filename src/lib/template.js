@@ -189,6 +189,7 @@ export function render(template, context, { json = false, strict = false, open =
     if (quoted) return JSON.stringify(asText(value)).slice(1, -1);
     // Written without quotes, a number from the address is meant as a number.
     if (typeof value === 'string' && /^\s*(params|request\.(query|params|headers))\.[\w-]+\s*$/.test(expression) && /^-?(0|[1-9]\d{0,14})(\.\d+)?$/.test(value)) return value;
+    if (typeof value === 'string' && context.isNumber && context.isNumber(value)) return value;
     return value === undefined ? 'null' : JSON.stringify(value);
   });
   // Compact JSON ends nested objects with the same braces.

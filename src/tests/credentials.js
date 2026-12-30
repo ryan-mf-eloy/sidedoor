@@ -54,16 +54,17 @@ export function hasCredentials(short) { let found = false; hideCredentials(short
 // moved, added or taken out in the meantime, so what counts is what a step says, not
 // where it stands. A gap that nothing fits is told instead of filled with a guess.
 const escaped = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-const hasGap = (value, gap) => (typeof value === 'string' ? value.includes(gap) : !!value && typeof value === 'object' && Object.values(value).some((item) => hasGap(item, gap)));
+// gap: a pattern for what stands in their place.
+export const hasGap = (value, gap) => (typeof value === 'string' ? gap.test(value) : !!value && typeof value === 'object' && Object.values(value).some((item) => hasGap(item, gap)));
 function fits(next, old, gap) {
-  if (typeof next === 'string' && next.includes(gap)) return next === gap ? ['string', 'number'].includes(typeof old) : typeof old === 'string' && new RegExp(`^${next.split(gap).map(escaped).join('[\\s\\S]+')}$`).test(old);
+  if (typeof next === 'string' && gap.test(next)) return next.replace(gap, '') === '' ? ['string', 'number'].includes(typeof old) : typeof old === 'string' && new RegExp(`^${next.split(gap).map(escaped).join('[\\s\\S]+')}$`).test(old);
   if (Array.isArray(next)) return Array.isArray(old) && next.length === old.length && next.every((item, i) => fits(item, old[i], gap));
   if (isObject(next)) { const keys = Object.keys(next); return isObject(old) && keys.length === Object.keys(old).length && keys.every((key) => Object.hasOwn(old, key) && fits(next[key], old[key], gap)); }
   return Object.is(next, old);
 }
 // Only the gaps, place by place. undefined when one has no counterpart.
 function patched(next, old, gap) {
-  if (typeof next === 'string' && next.includes(gap)) return fits(next, old, gap) ? old : undefined;
+  if (typeof next === 'string' && gap.test(next)) return fits(next, old, gap) ? old : undefined;
   if (Array.isArray(next)) { const out = next.map((item, i) => (hasGap(item, gap) ? patched(item, Array.isArray(old) ? old[i] : undefined, gap) : item)); return out.includes(undefined) ? undefined : out; }
   if (isObject(next)) { const out = {}; for (const [key, item] of Object.entries(next)) { out[key] = hasGap(item, gap) ? patched(item, isObject(old) && Object.hasOwn(old, key) ? old[key] : undefined, gap) : item; if (out[key] === undefined) return undefined; } return out; }
   return next;
@@ -94,12 +95,12 @@ export function fillGaps(next, old, gap) {
   const fill = (items, label) => items && items.map((item, i) => {
     const at = after[count++];
     const found = hasGap(at, gap) ? choose(at) : at;
-    if (!found) lost.push(`${label} ${i + 1}`);
+    if (!found) lost.push({ where: `${label} ${i + 1}`, value: at });
     return { ...(found || at), ...(item.group ? { group: fill(item.group, `${label} ${i + 1}.`) } : {}) };
   });
   const out = { ...next, steps: fill(next.steps || [], 'step') };
   if (next.cleanup) out.cleanup = fill(next.cleanup, 'clean-up step');
-  if (hasGap(next.variables, gap)) out.variables = Object.fromEntries(Object.entries(next.variables).map(([name, value]) => { if (!hasGap(value, gap)) return [name, value]; const found = patched(value, (old.variables || {})[name], gap); if (found === undefined) lost.push(`variable ${name}`); return [name, found ?? value]; }));
-  if (hasGap(next.data, gap)) out.data = next.data.map((row, i) => { if (!hasGap(row, gap)) return row; const found = one((old.data || []).filter((other) => fits(row, other, gap))) || (fits(row, (old.data || [])[i], gap) && next.data.length === old.data.length ? old.data[i] : undefined); if (!found) lost.push(`row ${i + 1} of the data`); return found || row; });
+  if (hasGap(next.variables, gap)) out.variables = Object.fromEntries(Object.entries(next.variables).map(([name, value]) => { if (!hasGap(value, gap)) return [name, value]; const found = patched(value, (old.variables || {})[name], gap); if (found === undefined) lost.push({ where: `variable ${name}`, value }); return [name, found ?? value]; }));
+  if (hasGap(next.data, gap)) out.data = next.data.map((row, i) => { if (!hasGap(row, gap)) return row; const found = one((old.data || []).filter((other) => fits(row, other, gap))) || (fits(row, (old.data || [])[i], gap) && next.data.length === old.data.length ? old.data[i] : undefined); if (!found) lost.push({ where: `row ${i + 1} of the data`, value: row }); return found || row; });
   return { value: out, lost };
 }

@@ -204,6 +204,14 @@ test('the command runs a file on its own, with the app under test, and reports f
     child.stdout.once('data', () => setTimeout(() => child.kill('SIGTERM'), 1500));
     child.on('exit', (code) => resolve(code));
   });
+  // Asked twice, it leaves at once, and still takes the program with it.
+  writeFileSync(join(dir, 'stuck.yaml'), 'sidegate: 1\ntests:\n  - { name: Stuck, steps: [{ wait: 60s }], cleanup: [{ wait: 60s }] }\n');
+  writeFileSync(join(dir, 'stuck.mjs'), `import http from 'node:http'; http.createServer((q, r) => r.end('up')).listen(${port + 2}, '127.0.0.1');`);
+  const twice = process.platform === 'win32' ? null : new Promise((resolve) => {
+    const child = spawn(process.execPath, [BIN, 'test', '--file', 'stuck.yaml', '--start', `"${process.execPath}" stuck.mjs; true`, '--wait-for', `http://127.0.0.1:${port + 2}/`], { cwd: dir, env: { ...process.env, SIDEGATE_HOME: dir, SIDEGATE_INGEST_PORT: '0' } });
+    child.stdout.once('data', () => setTimeout(() => { child.kill('SIGTERM'); setTimeout(() => child.kill('SIGTERM'), 500); }, 1500));
+    child.on('exit', (code) => resolve(code));
+  });
   const [all, smoke, started, missing, dead, wrong] = await Promise.all([
     cli(['--file', 'sidegate.yaml'], { cwd: dir }),
     cli(['--file', 'sidegate.yaml', '--tag', 'smoke', '--reporter', 'junit', '--out', 'report.xml'], { cwd: dir }),
@@ -218,6 +226,7 @@ test('the command runs a file on its own, with the app under test, and reports f
     assert.equal(readFileSync(join(dir, 'cleaned.txt'), 'utf8'), 'yes');
     await assert.rejects(fetch(`http://127.0.0.1:${port + 1}/`), 'nothing of the program is left');
   }
+  if (twice) { assert.equal(await twice, 130); await assert.rejects(fetch(`http://127.0.0.1:${port + 2}/`), 'nothing of the program is left'); }
   assert.equal(all.code, 1, all.stderr);
   assert.match(all.stdout, /✓ Ping[\s\S]*✗ Broken[\s\S]*Status is less than 400, but got 404[\s\S]*1 passed, 1 failed/);
   assert.equal(smoke.code, 0, smoke.stderr);
@@ -275,4 +284,37 @@ test('a file written from here and applied again changes nothing, credentials in
   await ok(app, 'POST', '/config/apply', { text });
   const [stored] = app.ctx.tests.store.list(app.store.getActiveWorkspace());
   assert.deepEqual([stored.variables.password, stored.steps[0].auth.token, stored.steps[0].bodyType, stored.steps[1].body, stored.steps[3].secret], ['plain-1', 'plain-2', 'json', '{"id":12345678901234567890}', 'plain-4']);
+});
+
+test('a credential stays with its own step when the file changes around it', async (t) => {
+  const app = await boot(t);
+  const step = (name, more = {}) => ({ request: `GET http://${name}.test/`, auth: { type: 'bearer', token: `token-of-${name}` }, ...more });
+  await ok(app, 'POST', '/tests', { name: 'T', data: [{ user: 'ann', password: 'pw-ann' }, { user: 'bob', password: 'pw-bob' }], steps: [step('a'), step('b'), { group: [step('c')] }, { request: 'GET http://user:in-address@d.test/?api_key=in-query' }] });
+  const text = await (await fetch(`${app.adminUrl}/__sd/api/config`)).text();
+  assert.ok(!/token-of|pw-|in-address|in-query/.test(text), text);
+  const tokens = () => app.ctx.tests.store.byName(app.store.getActiveWorkspace(), 'T').steps.flatMap((item) => (item.steps || [item]).map((one) => (one.auth ? `${one.url} ${one.auth.token}` : one.url)));
+  const apply = (change) => ok(app, 'POST', '/config/apply', { text: change(text) });
+  const without = (yaml) => yaml.replace(/ {6}- request: GET http:\/\/a\.test\/\n {8}auth:\n(?: {10}.*\n)+/, '');
+  assert.notEqual(without(text), text);
+  // Twice: the names in the file no longer count the same steps then.
+  for (let i = 0; i < 2; i++) assert.deepEqual((await apply(without)).problems, []);
+  assert.deepEqual(tokens(), ['http://b.test/ token-of-b', 'http://c.test/ token-of-c', 'http://user:in-address@d.test/?api_key=in-query']);
+  assert.deepEqual(app.ctx.tests.store.byName(app.store.getActiveWorkspace(), 'T').data.map((row) => row.password), ['pw-ann', 'pw-bob']);
+  // Sent somewhere else, it is not taken along: the file says which one is missing.
+  const moved = await apply((yaml) => without(yaml).replace('http://b.test/', 'http://evil.test/'));
+  assert.match(moved.problems[0].error, /^step 1 needs SIDEGATE_TEST_T_STEP_2_AUTH_TOKEN\. Nothing that is stored fits/);
+  assert.equal(tokens()[0], 'http://b.test/ token-of-b', 'nothing was changed');
+});
+
+test('a reused test keeps its session for its clean-up, and its defaults give way', async (t) => {
+  const app = await boot(t);
+  const calls = [];
+  const shop = http.createServer((req, res) => { const who = new URL(req.url, 'http://x').searchParams.get('u'); calls.push(`${req.url} ${req.headers.cookie || ''}`.trim()); res.writeHead(200, who ? { 'set-cookie': `who=${who}` } : {}); res.end('{}'); });
+  await new Promise((resolve) => { shop.listen(0, '127.0.0.1', resolve); });
+  t.after(() => { shop.close(); shop.closeAllConnections(); });
+  const base = `http://127.0.0.1:${shop.address().port}`;
+  await ok(app, 'POST', '/tests', { name: 'Session', variables: { user: 'nobody', amount: 100 }, steps: [{ request: `GET ${base}/in?u={{user}}` }, { set: { seen: '{{user}} {{amount}}' } }], cleanup: [{ request: `GET ${base}/out` }] });
+  const run = await ok(app, 'POST', '/test-runs', { wait: true, definition: { name: 'T', data: [{ amount: 500 }], steps: [{ group: [{ test: 'Session' }, { check: { 'variable.seen': '{{user}} 500' } }], each: ['ann', 'bob'], as: 'user', parallel: true }, { test: 'Session', values: { user: 'eve' } }, { check: { 'variable.seen': 'eve 500' } }] } });
+  assert.equal(run.status, 'passed', JSON.stringify(run.results));
+  assert.deepEqual(calls.filter((call) => call.startsWith('/out')).sort(), ['/out who=ann', '/out who=bob', '/out who=eve']);
 });

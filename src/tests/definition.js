@@ -164,9 +164,17 @@ function checkStep(step, at, problems, depth) {
   return value;
 }
 
+// Looked at level by level, because what is too deep cannot be walked through.
+function tooDeep(input) {
+  let level = [input];
+  for (let depth = 0; level.length; depth++) { if (depth > 200) return true; const next = []; for (const item of level) for (const value of Object.values(item)) if (value && typeof value === 'object') next.push(value); level = next; }
+  return false;
+}
+
 // → { value, problems } where problems is null, or { 'steps.0.url': 'Required' }
 export function normalize(input) {
   if (!isObject(input)) return { value: null, problems: { test: 'Must be an object' } };
+  if (tooDeep(input)) return { value: null, problems: { test: 'Is nested too deeply' } };
   const source = { ...input };
   if (typeof source.tags === 'string') source.tags = source.tags.split(/[,\s]+/).filter(Boolean);
   if ('timeout' in source) { source.timeoutMs = duration(source.timeout); delete source.timeout; }
@@ -213,7 +221,7 @@ export function shortStep(step) {
     if (body && (bodyType === 'json' || bodyType === 'text') && kindOf(out.body) !== bodyType) out.bodyType = bodyType;
   } else if (type === 'event') {
     const { provider, event, body, signedAgoMs, ...others } = rest;
-    Object.assign(out, { event: provider ? [provider, event].filter(Boolean).join(' ') : 'custom' }, without(others, { sign: true, copies: 1, duplicates: 0, shuffle: false, concurrency: 1, retries: 0, badSignatures: 0 }));
+    Object.assign(out, { event: [provider || 'custom', event].filter(Boolean).join(' ') }, without(others, { sign: true, copies: 1, duplicates: 0, shuffle: false, concurrency: 1, retries: 0, badSignatures: 0 }));
     if (body) out.body = fromJson(body);
     if (signedAgoMs) out.signedAgo = spelled(signedAgoMs);
   } else if (type === 'expect') {
@@ -228,7 +236,7 @@ export function shortStep(step) {
   } else if (type === 'wait') out.wait = spelled(rest.ms);
   else if (type === 'set') out.set = rest.values;
   else if (type === 'check') out.check = shortChecks(checked);
-  else if (type === 'websocket') Object.assign(out, { websocket: rest.url }, without({ headers: rest.headers, messages: (rest.messages || []).map(({ send, expect, withinMs }) => without({ send: send && fromJson(send), expect: expect && fromJson(expect), within: withinMs && withinMs !== 5000 ? spelled(withinMs) : undefined }, {})) }, {}));
+  else if (type === 'websocket') Object.assign(out, { websocket: rest.url }, without({ headers: rest.headers, messages: (rest.messages || []).map(({ send, expect, withinMs }) => without({ send: send && fromJson(send), expect: expect && fromJson(expect), within: withinMs != null && withinMs !== 5000 ? spelled(withinMs) : undefined }, {})) }, {}));
   else if (type === 'test') Object.assign(out, { test: rest.test }, without({ values: rest.values }, {}));
   else if (type === 'group') { const { steps, ...others } = rest; Object.assign(out, { group: steps.map(shortStep) }, without(others, { parallel: false, times: 1 })); }
   return {

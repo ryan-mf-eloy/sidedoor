@@ -131,7 +131,7 @@ export function evaluateCheck(check, subject, show = (value) => value) {
     return done(!found, 'has the expected content', found && (check.path ? `${name}: ${found}` : found));
   }
   if (op === 'schema') {
-    const problems = problemsWith(asJson(value), actual);
+    const problems = problemsWith(asJson(value), check.on === 'body' && subject.plain !== undefined ? read(check, { ...subject, body: subject.plain }) : actual);
     return done(!problems.length, 'fits the schema', problems.slice(0, 5).join('; '));
   }
   const [test, says] = SIMPLE[op];

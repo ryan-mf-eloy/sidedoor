@@ -23,7 +23,7 @@ const alike = (a, b) => Object.is(a, b) || (!!a && !!b && typeof a === 'object' 
 
 export class Variables {
   constructor(parent = null, { secrets = parent ? parent.secrets : null, given = parent ? parent.given : null, denied = parent ? parent.denied : null, keeps = false } = {}) {
-    Object.assign(this, { values: Object.create(null), marked: new Set(), parent, secrets, given, denied, keeps });
+    Object.assign(this, { values: Object.create(null), marked: new Set(), parent, secrets, given, denied, keeps, numbers: parent ? parent.numbers : new Set() });
   }
   // Values as they are written by a person: they may use other variables.
   write(values, { secret = false } = {}) {
@@ -88,7 +88,7 @@ export class Variables {
     layer.put(name, value);
   }
 
-  get context() { return { find: (name) => this.find(name) }; }
+  get context() { return { find: (name) => this.find(name), isNumber: (text) => !!this.numbers && this.numbers.has(text) }; }
   // For an address, a header or a key, where a brace without its end is a mistake.
   line(value) {
     if (/\{\{/.test(String(value).replace(/\{\{[^{}]+\}\}/g, ''))) throw new StepError(`"${String(value).slice(0, 100)}" has a {{ without its end`);

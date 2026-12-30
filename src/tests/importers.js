@@ -3,9 +3,12 @@
 // turned into checks, and what is not is counted and reported.
 import { ImportError, exampleFor, openApiOperations, parseCurl, parseDocument } from '../lib/importers.js';
 import { METHODS, normalize } from './definition.js';
+import { hideCredentials } from './credentials.js';
+import { isCredentialName } from './names.js';
 
 const MAX_TESTS = 1000;
 const MAX_STEPS = 200;
+const PART = MAX_STEPS - 10; // leaves room for the tests it begins with
 const SKIP_HEADER = /^(content-length|host|connection|accept-encoding|postman-token|cache-control|user-agent|sec-.*|:.*)$/i;
 const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 const variableName = (name) => { const clean = String(name).trim().replace(/[^\w-]+/g, '_').replace(/^(?=[^A-Za-z_])/, '_'); return clean || '_'; };
@@ -35,11 +38,12 @@ function pairs(list, name = 'key') {
 }
 const hasFile = (list) => (list || []).some((p) => p && p.type === 'file' && !p.disabled);
 // Values whose names say that they are private, as variables to be filled in.
-const PRIVATE = /(authorization|api[-_]?key|signature|secret|token|password|passwd|senha|cookie|credential)/i;
+const PERSONAL = /^(pin|otp|cvv|cvc|csrf\w*|xsrf\w*|session([-_]?id)?|sid|card[-_]?number|\w*authenticity\w*)$/i;
+const isPrivate = (name) => isCredentialName(name) || PERSONAL.test(name);
 function withoutPrivate(value, found, name = '') {
   if (Array.isArray(value)) return value.map((item) => withoutPrivate(item, found, name));
   if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, withoutPrivate(item, found, key)]));
-  if (!PRIVATE.test(name) || value === null || value === '' || typeof value === 'boolean') return value;
+  if (!isPrivate(name) || value === null || value === '' || typeof value === 'boolean') return value;
   const variable = variableName(name);
   found.add(variable);
   return `{{${variable}}}`;
@@ -49,6 +53,8 @@ function withoutPrivate(value, found, name = '') {
 const VALUE = String.raw`("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\x60(?:[^\x60\\$]|\\.)*\x60|-?\d+(?:\.\d+)?|true|false|null|\[[^\]]*\]|\{[^{}]*\})`;
 // What may stand between brackets: texts, patterns, and brackets three deep.
 const QUOTED = String.raw`"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\x60(?:[^\x60\\]|\\.)*\x60`;
+// Comments, but not what looks like one inside a text.
+const COMMENT = /("(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)*`)|\/\*[\s\S]*?\*\/|(?<![:\\])\/\/[^\n]*/g;
 const level = (inner) => String.raw`(?:${QUOTED}|[^()"'\x60]${inner ? String.raw`|\(${inner}\)` : ''})*`;
 const INSIDE = level(level(level('')));
 const literal = (source) => {
@@ -63,8 +69,8 @@ const pathOf = (text) => text.replace(/\?\./g, '.').replace(/\[['"]([^'"]+)['"]\
 function withoutBlocks(code, take) {
   let out = '';
   let at = 0;
-  for (const found of code.matchAll(/\b(?:if|for|while|switch)\s*\(/g)) {
-    if (found.index < at) continue;
+  for (const found of code.matchAll(new RegExp(String.raw`${QUOTED}|\b(?:if|for|while|switch)\s*\(`, 'g'))) {
+    if (found.index < at || /^["'\x60]/.test(found[0])) continue;
     let i = found.index + found[0].length;
     const close = (open, end) => { for (let depth = 1; i < code.length && depth; i++) { const c = code[i]; if (c === '"' || c === "'" || c === '`') { for (i++; i < code.length && code[i] !== c; i++) if (code[i] === '\\') i++; } else if (c === open) depth++; else if (c === end) depth--; } };
     const body = () => { while (/\s/.test(code[i] || '')) i++; if (code[i] === '{') { i++; close('{', '}'); } else { while (i < code.length && code[i] !== ';' && code[i] !== '\n') i++; i++; } };
@@ -72,8 +78,11 @@ function withoutBlocks(code, take) {
     body();
     for (let more = /^\s*else\b(?:\s*if\s*\()?/.exec(code.slice(i, i + 200)); more; more = /^\s*else\b(?:\s*if\s*\()?/.exec(code.slice(i, i + 200))) { i += more[0].length; if (more[0].endsWith('(')) close('(', ')'); body(); }
     out += code.slice(at, found.index);
-    take(code.slice(found.index, i));
+    const block = code.slice(found.index, i);
+    take(block);
     at = i;
+    // What comes after an early way out only happens sometimes as well.
+    if (/\breturn\b/.test(block)) { const from = i; close('{', '}'); i = Math.max(from, i < code.length || code[i - 1] === '}' ? i - 1 : i); take(code.slice(from, i)); at = i; }
   }
   return out + code.slice(at);
 }
@@ -81,7 +90,7 @@ function withoutBlocks(code, take) {
 // → { checks, save, set, unknown, lines }: how much could not be read, and what
 export function readScript(source) {
   const out = { checks: [], save: [], set: {}, unknown: 0, lines: [] };
-  let code = (Array.isArray(source) ? source.join('\n') : String(source || '')).replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '').replace(/([;{}\s])\/\/[^\n]*$/gm, '$1');
+  let code = (Array.isArray(source) ? source.join('\n') : String(source || '')).replace(COMMENT, (all, text) => text || '');
   if (!code.trim()) return out;
   // What is only true sometimes would be wrong as a check that is always made.
   const sometimes = [];
@@ -207,12 +216,12 @@ const authOf = (auth) => {
 
 // Collects tests while a document is read.
 class Plan {
-  constructor(name, suite) { this.name = String(name || 'Imported').slice(0, 120); this.suite = suite || this.name; this.tests = []; this.environments = []; this.warnings = []; this.unread = 0; this.lines = []; this.files = 0; this.tags = 0; this.others = 0; this.fill = new Set(); this.unsupported = new Set(); }
+  constructor(name, suite) { this.name = String(name || 'Imported').slice(0, 120); this.suite = suite || this.name; this.tests = []; this.environments = []; this.warnings = []; this.unread = 0; this.lines = []; this.files = 0; this.tags = 0; this.others = 0; this.fill = new Set(); this.unsupported = new Set(); this.dropped = 0; this.unseen = 0; }
   test(name, steps, extra = {}) {
     if (!steps.length) return;
-    for (let at = 0; at < steps.length; at += MAX_STEPS) {
+    for (let at = 0; at < steps.length; at += PART) {
       if (this.tests.length >= MAX_TESTS) { if (!this.full) this.warnings.push(`Only the first ${MAX_TESTS} tests were read`); this.full = true; return; }
-      this.tests.push({ name: `${String(name || this.name).slice(0, 180)}${at ? ` (part ${at / MAX_STEPS + 1})` : ''}`, suite: this.suite, steps: steps.slice(at, at + MAX_STEPS), ...extra });
+      this.tests.push({ name: `${String(name || this.name).slice(0, 180)}${at ? ` (part ${at / PART + 1})` : ''}`, suite: this.suite, steps: steps.slice(at, at + PART), ...extra });
     }
   }
   step(step, scripts = {}) {
@@ -221,6 +230,7 @@ class Plan {
     this.unread += before.unknown + before.checks.length + after.unknown;
     this.lines.push(...before.lines, ...after.lines);
     const { auth, ...rest } = step;
+    if (['GET', 'HEAD'].includes(rest.method) && rest.bodyType && rest.bodyType !== 'none') { this.dropped++; Object.assign(rest, { bodyType: 'none', body: '' }); delete rest.variables; }
     if (auth && auth.unsupported) this.unsupported.add(auth.unsupported);
     const main = { ...rest, ...(auth && !auth.unsupported ? { auth } : {}), ...(after.checks.length ? { checks: after.checks } : {}), ...(after.save.length ? { save: after.save } : {}) };
     return [...(Object.keys(before.set).length ? [{ type: 'set', name: `Before ${step.name || 'the request'}`.slice(0, 200), values: before.set }] : []), main, ...(Object.keys(after.set).length ? [{ type: 'set', name: `After ${step.name || 'the request'}`.slice(0, 200), values: after.set }] : [])];
@@ -232,10 +242,14 @@ class Plan {
     const giver = new Map();
     const words = (value) => new Set([...JSON.stringify(value).matchAll(/\{\{\s*([A-Za-z_][\w-]*)/g)].map((m) => m[1]));
     const told = [];
+    // They are pointed to by name, so every one needs a name of its own first.
+    const names = new Set();
+    for (const test of this.tests) { const name = test.name.trim() || this.name; test.name = name; for (let n = 2; names.has(test.name.toLowerCase()); n++) test.name = `${name} (${n})`; names.add(test.name.toLowerCase()); }
     for (const test of this.tests) {
       const own = new Set(test.steps.flatMap((step) => [...(step.save || []).map((item) => item.name), ...Object.keys(step.type === 'set' ? step.values : {})]));
       const first = new Map();
       for (const name of words(test.steps)) if (!own.has(name) && giver.has(name) && giver.get(name) !== test) first.set(giver.get(name), name);
+      for (const other of [...first.keys()].slice(MAX_STEPS - PART)) first.delete(other);
       if (first.size) { test.steps = [...[...first.keys()].map((other) => ({ type: 'test', name: `First: ${other.name}`.slice(0, 200), test: other.name })), ...test.steps]; told.push(...[...first].map(([other, name]) => `“${test.name}” begins with “${other.name}”, which saves {{${name}}}`)); }
       for (const name of own) if (!giver.has(name)) giver.set(name, test);
     }
@@ -263,6 +277,8 @@ class Plan {
     this.connect();
     if (this.unread) this.warnings.push(`${this.unread} ${this.unread === 1 ? 'line' : 'lines'} of script could not be turned into checks. Look for them in the original and add what is missing.${this.lines.length ? ` ${this.lines.slice(0, 3).map((line) => `“${line.length > 90 ? `${line.slice(0, 90)}…` : line}”`).join(', ')}${this.lines.length > 3 ? ' and others' : ''}` : ''}`);
     if (this.files) this.warnings.push(`${this.files} ${this.files === 1 ? 'request sends a file' : 'requests send files'}, which cannot be read from here. Put the content in by hand.`);
+    if (this.dropped) this.warnings.push(`${this.dropped} ${this.dropped === 1 ? 'GET request has' : 'GET requests have'} a body, which is not sent with GET. It was left out.`);
+    if (this.unseen) this.warnings.push(`${this.unseen} ${this.unseen === 1 ? 'request has' : 'requests have'} a body of a kind that could not be searched for private values. Look at ${this.unseen === 1 ? 'it' : 'them'} before you share the test.`);
     if (this.tags) this.warnings.push(`${this.tags} template tags of Insomnia ({% … %}) have no counterpart. Replace them with variables.`);
     if (this.others) this.warnings.push(`${this.others} ${this.others === 1 ? 'item was' : 'items were'} left out: only HTTP requests are read`);
     if (this.fill.size) this.warnings.push(`Private values were taken out. Fill them in before you run: ${[...this.fill].join(', ')}`);
@@ -273,12 +289,13 @@ class Plan {
 }
 
 // ---- Postman 2.x ----
+const fields = (bodyType, values) => (Object.keys(values).length ? { bodyType, body: textOf(values) } : { bodyType: 'none' });
 function postmanBody(body, plan) {
   if (!body || body.disabled) return { bodyType: 'none' };
   if (body.mode === 'file' || hasFile(body.formdata)) plan.files++;
   if (body.mode === 'raw') { const text = templates(body.raw); return text ? { bodyType: (body.options && body.options.raw && body.options.raw.language === 'json') || /^\s*[[{]/.test(text) ? 'json' : 'text', body: text } : { bodyType: 'none' }; }
-  if (body.mode === 'urlencoded') return { bodyType: 'form', body: textOf(pairs(body.urlencoded)) };
-  if (body.mode === 'formdata') return { bodyType: 'multipart', body: textOf(pairs(body.formdata)) };
+  if (body.mode === 'urlencoded') return fields('form', pairs(body.urlencoded));
+  if (body.mode === 'formdata') return fields('multipart', pairs(body.formdata));
   if (body.mode === 'graphql') return { bodyType: 'graphql', body: templates(body.graphql && body.graphql.query), variables: templates(textOf(body.graphql && body.graphql.variables || '')) };
   return { bodyType: 'none' };
 }
@@ -325,7 +342,7 @@ function postmanEnvironment(doc) {
 // ---- Insomnia: an export (4) or a collection file (5) ----
 const asQuery = (text) => { try { return JSON.parse(text); } catch { return { query: text }; } };
 // Tags are programs of Insomnia: what they would give is not known here.
-const withoutTags = (value, plan) => JSON.parse(JSON.stringify(value ?? null).replace(/\{%(?:[^%]|%(?!\}))*%\}/g, () => { plan.tags++; return '{{fillIn}}'; }));
+const withoutTags = (value, plan) => (typeof value === 'string' ? value.replace(/\{%(?:[^%]|%(?!\})){0,2000}%\}/g, () => { plan.tags++; return '{{fillIn}}'; }) : Array.isArray(value) ? value.map((item) => withoutTags(item, plan)) : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, withoutTags(item, plan)])) : value);
 function insomniaStep(plan, raw) {
   const item = withoutTags(raw, plan);
   if (hasFile((item.body || {}).params) || (item.body || {}).fileName) plan.files++;
@@ -338,8 +355,8 @@ function insomniaStep(plan, raw) {
   const type = String(body.mimeType || '');
   let content = { bodyType: 'none' };
   if (/graphql/.test(type)) { const parsed = asQuery(body.text); content = { bodyType: 'graphql', body: templates(parsed.query), variables: parsed.variables ? templates(textOf(parsed.variables)) : '' }; }
-  else if (/urlencoded/.test(type)) content = { bodyType: 'form', body: textOf(pairs(body.params, 'name')) };
-  else if (/multipart/.test(type)) content = { bodyType: 'multipart', body: textOf(pairs(body.params, 'name')) };
+  else if (/urlencoded/.test(type)) content = fields('form', pairs(body.params, 'name'));
+  else if (/multipart/.test(type)) content = fields('multipart', pairs(body.params, 'name'));
   else if (body.text) content = { bodyType: /json/.test(type) || /^\s*[[{]/.test(body.text) ? 'json' : 'text', body: templates(body.text) };
   const scripts = item.scripts || {};
   return plan.step({ type: 'request', name: item.name, method: String(item.method || 'GET').toUpperCase(), url: search ? `${address}${address.includes('?') ? '&' : '?'}${search}` : address, headers: headerMap(item.headers, 'name'), ...(search ? {} : { query: headerMap(item.parameters, 'name') }), ...content, auth: authOf(item.authentication) }, { before: scripts.preRequest || item.preRequestScript, after: scripts.afterResponse || item.afterResponseScript });
@@ -384,7 +401,7 @@ function hoppscotch(doc, { split }) {
       const use = item.auth && item.auth.authActive ? (item.auth.authType === 'inherit' ? mine : item.auth) : null;
       const given = use && { bearer: { type: 'bearer', token: templates(use.token) }, basic: { type: 'basic', user: templates(use.username), pass: templates(use.password) }, 'api-key': { type: 'apikey', name: use.key, token: templates(use.value), in: use.addTo === 'QUERY_PARAMS' ? 'query' : 'header' } }[use.authType];
       const body = item.body || {};
-      const content = !body.contentType || !body.body ? { bodyType: 'none' } : Array.isArray(body.body) ? { bodyType: 'multipart', body: textOf(pairs(body.body)) } : /urlencoded/.test(body.contentType) ? { bodyType: 'form', body: textOf(Object.fromEntries(String(body.body).split('\n').filter((line) => line.includes(':')).map((line) => [line.slice(0, line.indexOf(':')).trim(), templates(line.slice(line.indexOf(':') + 1).trim())]))) } : { bodyType: /json/.test(body.contentType) ? 'json' : 'text', body: templates(body.body) };
+      const content = !body.contentType || !body.body ? { bodyType: 'none' } : Array.isArray(body.body) ? fields('multipart', pairs(body.body)) : /urlencoded/.test(body.contentType) ? { bodyType: 'form', body: textOf(Object.fromEntries(String(body.body).split('\n').filter((line) => line.includes(':')).map((line) => [line.slice(0, line.indexOf(':')).trim(), templates(line.slice(line.indexOf(':') + 1).trim())]))) } : { bodyType: /json/.test(body.contentType) ? 'json' : 'text', body: templates(body.body) };
       return plan.step({ type: 'request', name: item.name, method: String(item.method || 'GET').toUpperCase(), url: templates(item.endpoint), headers: headerMap(item.headers), query: headerMap(item.params), ...content, auth: given || null }, { before: item.preRequestScript, after: item.testScript });
     });
     if (own.length) plan.group(path.join(' / ') || plan.name, own, split);
@@ -424,6 +441,33 @@ function bruno(text) {
 }
 
 // ---- HAR: what a browser did, in order ----
+// The body by what it is, not by what it says it is: private values may be in any.
+function recordedBody(post, plan) {
+  const type = String(post.mimeType || '');
+  const text = post.text || '';
+  const form = (bodyType, list) => fields(bodyType, withoutPrivate(pairs(list, 'name'), plan.fill));
+  if (/multipart/.test(type)) {
+    let list = post.params && post.params.length ? post.params.map((p) => ({ ...p, ...(p.fileName ? { type: 'file' } : {}) })) : null;
+    if (!list) {
+      const [, boundary] = /boundary="?([^";,\s]+)/i.exec(type) || /^--(\S+)/.exec(text) || [];
+      list = boundary ? text.split(`--${boundary}`).flatMap((part) => { const at = part.search(/\r?\n\r?\n/); const [, name] = /[\s;]name="([^"]*)"/i.exec(part.slice(0, at)) || []; const [, fileName] = /filename="([^"]*)"/i.exec(part.slice(0, at)) || []; return at < 0 || !name ? [] : [fileName === undefined ? { name, value: part.slice(at).replace(/^\r?\n\r?\n/, '').replace(/\r?\n$/, '') } : { name, fileName, type: 'file' }]; }) : [];
+    }
+    if (hasFile(list)) plan.files++;
+    if (!list.length && text) plan.unseen++;
+    return form('multipart', list);
+  }
+  if (!text && post.params && post.params.length) return form('form', post.params);
+  if (!text) return { bodyType: 'none' };
+  try {
+    const value = JSON.parse(text);
+    if (value && typeof value === 'object') { const found = new Set(); const open = withoutPrivate(value, found); for (const name of found) plan.fill.add(name); return { bodyType: 'json', body: found.size ? JSON.stringify(open, null, 2) : text }; }
+  } catch { /* no JSON */ }
+  if (/urlencoded/.test(type) || (!/json|xml|html/.test(type) && /^[\w.%[\]-]+=[^&\s]*(&[\w.%[\]-]+=[^&\s]*)*$/.test(text))) return form('form', post.params && post.params.length ? post.params : [...new URLSearchParams(text)].map(([name, value]) => ({ name, value })));
+  // Whatever else it is, what looks like a credential inside is taken out.
+  const { steps: [{ body }] } = hideCredentials({ steps: [{ body: text }] }, (path) => { const name = variableName(path.at(-1)); plan.fill.add(name); return `{{${name}}}`; });
+  if (body === text) plan.unseen++;
+  return { bodyType: 'text', body };
+}
 function har(doc, { split }) {
   const plan = new Plan('Recorded in the browser');
   const groups = new Map();
@@ -435,17 +479,14 @@ function har(doc, { split }) {
     try { url = new URL(request.url); } catch { continue; }
     if (!/^https?:$/.test(url.protocol) || request.method === 'OPTIONS' || /^(image|font|text\/css|text\/javascript|application\/javascript|application\/x-javascript|video|audio)/.test(type) || /\.(js|css|png|jpe?g|gif|svg|woff2?|ico|map)$/i.test(url.pathname)) { skipped++; continue; }
     const post = request.postData || {};
-    const json = /json/.test(post.mimeType || '');
     // An answer from the cache of the browser says nothing about the server.
     if (response.status === 304) { skipped++; continue; }
-    const headers = headerMap((request.headers || []).filter((h) => !/^(origin|referer|accept-language|dnt|priority|upgrade-insecure-requests|if-.*|pragma)$/i.test(h.name) && !PRIVATE.test(h.name)), 'name');
-    const search = [...url.searchParams].map(([name, value]) => `${encodeURIComponent(name)}=${PRIVATE.test(name) ? withoutPrivate(value, plan.fill, name) : encodeURIComponent(value)}`).join('&');
-    const posted = post.params && post.params.length && !json ? withoutPrivate(pairs(post.params, 'name'), plan.fill) : null;
-    let text = post.text;
-    if (json && text) { try { const found = new Set(); const value = withoutPrivate(JSON.parse(text), found); if (found.size) { text = JSON.stringify(value, null, 2); for (const name of found) plan.fill.add(name); } } catch { /* sent as it was */ } }
+    const headers = headerMap((request.headers || []).filter((h) => !/^(origin|referer|accept-language|dnt|priority|upgrade-insecure-requests|if-.*|pragma)$/i.test(h.name) && !isPrivate(h.name)), 'name');
+    const search = [...url.searchParams].map(([name, value]) => `${encodeURIComponent(name)}=${isPrivate(name) ? withoutPrivate(value, plan.fill, name) : encodeURIComponent(value)}`).join('&');
+    const body = recordedBody(post, plan);
     const checks = [{ on: 'status', op: 'equals', value: response.status }];
     if (/json/.test(type)) checks.push({ on: 'header', path: 'content-type', op: 'contains', value: 'json' });
-    const steps = [{ type: 'request', name: `${request.method} ${url.pathname}`, method: request.method, url: `{{baseUrl}}${url.pathname}${search ? `?${search}` : ''}`, headers, ...(posted ? { bodyType: 'form', body: textOf(posted) } : text ? { bodyType: json ? 'json' : 'text', body: text } : { bodyType: 'none' }), ...(response.status >= 300 && response.status < 400 ? { followRedirects: false } : {}), checks }];
+    const steps = [{ type: 'request', name: `${request.method} ${url.pathname}`, method: request.method, url: `{{baseUrl}}${url.pathname}${search ? `?${search}` : ''}`, headers, ...(body.bodyType === 'multipart' ? { headers: Object.fromEntries(Object.entries(headers).filter(([name]) => name.toLowerCase() !== 'content-type')) } : {}), ...body, ...(['GET', 'HEAD'].includes(request.method) ? { bodyType: 'none', body: '' } : {}), ...(response.status >= 300 && response.status < 400 ? { followRedirects: false } : {}), checks }];
     if (response.status < 100) continue;
     groups.set(url.origin, [...(groups.get(url.origin) || []), steps]);
   }
@@ -550,7 +591,7 @@ function httpFile(text) {
     const lines = block.split('\n');
     let name = i ? lines.shift().trim() : ''; // what stands before the first "###" has no title
     const handlers = [];
-    while (lines.length && !/^\s*(?:[A-Z]{3,12}\s+(?:https?:|\/|\{\{)|https?:\/\/|\{\{)/.test(lines[0])) {
+    while (lines.length && !/^\s*(?:(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS|QUERY)\s+\S|[A-Z]{3,12}\s+(?:https?:|\/|\{\{)|https?:\/\/|\{\{)/.test(lines[0])) {
       const line = lines.shift().trim();
       const variable = /^@([\w.-]+)\s*=\s*(.*)$/.exec(line);
       const title = /^(?:#|\/\/)\s*@name\s+(.+)$/.exec(line);
@@ -565,6 +606,9 @@ function httpFile(text) {
     while (lines.length && /^\s+[?&]/.test(lines[0])) address += lines.shift().trim();
     const headers = {};
     while (lines.length && lines[0].trim()) { const line = lines.shift(); const at = line.indexOf(':'); if (at > 0 && !/^\s*(#|\/\/)/.test(line)) headers[line.slice(0, at).trim()] = templates(line.slice(at + 1).trim()); }
+    const host = Object.entries(headers).find(([key]) => key.toLowerCase() === 'host');
+    if (address.startsWith('/') && host) address = `http://${host[1]}${address}`;
+    else if (!/^(https?:|\/|\{\{)/i.test(address)) address = `http://${address}`;
     let body = lines.join('\n').replace(/^>\s*\{%([\s\S]*?)%\}/gm, (_all, script) => { handlers.push(script); return ''; }).trim();
     if (/^<\s/.test(body)) { plan.warnings.push(`"${name || address}" reads its body from a file, which was left out`); body = ''; }
     const type = Object.entries(headers).find(([key]) => key.toLowerCase() === 'content-type');

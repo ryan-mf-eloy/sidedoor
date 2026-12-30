@@ -23,6 +23,7 @@ async function bodyOf(step, variables, headers) {
   if (type === 'form' || type === 'multipart') {
     const fields = tryParse(variables.text(step.body, { json: true }));
     if (!fields.ok || !fields.value || typeof fields.value !== 'object') throw new StepError('The form fields are not a valid JSON object');
+    if (!Object.keys(fields.value).length) return null;
     const entries = Object.entries(fields.value).flatMap(([name, value]) => [].concat(value).map((item) => [name, item]));
     if (type === 'form') { give('application/x-www-form-urlencoded'); return Buffer.from(new URLSearchParams(entries.map(([name, value]) => [name, typeof value === 'object' ? JSON.stringify(value) : String(value)])).toString()); }
     const form = new FormData();
@@ -121,11 +122,14 @@ export function parseJson(text) {
   catch { return undefined; }
 }
 
+// The same with ordinary numbers, for a schema that asks for them.
+export const asNumbers = (text) => { if (!/\d{16}/.test(text || '')) return {}; try { return { plain: JSON.parse(text) }; } catch { return {}; } };
+
 // What checks look at.
 export function subjectOf(answer, extra = {}) {
   const text = textOf(answer);
   const value = parseJson(text);
-  return { status: answer.status, headers: answer.headers, text: text ?? '', body: value !== undefined ? value : text || undefined, time: answer.timeMs, size: answer.bytes.length, ...extra };
+  return { status: answer.status, headers: answer.headers, text: text ?? '', body: value !== undefined ? value : text || undefined, ...asNumbers(text), time: answer.timeMs, size: answer.bytes.length, ...extra };
 }
 // Cookies are sent by themselves, so it is said which ones went along.
 export const shownRequest = ({ url, method, headers, body, cookies }, clean) => ({ method, url: clean(url), headers: { ...shownHeaders(headers), ...(cookies ? { Cookie: cookies.replace(/=[^;]*/g, `=${MASK}`) } : {}) }, ...shownBody(body ? body.toString('utf8') : null, clean) });

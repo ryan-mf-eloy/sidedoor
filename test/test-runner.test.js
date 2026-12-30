@@ -8,6 +8,7 @@ import { TestRunError, startSidegate } from '../src/sdk.js';
 import { checkProblem, difference, equal, evaluateCheck } from '../src/tests/checks.js';
 import { CookieJar } from '../src/tests/cookies.js';
 import { duration, normalize, shortTest } from '../src/tests/definition.js';
+import { isCredentialName } from '../src/tests/names.js';
 import { html, junit } from '../src/tests/report.js';
 
 let sg;
@@ -291,4 +292,24 @@ test('a call counts when it comes in, and starting over undoes what the test cho
   assert.match((await bad([{ group: [{ request: `GET ${sg.url}/slow` }, { group: [{ wait: 100 }, { expect: 'slow', exactly: 0, within: '200ms' }] }], parallel: true }])).message, /Slow received 1/);
   const buy = (status) => ({ request: 'POST {{shop}}/checkout', body: { amount: 1 }, checks: [{ status }] });
   await ok([{ mock: 'payments', respond: 'Declined' }, buy(402), { mock: 'payments', reset: true }, buy(201), { mock: 'payments', fail: 3 }, { mock: 'payments', reset: true }, buy(201)]);
+});
+
+test('names tell credentials from what only sounds like them', () => {
+  for (const name of ['token', 'accessToken', 'X-Api-Key', 'client_secret', 'body.user.password', 'passwordConfirmation', 'token2', 'Authorization', 'X-Auth', 'X-Partner-Key', 'apikey', 'secrets']) assert.ok(isCredentialName(name), name);
+  for (const name of ['max_tokens', 'total_tokens', 'tokenUrl', 'cookieName', 'token_type', 'Idempotency-Key', 'key', 'sort_key', 'passed', 'author', 'authType', 'secretary']) assert.ok(!isCredentialName(name), name);
+});
+
+test('long numbers, empty forms and values that change', async () => {
+  const passed = await ok([
+    { set: { amount: 500, id: 1 } }, { check: { 'variable.path': '/orders/1' } }, { set: { id: 2 } }, { check: { 'variable.path': '/orders/2', 'variable.unique': '{{unique}}' } },
+    { request: 'POST {{shop}}/echo', bodyType: 'text', body: '{"big":12345678901234567890}', save: { big: { from: 'body.body', match: '\\d{20}' } } },
+  ], { variables: { shop: base, path: '/orders/{{id}}', unique: '{{uuid}}' } });
+  assert.equal(passed.status, 'passed');
+  const numbers = await sg.mock({ slug: 'numbers', name: 'Numbers', method: 'POST', path: '/', scenarios: [{ name: 'N', body: '{"id":12345678901234567890,"got":"{{request.body | hash}}"}' }] });
+  assert.ok(numbers);
+  await ok([
+    { request: 'POST {{sidegate}}/numbers', body: { a: 1 }, checks: [{ body: { schema: { type: 'object', properties: { id: { type: 'integer' } } } } }, { 'body.id': '12345678901234567890' }], save: { id: 'body.id' } },
+    { request: 'POST {{shop}}/echo', bodyType: 'json', body: '{"id": {{id}}}', checks: [{ 'body.body': '{"id": 12345678901234567890}' }] },
+    { request: 'GET {{shop}}/echo', form: {}, checks: [{ 'body.body': '' }] },
+  ]);
 });

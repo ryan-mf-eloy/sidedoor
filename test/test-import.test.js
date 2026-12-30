@@ -222,3 +222,28 @@ test('tests that need each other are connected, and what is only true sometimes 
   const whole = plan(doc, { split: 'collection' });
   assert.deepEqual([whole.tests.length, whole.tests[0].steps.length], [1, 2]);
 });
+
+test('nothing private is kept from a recording, whatever its body calls itself', () => {
+  const entry = (mimeType, text, more = {}) => ({ request: { method: 'POST', url: 'http://shop.test/login', headers: [{ name: 'Content-Type', value: mimeType }], postData: { mimeType, text, ...more } }, response: { status: 200, content: { mimeType: 'application/json' } } });
+  const multipart = '--XX\r\nContent-Disposition: form-data; name="password"\r\n\r\nhunter2-pw\r\n--XX\r\nContent-Disposition: form-data; name="a"\r\n\r\n1\r\n--XX--';
+  const found = plan({ log: { entries: [entry('application/x-www-form-urlencoded', 'user=ann&password=hunter2-pw'), entry('text/plain;charset=UTF-8', '{"pin":"hunter2-pw","list":[{"pwd":"hunter2-pw"}]}'), entry('multipart/form-data; boundary=XX', multipart), entry('application/xml', '<a><password>hunter2-pw</password></a>'), entry('application/json', '{"max_tokens":100}')] } });
+  assert.ok(!JSON.stringify(found).includes('hunter2'), JSON.stringify(found.tests));
+  assert.deepEqual(found.tests[0].steps.map((step) => step.bodyType), ['form', 'json', 'multipart', 'text', 'json']);
+  assert.match(found.tests[0].steps[4].body, /100/);
+});
+
+test('scripts with ways out, requests without a scheme, and names that come twice', () => {
+  const code = "pm.test('if (a) // not a comment', () => { pm.response.to.have.status(200); });\npm.test('late', () => { if (!x) return; pm.expect(pm.response.json().a).to.equal(1); });\npm.expect(pm.response.json().url).to.equal('http://a // b');";
+  const read = readScript(code);
+  assert.deepEqual(short(read.checks), [['status', 'equals', 200], ['body.url', 'equals', 'http://a // b']]);
+  assert.deepEqual(read.lines, ['pm.expect(pm.response.json().a).to.equal(1);']);
+  const file = plan('GET localhost:3000/a\n\n###\nPOST /b\nHost: shop.test\n\n{"a":1}\n');
+  assert.deepEqual(file.tests[0].steps.map((step) => step.url), ['http://localhost:3000/a', 'http://shop.test/b']);
+  const item = (name, exec = [], header = []) => ({ name, request: { method: 'GET', url: 'http://a.test', header, body: { mode: 'formdata', formdata: [] } }, event: [{ listen: 'test', script: { exec } }] });
+  const twice = plan({ info: { name: 'C' }, item: [item('Login'), item('Login ', ["pm.environment.set('token', pm.response.json().t);"]), item('Me', [], [{ key: 'X', value: '{{token}}' }]), ...Array.from({ length: 400 }, (_, i) => item(`n${i}`, [], [{ key: 'X', value: '{{token}}' }]))] }, { split: 'request' });
+  assert.equal(twice.tests.find((one) => one.name === 'Me').steps[0].test, 'Login (2)');
+  const whole = plan({ info: { name: 'C' }, item: Array.from({ length: 420 }, (_, i) => item(`n${i}`, i ? [] : ["pm.environment.set('token', pm.response.json().t);"], [{ key: 'X', value: '{{token}}' }])) }, { split: 'collection' });
+  assert.equal(whole.tests.reduce((sum, one) => sum + one.steps.filter((step) => step.type === 'request').length, 0), 420, 'none is lost where they are split');
+  const tags = plan({ _type: 'export', resources: [{ _id: 'w', _type: 'workspace', name: 'W' }, { _id: 'r', parentId: 'w', _type: 'request', name: 'R', method: 'GET', url: 'http://a.test/{% x', headers: [{ name: 'A', value: '%} b' }] }] });
+  assert.equal(tags.tests.length, 1);
+});
