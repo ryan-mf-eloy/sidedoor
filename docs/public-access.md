@@ -14,8 +14,8 @@ connection (`4600`) stay on your computer.
 | Cloudflare Tunnel | no | new each time | [`cloudflared`](https://developers.cloudflare.com/tunnel/downloads/) |
 | ngrok | yes | depends on your plan | [`ngrok`](https://ngrok.com/download), signed in |
 
-1. Open **Public access** and choose the tunnel. If something is missing, the screen
-   says what to install or to allow.
+1. Open **Public access** and choose the tunnel. Each one says whether it was found on
+   this computer; if something is missing, the screen says what to install or to allow.
 2. Look at **What would be reachable**. Protect anything marked *Open to anyone*, one
    by one or all at once.
 3. Choose **Turn on**, copy the address of your webhook and paste it at the provider.

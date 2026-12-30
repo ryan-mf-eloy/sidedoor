@@ -22,11 +22,19 @@ All notable changes are listed here. The format follows
 - Every endpoint shows what happens to a call, in order, and each part leads to where it is
   changed. New endpoints show it while the form is filled in.
 - **How it works**: a page with what Sidegate does, the words used in it and the shortcuts.
+- A call to a mock says which response was used and why, and what became of its callbacks,
+  which can be sent again. Compare also shows the answers.
+- Sample data that shows a mock, a webhook and a test working together, and can be removed.
 
 ### Changed
 - Screens with nothing in them yet say what they are for and what to do first. The menu keeps
   its labels on laptops, public access is a list of steps, and the parts of a mock route are in
   the order a call goes through them.
+- A result comes first and says what to do about it: a missing signing secret, an app that is
+  not running, unsaved changes, the step of a test that failed and why.
+- Requests sent from Sidegate are marked in the list. Lists of a mock show the path.
+- Addresses may be written without `http://`.
+- Connecting an agent asks what it may do instead of starting with a choice.
 - Every selector is the program's own component instead of the browser's: lists,
   suggestions while typing, tick boxes and number fields look and behave the same
   everywhere, with keyboard and screen reader support.

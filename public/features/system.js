@@ -68,11 +68,13 @@ export function accessScreen() {
   const provider = state.busy.tunnel || funnel.provider || (access.setup && access.setup.installed === false ? 'cloudflare' : 'tailscale');
   const act = (path, done, body) => mutate(async () => { await api.post(path, body); await loadAccess(); if (state.funnel.last_error && done) throw new Error(explainFunnelError(state.funnel.last_error).title); }, { busy: 'funnel', done });
   const enable = () => confirm({
-    title: t('Publish on the internet?'), action: t('Publish {n} addresses', { n: number(access.endpoints.length) }), danger: open.length > 0,
+    title: t('Publish on the internet?'), action: plural(access.endpoints.length, 'Publish {n} address', 'Publish {n} addresses'), danger: open.length > 0,
     text: t('Anyone who knows an address will be able to call it. This window and its data stay private.'),
     details: open.length ? h('div', { class: 'stack tight' }, note('warning', plural(open.length, '{n} endpoint accepts anyone:', '{n} endpoints accept anyone:')), h('ul', { class: 'card inset flush', style: 'max-height:220px;overflow:auto' }, open.map((item) => h('li', { key: item.id, class: 'list-row' }, h('span', { class: 'grow break' }, item.name), h('a', { class: 'link', href: `#/w/${encodeURIComponent(item.workspaceId)}/endpoints/${encodeURIComponent(item.id)}/settings`, onclick: () => { state.dialogs = []; } }, t('Protect')))))) : note('success', t('All of them require authentication or a signature.')),
     run: () => act('/funnel/enable', t('Public access is on'), { provider }),
   });
+  // null: not known, for example with an older server.
+  const known = (id) => (id === 'tailscale' ? (access.setup ? access.setup.installed : null) : (access.installed || {})[id]) ?? null;
   const checks = provider === 'tailscale' && access.setup && !on ? checklist(access.setup) : null;
   return h('div', { class: 'page' },
     h('div', { class: 'page-head' }, h('div', { class: 'grow' }, h('h1', {}, t('Public access')), h('p', { class: 'muted' }, t('Lets providers on the internet reach your endpoints on this computer.'))), button(t('Check again'), () => act('/funnel/refresh'), { disabled: state.busy.funnel }),
@@ -81,9 +83,10 @@ export function accessScreen() {
       flow([{ icon: 'globe', title: t('A service on the internet'), text: t('Stripe, GitHub, a colleague…') }, { icon: 'lock', off: !on, title: on ? t('Comes through a tunnel') : t('Cannot come through yet'), text: (TUNNELS[provider] || [provider])[0] }, { icon: 'inbox', title: t('Your endpoints'), text: String(access.baseUrls.local).replace(/^https?:\/\//, '') }]),
       on && funnel.base_url && urlBox(access.baseUrls.publicBase || funnel.base_url, 'base-public', t('Public')),
       on && open.length > 0 && note('warning', plural(open.length, '{n} endpoint accepts anyone.', '{n} endpoints accept anyone.')), h('p', { class: 'small muted' }, t('This window and its data are never published.'))),
-    !on && (access.providers || []).length > 1 && h('section', { class: 'stack tight' }, h('h2', {}, t('1. Choose a tunnel')), h('div', { class: 'grid2', role: 'radiogroup', 'aria-label': t('Tunnel') }, access.providers.map((id) => { const [name, text] = TUNNELS[id] || [id, '']; return h('button', { key: id, type: 'button', role: 'radio', 'aria-checked': String(id === provider), class: 'choice', onclick: () => { state.busy.tunnel = id; update(); } }, h('span', {}, h('span', { class: 'strong' }, name), h('br', {}), h('span', { class: 'small muted' }, t(text)))); }))),
+    !on && (access.providers || []).length > 1 && h('section', { class: 'stack tight' }, h('h2', {}, t('1. Choose a tunnel')), h('div', { class: 'grid2', role: 'radiogroup', 'aria-label': t('Tunnel') }, access.providers.map((id) => { const [name, text] = TUNNELS[id] || [id, '']; return h('button', { key: id, type: 'button', role: 'radio', 'aria-checked': String(id === provider), class: 'choice', onclick: () => { state.busy.tunnel = id; update(); } }, h('span', {}, h('span', { class: 'strong' }, name), h('br', {}), h('span', { class: 'small muted' }, t(text)), known(id) !== null && [h('br', {}), badge(known(id) ? t('Found here') : t('Not installed'), known(id) ? 'success' : 'warning')])); }))),
+    !on && provider !== 'tailscale' && known(provider) === false && note('warning', h('div', { class: 'strong' }, t('{name} is not installed on this computer', { name: TUNNELS[provider][0] })), linked(provider === 'ngrok' ? t('Install it from ngrok.com/download, then check again.') : t('Install the program cloudflared, then check again.')), provider === 'cloudflare' && h('div', { class: 'row', style: 'margin-top:6px' }, h('a', { class: 'link', href: 'https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/', target: '_blank', rel: 'noreferrer' }, t('How to install it')))),
     checks,
-    !on && h('section', { class: 'card row wrap' }, h('div', { class: 'grow' }, h('h2', {}, t('2. Turn it on')), h('p', { class: 'small muted' }, access.endpoints.length ? t('You see what becomes reachable first, and confirm it.') : t('Create an endpoint first.'))), button(state.busy.funnel ? t('Working…') : t('Turn on…'), enable, { kind: 'primary', disabled: state.busy.funnel || !access.endpoints.length })),
+    !on && h('section', { class: 'card row wrap' }, h('div', { class: 'grow' }, h('h2', {}, t('2. Turn it on')), h('p', { class: 'small muted' }, !access.endpoints.length ? t('Create an endpoint first.') : known(provider) === false ? t('Install the tunnel first, then check again.') : t('You see what becomes reachable first, and confirm it.'))), known(provider) === false && button(t('Check again'), () => act('/funnel/refresh'), { disabled: state.busy.funnel }), button(state.busy.funnel ? t('Working…') : t('Turn on…'), enable, { kind: 'primary', disabled: state.busy.funnel || !access.endpoints.length || known(provider) === false })),
     access.endpoints.some((item) => item.type === 'inspector') && h('section', { class: 'card stack' }, h('h2', {}, on ? t('Now, at the provider') : t('3. Then, at the provider')), h('ol', { class: 'steps' },
       h('li', {}, h('div', { class: 'grow' }, t('Copy the public address of your webhook.'), on && h('div', { class: 'card inset flush', style: 'margin-top:8px' }, access.endpoints.filter((item) => item.type === 'inspector' && item.urls.public).map((item) => h('div', { key: item.id, class: 'list-row' }, h('span', { class: 'strong' }, item.name), h('code', { class: 'grow break small' }, item.urls.public), copyButton(item.urls.public, `pub-${item.id}`)))))),
       h('li', {}, h('div', {}, t('Paste it in the webhook page of the provider, for example in the Stripe dashboard.'))),
@@ -125,29 +128,47 @@ function agentList() {
     h('div', { class: 'stack tight' }, h('h3', {}, t('For example')), h('ul', { class: 'asks' }, ASKS().map((text) => h('li', { key: text, class: 'row' }, h('span', { class: 'grow' }, `“${text}”`), copyButton(text, `ask-${text.slice(0, 12)}`))))),
     h('div', {}, linkButton(t('Connect an agent'), href('agents', { tab: 'connect' }), { kind: 'primary', icon: 'plus' })));
   return h('div', { class: 'stack' }, agents.map((agent) => {
-    const [label, tone] = AGENT_STATES[agent.status] || [agent.status, ''];
+    const unused = agent.status === 'active' && !agent.lastUsedAt;
+    const [label, tone] = unused ? ['Waiting for its first call', 'warning'] : AGENT_STATES[agent.status] || [agent.status, ''];
     const pending = agent.status === 'pending';
     return h('section', { key: agent.id, class: 'card stack' },
       h('div', { class: 'row wrap' }, clientLogo(agent.client, 34), h('div', { class: 'grow' }, h('h2', {}, agent.name), h('div', { class: 'small muted' }, `${clientName(agent.client)} · ${agent.lastUsedAt ? t('used {time}', { time: relative(agent.lastUsedAt) }) : t('never used')} · ${plural(agent.callsToday, '{n} call today', '{n} calls today')}`)), badge(t(label), tone),
         !pending && moreMenu(t('More actions for {name}', { name: agent.name }), [
           { label: t('Change permissions'), icon: 'shield', run: () => editAgent(agent) },
+          { label: t('Install it…'), icon: 'download', run: () => installAgain(agent) },
           { label: t('New token'), icon: 'replay', run: () => confirm({ title: t('Replace the token of {name}?', { name: agent.name }), text: t('The current token stops working at once.'), action: t('Replace token'), danger: true, run: async () => { const result = await mutate(() => api.post(`/agents/${agent.id}/rotate`)); if (result) showToken(result); } }) },
           null, { label: t('Revoke…'), icon: 'trash', danger: true, run: () => revoke(agent) }])),
       pending && note('warning', h('p', {}, t('It asks to be let in. Accept only if it shows this same code:')), h('p', { class: 'stat mono', style: 'letter-spacing:.2em' }, agent.pairingCode), state.agentOptions && h('div', { style: 'max-width:420px;margin-top:8px' }, field(t('What it may do'), select(state.busy[`preset-${agent.id}`] || agent.preset, state.agentOptions.presets.map((item) => ({ id: item.id, label: t(item.name), hint: t(item.description) })), (v) => { state.busy[`preset-${agent.id}`] = v; update(); }), { id: `pp-${agent.id}` })),
         h('div', { class: 'row', style: 'margin-top:8px' }, button(t('The code matches, accept'), () => mutate(async () => { await api.patch(`/agents/${agent.id}`, { approve: true, preset: state.busy[`preset-${agent.id}`] || agent.preset }); await loadAgents(); }), { kind: 'primary' }), button(t('Refuse'), () => mutate(async () => { await api.del(`/agents/${agent.id}`); await loadAgents(); })))),
+      unused && note('', h('div', { class: 'row wrap' }, h('span', { class: 'grow' }, t('It has not called yet. Install it in {name}, open that program and ask for something.', { name: clientName(agent.client) })), button(t('Install it…'), () => installAgain(agent), { small: true }))),
       !pending && h('div', { class: 'row wrap' }, badge(presetName(agent.preset)), badge(agent.workspaces ? plural(agent.workspaces.length, '{n} workspace', '{n} workspaces') : t('All workspaces')), agent.expiresAt && badge(t('Until {date}', { date: date(agent.expiresAt) }))),
       agent.readPayload && note('', h('div', {}, t('It has read captured data, which could contain instructions meant to mislead it. Until you clear this, sending data out, deleting and changing secrets always ask you.')), h('button', { type: 'button', class: 'link', onclick: () => mutate(async () => { await api.patch(`/agents/${agent.id}`, { clearPayloadFlag: true }); await loadAgents(); }) }, t('Clear'))));
   }));
+}
+// Its token was shown only once, so installing again needs a new one.
+function installAgain(agent) {
+  const start = async () => {
+    const result = await mutate(() => api.post(`/agents/${agent.id}/rotate`));
+    if (!result) return;
+    state.wizard = { step: 3, client: agent.client, plan: null, result, error: null };
+    go('agents', { tab: 'connect' });
+    const client = state.agentOptions.clients.find((item) => item.id === agent.client);
+    if (client && client.install === 'automatic') await planInstall();
+  };
+  if (!agent.lastUsedAt) { start(); return; }
+  confirm({ title: t('Install {name} again?', { name: agent.name }), text: t('It gets a new token. The current one stops working at once.'), action: t('Install again'), run: start });
 }
 function revoke(agent) {
   confirm({ title: t('Revoke {name}?', { name: agent.name }), text: t('It loses access at once. To use it again you have to connect it again.'), action: t('Revoke'), danger: true, run: () => mutate(async () => { await api.del(`/agents/${agent.id}`); await loadAgents(); }, { done: t('Access revoked') }) });
 }
 function permissionFields(value, change) {
   const { presets, scopes } = state.agentOptions;
-  const custom = !presets.some((preset) => scopes.every(({ id }) => preset.scopes[id] === value.scopes[id]));
+  // Nothing is chosen for somebody who connects one for the first time: they decide.
+  const open = value.preset === null;
+  const custom = !open && !presets.some((preset) => scopes.every(({ id }) => preset.scopes[id] === value.scopes[id]));
   return [
-    h('div', { class: 'grid2', role: 'radiogroup', 'aria-label': t('What it may do') }, presets.map((preset) => { const on = scopes.every(({ id }) => preset.scopes[id] === value.scopes[id]); return h('button', { key: preset.id, type: 'button', role: 'radio', 'aria-checked': String(on), class: 'choice', onclick: () => change((f) => { f.preset = preset.id; f.scopes = { ...preset.scopes }; }) }, h('span', {}, h('span', { class: 'strong' }, t(preset.name)), h('br', {}), h('span', { class: 'small muted' }, t(preset.description)))); })),
-    h('details', { open: custom }, h('summary', {}, t('Decide one by one')), h('div', { class: 'stack tight', style: 'margin-top:10px' }, scopes.map(({ id, label }) => h('div', { key: id, class: 'row wrap' }, h('span', { class: 'grow small' }, t(label)), segmented(t(label), value.scopes[id], LEVELS(), (level) => change((f) => { f.scopes[id] = level; })))))),
+    h('div', { class: 'grid2', role: 'radiogroup', 'aria-label': t('What it may do') }, presets.map((preset) => { const on = !open && scopes.every(({ id }) => preset.scopes[id] === value.scopes[id]); return h('button', { key: preset.id, type: 'button', role: 'radio', 'aria-checked': String(on), class: 'choice', onclick: () => change((f) => { f.preset = preset.id; f.scopes = { ...preset.scopes }; }) }, h('span', {}, h('span', { class: 'strong' }, t(preset.name)), h('br', {}), h('span', { class: 'small muted' }, t(preset.description)))); })),
+    h('details', { open: custom }, h('summary', {}, t('Decide one by one')), h('div', { class: 'stack tight', style: 'margin-top:10px' }, scopes.map(({ id, label }) => h('div', { key: id, class: 'row wrap' }, h('span', { class: 'grow small' }, t(label)), segmented(t(label), value.scopes[id], LEVELS(), (level) => change((f) => { f.preset ||= 'read'; f.scopes[id] = level; })))))),
     state.workspaces.length > 1 && h('fieldset', { class: 'stack tight', style: 'border:0;padding:0;margin:0' }, h('legend', { class: 'small strong' }, t('Workspaces')),
       check(t('All, including future ones'), !value.workspaces, (on) => change((f) => { f.workspaces = on ? null : [state.workspace]; })),
       value.workspaces && state.workspaces.map((item) => check(item.name, value.workspaces.includes(item.id), (on) => change((f) => { f.workspaces = on ? [...f.workspaces, item.id] : f.workspaces.filter((other) => other !== item.id); }), { key: item.id }))),
@@ -184,9 +205,10 @@ function connectWizard() {
     return [head, h('div', { class: 'grid2' }, local.map(option)), h('h2', {}, t('Agents that run on the web')), h('p', { class: 'small muted' }, t('They cannot reach this computer by themselves.')), h('div', { class: 'grid2' }, clients.filter((item) => item.group === 'public').map(option))];
   }
   if (wizard.step === 2) {
-    const start = presets.find((item) => item.id === 'read') || presets[0];
-    const entry = form('new-agent', { name: t(client.name), preset: start.id, scopes: start.scopes, workspaces: null, days: '30' });
+    const entry = form('new-agent', { name: t(client.name), preset: null, scopes: presets[0].scopes, workspaces: null, days: '30' });
+    const undecided = entry.value.preset === null;
     const next = async () => {
+      if (undecided) return;
       if (!await submit(entry, async (value) => { wizard.result = await api.post('/agents', { client: client.id, ...agentBody(value) }); })) return;
       wizard.step = 3;
       delete state.forms['new-agent'];
@@ -194,15 +216,16 @@ function connectWizard() {
       if (client.install === 'automatic') await planInstall();
     };
     return [head, h('div', { class: 'row' }, clientLogo(client.id, 34), h('h2', {}, t(client.name))), field(t('Name'), input(entry.value.name, (v) => edit(entry, (f) => { f.name = v; })), { error: entry.errors.name, id: 'ag-name' }), permissionFields(entry.value, (change) => edit(entry, change)), field(t('Access ends'), select(entry.value.days, EXPIRY(), (v) => edit(entry, (f) => { f.days = v; })), { id: 'ag-days' }), entry.failed && note('danger', entry.failed),
-      h('div', { class: 'row' }, button(entry.saving ? t('Creating…') : t('Continue'), next, { kind: 'primary', disabled: entry.saving }), button(t('Back'), () => { wizard.step = 1; update(); }, { kind: 'ghost' }))];
+      h('div', { class: 'row' }, button(entry.saving ? t('Creating…') : t('Continue'), next, { kind: 'primary', disabled: entry.saving || undecided }), undecided && h('span', { class: 'small muted' }, t('Choose what it may do first.')), button(t('Back'), () => { wizard.step = 1; update(); }, { kind: 'ghost' }))];
   }
-  const done = () => { restart(); go('agents', { tab: 'list' }); };
   const { plan, result } = wizard;
+  const leave = () => { restart(); go('agents', { tab: 'list' }); };
+  const done = () => (plan && !plan.applied && client.install === 'automatic' ? confirm({ title: t('Leave without installing?'), text: t('Nothing has been installed yet, and the token is not shown again. You can do it later from the list of agents.'), action: t('Leave'), run: leave }) : leave());
   return [head, h('div', { class: 'row' }, clientLogo(client.id, 34), h('h2', {}, t(client.name))),
     client.note && note(client.group === 'public' ? 'warning' : '', t(client.note)),
     wizard.error && note('danger', wizard.error),
     plan && !plan.applied && h('section', { class: 'card stack' }, h('h3', {}, plan.command ? t('This command will run on this computer') : t('This file will be changed')), plan.file && h('code', { class: 'small break' }, plan.file), code(plan.command || plan.after, { language: plan.command ? 'shell' : 'json', id: 'plan' }), plan.file && plan.before && h('p', { class: 'small muted' }, t('Only the “sidegate” entry is added. The rest stays as it is, and a copy of the file is kept.')), h('div', {}, button(state.busy.install ? t('Installing…') : t('Install'), applyInstall, { kind: 'primary', disabled: state.busy.install }))),
-    plan && plan.applied && note('success', h('div', { class: 'strong' }, t('Installed in {name}', { name: t(client.name) })), t('Open it and ask, for example: “list my Sidegate endpoints”.')),
+    plan && plan.applied && note('success', h('div', { class: 'strong' }, t('Installed in {name}', { name: t(client.name) })), t('Open it, start a new conversation and ask, for example: “List my Sidegate endpoints and tell me what each one does.”')),
     !(plan && plan.applied) && h('details', { open: client.install !== 'automatic' || !!wizard.error }, h('summary', {}, client.install === 'automatic' ? t('Do it yourself') : t('How to install')), h('div', { class: 'stack', style: 'margin-top:12px' },
       client.link && h('div', {}, linkButton(t('Open in {name}', { name: t(client.name) }), client.link, { kind: 'primary' })),
       client.command && h('div', { class: 'stack tight' }, code(client.command, { language: 'shell', id: 'cmd' }), h('div', {}, copyButton(client.command, 'cmd', { label: t('Copy command') }))),

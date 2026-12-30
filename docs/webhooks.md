@@ -37,7 +37,8 @@ To be reached by a provider on the internet, see [Public access](public-access.m
 ## Check signatures
 
 Turn on **Verify signatures**, choose the provider and paste its signing secret.
-Requests with a wrong or missing signature get `401` and stay in the list, marked.
+Requests with a wrong or missing signature get `401` and stay in the list, marked. The
+secret can be added later; until then every request is refused, and the webhook says so.
 
 | Provider | Header | Algorithm |
 | --- | --- | --- |
@@ -111,12 +112,13 @@ and Slack (`url_verification`).
 
 **Replay** sends a stored request again to your app or another address, after
 changing the body or headers if you like. Credentials do not go to a new address
-unless you say so. Choose *Sign again* when the signature has a time limit: the old one
-would have expired.
+unless you say so. *Sign again* is on when the secret is known, because the old signature
+may have expired. What you send again or try out from here is marked in the list.
 
 ## Compare
 
-Select two requests, with the checkbox or <kbd>X</kbd>, and choose **Compare**.
+Select two requests, with the checkbox or <kbd>X</kbd>, and choose **Compare**. The older
+one comes first, and you can compare the body, the headers, the query or the answers.
 
 ![Two events side by side, with the differences marked](screenshots/compare.webp)
 

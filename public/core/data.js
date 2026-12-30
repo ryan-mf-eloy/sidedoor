@@ -261,7 +261,8 @@ export async function enter(route) {
       const wanted = route.query.selected || (window.innerWidth > 900 && state.feed.items[0] && state.feed.items[0].id);
       if (wanted && state.route === route) await showPreview(wanted);
     }
-    if (route.name === 'request') { if (!state.request || state.request.id !== route.params.request) set({ request: null, replay: null, requestTab: route.query.tab || 'body' }); await openRequest(route.params.request); }
+    if (route.name === 'request') { if (!state.request || state.request.id !== route.params.request) set({ request: null, replay: null, requestTab: route.query.tab || 'body' }); await openRequest(route.params.request); if (route.query.replay && !state.replay && state.route === route) { const { newReplay } = await import('../features/traffic.js'); set({ replay: newReplay(state.request, state.endpoint) }); } }
+    if (route.name === 'endpoint' && route.params.tab === 'deliveries' && route.query.run) await openRun(route.query.run).catch(() => {});
     if (route.name === 'compare') set({ compare: await api.get(`/requests/diff?a=${route.params.a}&b=${route.params.b}`) });
   } catch (error) {
     if (state.route !== route) return;

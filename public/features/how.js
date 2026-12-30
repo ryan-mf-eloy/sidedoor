@@ -18,19 +18,24 @@ function guard({ auth, hmac, rate }) {
     rate.enabled && t('{n} per {window}', { n: number(rate.limit), window: t(rate.window) }),
   ].filter(Boolean).join(', ');
 }
-const checkStop = (endpoint, to) => { const rules = guard(endpoint.config); return { id: 'check', icon: 'shield', to, off: !rules, title: rules ? t('It is checked') : t('Everyone is let in'), text: rules || t('Ask for a token or a signature') }; };
+// Turned on, but with nothing to check against: then nobody gets in.
+export const missingCredential = ({ auth, hmac }) => (hmac.enabled && !hmac.secret ? t('Add the signing secret') : auth.enabled && !(auth.method === 'basic' ? auth.user && auth.pass : auth.token) ? t('Add the credentials') : null);
+// Only noted, not refused, when the signature is checked without rejecting.
+const refusesAll = ({ config }) => !!missingCredential(config) && !(config.hmac.enabled && !config.hmac.secret && !config.hmac.reject);
+const checkStop = (endpoint, to) => { const missing = missingCredential(endpoint.config); if (missing) return { id: 'check', icon: 'warning', tone: 'warning', to, title: refusesAll(endpoint) ? t('Everything is refused') : t('Nothing can be checked'), text: missing }; const rules = guard(endpoint.config); return { id: 'check', icon: 'shield', to, off: !rules, title: rules ? t('It is checked') : t('Everyone is let in'), text: rules || t('Ask for a token or a signature') }; };
 const traffic = (endpoint) => (endpoint.requestCount ? `${plural(endpoint.requestCount, '{n} request', '{n} requests')} · ${relative(endpoint.lastActivity)}` : t('Nothing came yet'));
 
 function webhookStops(endpoint, at) {
   const rules = (endpoint.config.rules || []).filter((rule) => rule.enabled !== false).length;
   const target = endpoint.forwardTarget;
+  const refused = refusesAll(endpoint);
   return [
     { id: 'call', icon: 'globe', title: t('A provider calls'), text: `/${endpoint.slug}` },
     checkStop(endpoint, at('settings')),
     { id: 'keep', icon: 'inbox', to: at('traffic'), title: t('You see it here'), text: traffic(endpoint) },
     rules > 0 && { id: 'rules', icon: 'compare', to: at('behavior'), title: t('Rules decide'), text: plural(rules, '{n} rule', '{n} rules') },
-    { id: 'forward', icon: 'send', to: at('behavior'), off: !target, title: target ? t('Your app gets it too') : t('It stops here'), text: target ? bare(target) : t('Pass it on to your app') },
-    { id: 'answer', icon: 'replay', to: at('behavior'), title: t('The provider gets an answer'), text: target ? t('The one of your app') : endpoint.answer ? t('Yours: status {status}', { status: endpoint.answer.status || 200 }) : t('Status 200') },
+    { id: 'forward', icon: 'send', to: at('behavior'), off: !target, ...(refused && target ? { off: true, title: t('Your app gets nothing'), text: bare(target) } : { title: target ? t('Your app gets it too') : t('It stops here'), text: target ? bare(target) : t('Pass it on to your app') }) },
+    { id: 'answer', icon: 'replay', to: at('behavior'), title: t('The provider gets an answer'), text: refused ? t('Status 401, refused') : target ? t('The one of your app') : endpoint.answer ? t('Yours: status {status}', { status: endpoint.answer.status || 200 }) : t('Status 200') },
   ];
 }
 export function answerText(route) {
@@ -47,12 +52,13 @@ function mockStops(endpoint, routes, at) {
   const single = routes.length === 1;
   const rules = routes.reduce((sum, item) => sum + (item.matchRules || []).filter((rule) => rule.enabled).length, 0);
   const calls = callbacksOf(routes);
+  const failed = calls.length > 0 && state.runs[0] && state.runs[0].endpointId === endpoint.id && ['failed', 'completed_with_failures'].includes(state.runs[0].status);
   return [
     { id: 'call', icon: 'globe', title: t('Your app calls'), text: single ? `${route.methods.join(', ')} /${endpoint.slug}${route.path === '/' ? '' : route.path}` : plural(routes.length, '{n} route', '{n} routes'), to: at('behavior') },
     checkStop(endpoint, at('settings')),
     rules > 0 && { id: 'rules', icon: 'compare', to: at('behavior', { part: 'rules' }), title: t('Rules pick the answer'), text: plural(rules, '{n} rule', '{n} rules') },
-    { id: 'answer', icon: 'replay', to: at('behavior'), title: t('It gets an answer'), text: single ? answerText(route) : t('The one of its route') },
-    { id: 'callbacks', icon: 'send', to: at('behavior', { part: 'callbacks' }), off: !calls.length, title: calls.length ? t('Your app is called back') : t('No webhook afterwards'), text: calls.length ? (calls.length === 1 ? bare(calls[0].request.url) : plural(calls.length, '{n} callback', '{n} callbacks')) : t('Send one after the answer') },
+    { id: 'answer', icon: 'replay', to: at('behavior'), title: t('It gets an answer'), text: refusesAll(endpoint) ? t('Status 401, refused') : single ? answerText(route) : t('The one of its route') },
+    { id: 'callbacks', icon: 'send', to: failed ? at('deliveries') : at('behavior', { part: 'callbacks' }), off: !calls.length, tone: failed ? 'danger' : undefined, title: failed ? t('The last callback failed') : calls.length ? t('Your app is called back') : t('No callback'), text: failed ? t('See what happened') : calls.length ? (calls.length === 1 ? bare(calls[0].request.url) : plural(calls.length, '{n} callback', '{n} callbacks')) : t('Send one after the answer') },
     { id: 'keep', icon: 'inbox', to: at('traffic'), title: t('You see it here'), text: traffic(endpoint) },
   ];
 }
@@ -129,7 +135,8 @@ const WORDS = () => [
   [t('Traffic'), t('Every request that came in, with its content, its answer and what happened to it. Any of them can be sent again.')],
   [t('Test'), t('Steps that call your app and check what happens, one after the other.')],
   [t('Environment'), t('Addresses and secrets that tests use, so that the same test runs on your computer and on a server.')],
-  [t('Workspace'), t('A separate place with its own endpoints and tests, for a client or a project.')],
+  [t('Project, suite'), t('Headings in a list. A project groups webhooks and mocks, a suite groups tests, which can then run together.')],
+  [t('Workspace'), t('A separate place with its own endpoints and tests, for example one for each client.')],
   [t('Public access'), t('A tunnel that lets services on the internet reach your endpoints. This window stays private.')],
   [t('Agent'), t('A program such as Claude or Cursor that may work here, within limits you set.')],
 ];

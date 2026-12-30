@@ -3,6 +3,7 @@
 // service.js), so nothing depends on this being complete.
 // api: { ctx, inside(workspaceId) }
 import { ownAddress, reaches } from '../api/reach.js';
+import { withScheme } from '../lib/target.js';
 import { allSteps } from './definition.js';
 
 export const UNKNOWN = 'an address that is only known during the run';
@@ -68,10 +69,10 @@ export function outlook(api, workspaceId, definitions, env, given = {}) {
     for (const name of leaves({ ...definition, steps, cleanup: [] }, resolve)) later.add(name);
     for (const step of steps) if (step.type === 'group' && (step.each || step.times)) for (const name of ['index', 'number', step.as || 'item']) later.add(name);
     for (const row of rows) {
-      const known = { sidegate: home, ...definition.variables, ...outer, ...row, ...values, ...given };
+      const known = { sidegate: home, ...definition.variables, ...Object.fromEntries(Object.entries(outer).filter(([name, value]) => value !== '' || !Object.hasOwn(definition.variables, name))), ...row, ...values, ...given };
       const fill = filler(known, (name) => Object.hasOwn(given, name) || !(later.has(name) || later.has('*')));
       const add = (address) => {
-        let text = fill(address).trim();
+        let text = withScheme(fill(address).trim());
         if (text.startsWith('/')) { if (!known.baseUrl && !later.has('baseUrl')) { unset.add('baseUrl'); return; } text = fill('{{baseUrl}}').replace(/\/$/, '') + text; }
         const found = placesOf(text, api);
         if (found) { for (const place of found) places.add(place); return; }
@@ -80,7 +81,7 @@ export function outlook(api, workspaceId, definitions, env, given = {}) {
       };
       // An address, or the name of an endpoint.
       const target = (value) => {
-        const wanted = fill(value).trim();
+        const wanted = withScheme(fill(value).trim());
         if (/^(https?|wss?):|\{\{/i.test(wanted) || (/^\/./.test(wanted) && (known.baseUrl || later.has('baseUrl')))) return add(wanted);
         const name = wanted.replace(/^\//, '');
         const found = endpoint.get(workspaceId, name, name, name);
@@ -113,7 +114,7 @@ export function placesIn(values, api) {
   const out = new Set();
   const visit = (value) => {
     if (value && typeof value === 'object') { for (const item of Object.values(value)) visit(item); return; }
-    const text = fill(value).trim();
+    const text = withScheme(fill(value).trim());
     const url = /^(https?|wss?):/i.test(text) || /^\{\{[^{}]*\}\}:\/\//.test(text) ? text : HOST.test(text) ? `http://${text}` : null;
     if (!url) return;
     // The address of all endpoints here says nothing yet: the steps do.

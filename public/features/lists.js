@@ -4,7 +4,8 @@ import * as api from '../core/api.js';
 import { number, plural, relative, t } from '../core/i18n.js';
 import { edit, form, forgetForms, isDirty, mutate, openDialog, set, state, submit, toast, update } from '../core/store.js';
 import { go, href, loadDashboard, loadEndpoints, loadState } from '../core/data.js';
-import { badge, button, code, codeEditor, confirm, copyButton, copyIcon, dialogView, empty, field, input, linkButton, method, METHODS, moreMenu, outcome, protocolName, saveBar, searchInput, segmented, select, status, suggest, toggle } from '../components/base.js';
+import { loadTests } from '../core/tests.js';
+import { badge, button, callName, code, codeEditor, confirm, copyButton, copyIcon, dialogView, empty, field, icon, input, isCall, linkButton, method, METHODS, moreMenu, originBadge, outcome, protocolName, saveBar, searchInput, segmented, select, status, suggest, toggle } from '../components/base.js';
 import { importScreen, mockStart, packScreen } from './import.js';
 import { sdlCheck } from './realtime.js';
 import { emptyWay, newFlow, wayCard } from './how.js';
@@ -23,19 +24,36 @@ export const PROVIDERS = [['custom', 'Custom'], ['stripe', 'Stripe'], ['github',
 export const slugify = (text) => String(text || '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
 
 // ---------------- dashboard ----------------
-// The Pix pack, with one charge created and paid, so that every screen has something.
+// A mock that answers and calls back, the webhook it calls, and a test of both: one
+// call goes through all of it. What was added is remembered, to be taken out again.
+const SAMPLE = 'sidegate.sample';
+const sampleOf = () => { try { const found = JSON.parse(localStorage.getItem(SAMPLE)); return found && found.workspace === state.workspace && state.endpoints.some((item) => item.id === found.mock) ? found : null; } catch { return null; } };
 async function loadSample() {
   const done = await mutate(async () => {
-    const { created } = await api.post('/packs/pix', { workspaceId: state.workspace });
-    const pix = created.find((item) => item.slug === 'pix');
-    const call = (method, path, body) => api.post('/events/send', { endpointId: pix.id, method, path, body: body ? JSON.stringify(body) : '{}' });
-    const txid = Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join('');
-    await call('PUT', `/v2/cob/${txid}`, { calendario: { expiracao: 3600 }, valor: { original: '129.90' }, chave: 'shop@example.com' });
-    await call('POST', `/simulate/pay/${txid}`);
-    await call('GET', `/v2/cob/${txid}`);
-    return created;
-  }, { busy: 'sample', done: t('Sample data added. Everything in it can be deleted.') });
-  if (done) await Promise.all([loadEndpoints(), loadState(), loadDashboard()]);
+    const hook = await api.post('/endpoints', { type: 'inspector', name: t('Shop webhook (sample)'), slug: 'sample-shop', workspaceId: state.workspace });
+    const mock = await api.post('/endpoints', { type: 'mock', name: t('Payments API (sample)'), slug: 'sample-payments', workspaceId: state.workspace, method: 'POST', path: '/charges', scenarios: [{ name: 'Approved', status: 201, body: '{\n  "id": "ch_{{randomInt 1000 9999}}",\n  "status": "paid",\n  "amount": {{request.body.amount}}\n}' }, { name: 'Declined', status: 402, body: '{\n  "error": "card_declined"\n}' }] });
+    await api.post(`/scenarios/${mock.scenarios[0].id}/events`, { name: 'payment.confirmed', request: { method: 'POST', url: hook.urls.local, payload: '{\n  "type": "payment.confirmed",\n  "charge": "{{response.body.id}}"\n}', contentType: 'application/json' }, schedule: { delayMs: 300 } });
+    const call = await api.post('/events/send', { endpointId: mock.id, method: 'POST', path: '/charges', body: '{"amount": 4990, "currency": "usd"}' });
+    const test = await api.post('/tests', { workspaceId: state.workspace, name: t('A payment is approved and confirmed (sample)'), steps: [
+      { name: t('Pay'), request: `POST {{sidegate}}/${mock.slug}/charges`, body: { amount: 4990 }, checks: [{ status: 201 }, { 'body.status': 'paid' }], save: { chargeId: 'body.id' } },
+      { name: t('The shop is told'), expect: hook.slug, where: [{ when: 'body', key: 'charge', value: '{{chargeId}}' }], exactly: 1, watch: '200ms' },
+    ] });
+    localStorage.setItem(SAMPLE, JSON.stringify({ workspace: state.workspace, mock: mock.id, hook: hook.id, test: test.id, call: call.requestId }));
+    return true;
+  }, { busy: 'sample', done: t('Sample data added.') });
+  if (done) await Promise.all([loadEndpoints(), loadState(), loadDashboard(), loadTests()]);
+}
+const removeSample = (sample) => mutate(async () => {
+  for (const path of [`/tests/${sample.test}`, `/endpoints/${sample.mock}`, `/endpoints/${sample.hook}`]) await api.del(path).catch((error) => { if (error.status !== 404) throw error; });
+  localStorage.removeItem(SAMPLE);
+  await Promise.all([loadEndpoints(), loadState(), loadDashboard(), loadTests()]);
+}, { busy: 'sample', done: t('Sample data removed') });
+function sampleCard(sample) {
+  const look = (icon_, title, text, to) => h('a', { class: 'choice', href: to }, icon(icon_, { w: 20 }), h('span', {}, h('span', { class: 'strong' }, title), h('br', {}), h('span', { class: 'muted small' }, text)));
+  return h('section', { class: 'card stack' }, h('div', { class: 'row wrap' }, h('div', { class: 'grow' }, h('h2', {}, t('Look around in the sample')), h('p', { class: 'small muted' }, t('A shop pays through a payments API that does not exist, and is told when the payment is confirmed.'))), button(t('Remove sample data'), () => removeSample(sample), { small: true, icon: 'trash', disabled: state.busy.sample })),
+    h('div', { class: 'ways' }, look('mock', t('See a mock answer'), t('A call to the payments API, and what it answered.'), sample.call ? href('request', { id: sample.mock, request: sample.call }) : href('endpoint', { id: sample.mock, tab: 'overview' })),
+      look('webhook', t('See a webhook that came in'), t('The confirmation the shop received afterwards.'), href('endpoint', { id: sample.hook, tab: 'traffic' })),
+      look('flask', t('Run a test'), t('It pays, and checks that the shop was told once.'), href('test', { test: sample.test, part: '' }))));
 }
 // First what one can do here; then, with an endpoint, the way to its first request.
 function onboarding() {
@@ -78,7 +96,7 @@ export function dashboard() {
   const failing = tests.filter((test) => test.last && test.last.status === 'failed').length;
   return h('div', { class: 'page' },
     h('div', { class: 'page-head' }, h('h1', { class: 'grow' }, t('Dashboard')), endpoints.length > 0 && [linkButton(t('New webhook'), href('new', { kind: 'webhook' }), { icon: 'plus' }), linkButton(t('New mock'), href('new', { kind: 'mock' }), { icon: 'plus' }), linkButton(t('Tests'), href('tests'), { icon: 'flask' })]),
-    (!endpoints.length || !activity.length) && onboarding(),
+    (!endpoints.length || !activity.length) && onboarding(), sampleOf() && sampleCard(sampleOf()),
     endpoints.length > 0 && h('div', { class: 'grid3' }, stat(t('Webhooks'), counts.webhooks, href('webhooks')), stat(t('Mock servers'), counts.mocks, href('mocks')), tests.length > 0 && stat(t('Tests'), tests.length, href('tests'), failing > 0 && badge(t('{n} failing', { n: number(failing) }), 'danger')), stat(t('Requests stored'), counts.totalRequests, href('settings'))),
     overview && (overview.total > 0 || activity.length > 0) && h('section', { class: 'card stack' },
       h('div', { class: 'row wrap' }, h('h2', { class: 'grow' }, t('Traffic')), segmented(t('Period'), state.overviewPeriod, [['24h', '24h'], ['7d', t('7 days')], ['30d', t('30 days')]], (period) => { state.overviewPeriod = period; loadDashboard(); update(); })),
@@ -87,7 +105,7 @@ export function dashboard() {
       h('div', { class: 'row wrap small' }, h('span', { class: 'strong' }, plural(overview.total, '{n} request', '{n} requests')), badge(`2xx ${number(overview.statusBreakdown.ok)}`, 'success'), badge(`4xx ${number(overview.statusBreakdown.clientError)}`, overview.statusBreakdown.clientError ? 'warning' : ''), badge(`5xx ${number(overview.statusBreakdown.serverError)}`, overview.statusBreakdown.serverError ? 'danger' : ''))),
     activity.length > 0 && h('section', { class: 'stack tight' }, h('h2', {}, t('Latest requests')),
       h('div', { class: 'card flush' }, activity.map((item) => h('a', { key: item.id, class: 'list-row', href: href('request', { id: item.endpointId, request: item.id }, { from: 'dashboard' }) },
-        method(item.method), h('span', { class: 'grow ellipsis' }, item.event || item.path), h('span', { class: 'muted small ellipsis wide-only', style: 'max-width:28%' }, item.epName), outcome(item), status(item.status), h('span', { class: 'muted small nowrap wide-only' }, relative(item.receivedAt)))))));
+        method(item.method), h('span', { class: 'grow ellipsis' }, callName(item), isCall(item) && item.event && h('span', { class: 'muted' }, ` · ${item.event}`)), originBadge(item), h('span', { class: 'muted small ellipsis wide-only', style: 'max-width:28%' }, item.epName), outcome(item), status(item.status), h('span', { class: 'muted small nowrap wide-only' }, relative(item.receivedAt)))))));
 }
 
 // ---------------- lists ----------------
@@ -107,7 +125,7 @@ function deleteEndpoint(endpoint) {
   });
 }
 function projectSelect(value, onpick) {
-  return field(t('Project'), suggest(value || '', onpick, state.projects.map((item) => item.name), { placeholder: t('Optional. Pick one or type a new name') }));
+  return field(t('Project'), suggest(value || '', onpick, state.projects.map((item) => item.name), { placeholder: t('Optional. Pick one or type a new name') }), { hint: t('Only a heading in the list.') });
 }
 function editEndpoint(endpoint) {
   const key = `ep-${endpoint.id}-identity`;
@@ -225,7 +243,7 @@ export function createScreen() {
       mock && value.protocol === 'graphql' && h('div', { class: 'field' }, h('span', { class: 'label' }, t('Schema')), codeEditor(value.sdl, (v, editor) => { change('sdl')(v); sdlCheck(v, editor); }, { language: 'graphql', rows: 9, label: t('Schema'), onready: (editor) => sdlCheck(editor.value, editor) }), errors.sdl && h('div', { class: 'error', role: 'alert' }, errors.sdl)),
       !mock && [
         toggle(t('Verify signatures'), value.validate, () => change('validate')(!value.validate), { hint: t('Refuse requests the provider did not sign.') }),
-        value.validate && h('div', { class: 'grid2' }, field(t('Provider'), select(value.provider, PROVIDERS, change('provider'))), field(t('Signing secret'), input(value.hmacSecret, change('hmacSecret'), { mono: true, type: 'password', autocomplete: 'new-password' }), { hint: t('You can add it later, once the provider shows it.') })),
+        value.validate && h('div', { class: 'grid2' }, field(t('Provider'), select(value.provider, PROVIDERS, change('provider'))), field(t('Signing secret'), input(value.hmacSecret, change('hmacSecret'), { mono: true, type: 'password', autocomplete: 'new-password' }), { hint: t('You can add it later, once the provider shows it. Until then every request is refused.') })),
         field(t('Forward to'), input(value.forwardTarget, change('forwardTarget'), { mono: true, placeholder: 'http://localhost:3000/webhook' }), { error: errors.forwardTarget, hint: t('Optional. Your app receives every request too.') }),
       ],
       projectSelect(value.projectName, change('projectName')),

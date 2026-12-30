@@ -46,12 +46,14 @@ const SUMMARY_COLUMNS = `id, endpoint_id, seq, method, path, status, ip, size, r
 function hydrateMatchRule(r) {
   return { id: r.id, when: r.when_field, key: r.key, op: r.op, value: r.value, then: r.then_scenario_id, position: r.position, enabled: !!r.enabled, routeId: r.route_id, conditions: r.conditions ? safeParse(r.conditions, null) : null };
 }
+// Sent from here to try something out, or again; null for what came by itself.
+const originOf = (value) => ({ replayOf: value && value !== 'test' ? value : null, origin: !value ? null : value === 'test' ? 'test' : 'replay' });
 function hydrateSummary(r) {
   return {
     id: r.id, endpointId: r.endpoint_id, seq: r.seq, method: r.method, path: r.path, status: r.status, ip: r.ip, size: r.size,
     receivedAt: r.received_at, event: r.event_label, scenarioId: r.scenario_id, contentType: r.content_type,
     responseStatus: r.response_status, signature: r.signature, outcome: r.outcome, note: r.note, durationMs: r.duration_ms,
-    replayOf: r.replay_of, ruleId: r.rule_id, forwardedTo: r.forwarded_to, pinned: !!r.pinned, annotation: r.annotation || '', rawQuery: r.query_raw || '', bodyPreview: r.body_preview,
+    ...originOf(r.replay_of), ruleId: r.rule_id, forwardedTo: r.forwarded_to, pinned: !!r.pinned, annotation: r.annotation || '', rawQuery: r.query_raw || '', bodyPreview: r.body_preview,
   };
 }
 
@@ -604,6 +606,22 @@ export class Store {
     return this.db.prepare(`SELECT * FROM event_runs ${where} ORDER BY created_at DESC LIMIT ?`).all(...values, safeLimit)
       .map((row) => this.hydrateEventRun(row));
   }
+  // What was sent after one request, in short.
+  callbacksOf(requestId) {
+    const row = this.db.prepare('SELECT id FROM event_runs WHERE request_id=? ORDER BY created_at DESC, rowid DESC LIMIT 1').get(requestId);
+    if (!row) return null;
+    const run = this.getEventRun(row.id, { details: true });
+    const bad = run.jobs.find((job) => job.lastError || job.status === 'failed') || run.jobs[0] || {};
+    const last = (bad.attempts || []).at(-1) || {};
+    return { runId: run.id, status: run.status, total: run.jobs.length, target: last.requestUrl || null, responseStatus: last.responseStatus ?? null, error: bad.lastError || last.error || null };
+  }
+  // The same callbacks once more, as they are set up now.
+  againEventRun(id) {
+    const row = this.db.prepare('SELECT * FROM event_runs WHERE id=?').get(id);
+    if (!row) return null;
+    const events = this.listScenarioEvents(row.scenario_id).filter((event) => event.enabled);
+    return events.length ? this.createEventRun({ endpointId: row.endpoint_id, scenarioId: row.scenario_id, requestId: row.request_id, source: 'test', events, context: safeParse(row.context, {}) || {} }) : null;
+  }
   nextEventJobAt(now = 0) {
     const row = this.db.prepare(
       `SELECT MIN(j.scheduled_at) AS at FROM event_jobs j
@@ -1134,7 +1152,7 @@ export class Store {
       rawHeaders: safeParse(r.headers_raw, null), rawQuery: r.query_raw || '',
       // Present when the readable body is not what was sent (binary or compressed).
       bodyBase64: r.body_raw ? Buffer.from(r.body_raw).toString('base64') : null,
-      durationMs: r.duration_ms, replayOf: r.replay_of, ruleId: r.rule_id, routeId: r.route_id, forwardedTo: r.forwarded_to, pinned: !!r.pinned, annotation: r.annotation || '',
+      durationMs: r.duration_ms, ...originOf(r.replay_of), ruleId: r.rule_id, routeId: r.route_id, forwardedTo: r.forwarded_to, pinned: !!r.pinned, annotation: r.annotation || '',
     };
   }
   getRequest(id) { return this.hydrateRequest(this.db.prepare('SELECT * FROM requests WHERE id=?').get(id)); }

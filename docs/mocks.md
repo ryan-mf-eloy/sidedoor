@@ -135,7 +135,8 @@ the same, without holding up the answer.
 - Network errors, timeouts, `408`, `425`, `429` and `5xx` are tried again; other
   answers are final. A callback may therefore arrive more than once, as in real life.
 - They survive a restart. Editing a callback does not change those already waiting.
-- Under **Callbacks sent** you see each attempt, with credentials hidden.
+- The call they belong to shows how they ended. **Callbacks sent** has every attempt, with
+  credentials hidden, and **Send again**.
 - The destination must be a fixed address. Redirects are not followed.
 
 ## Templates
@@ -164,6 +165,6 @@ cannot come from a request.
 
 ## Memory
 
-A mock can remember: what one call creates, another can read. The `actions` of a scenario `set`, `add`, `merge` or `delete` values when it answers.
+A mock can remember: what one call creates, another can read. The `actions` of a response `set`, `add`, `merge` or `delete` values when it answers.
 Rules can test them with *state*. **Reset** forgets everything and restarts
 sequences.

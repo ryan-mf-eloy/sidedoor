@@ -186,6 +186,7 @@ export const ROUTES = {
   'POST /scenarios/:id/event-runs/test': write('run', 'created', 'Send the callbacks of a scenario now', obj({ request: jsonObject(), response: jsonObject() }), { owner: 'scenario' }),
   'GET /endpoints/:id/event-runs': read('List callback runs', { owner: 'endpoint' }),
   'GET /event-runs/:id': read('One callback run with its attempts', { owner: 'run' }),
+  'POST /event-runs/:id/again': write('run', 'created', 'Send the callbacks of a run once more', none, { owner: 'run' }),
   'POST /event-runs/:id/cancel': write('run', 'updated', 'Cancel what is left of a run', none, { owner: 'run' }),
 
   'POST /endpoints/:id/match-rules': write('match-rule', 'created', 'Add a matching rule', obj(matchRuleFields, ['then']), { owner: 'endpoint' }),

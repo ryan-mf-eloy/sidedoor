@@ -2,7 +2,7 @@
 import * as api from './api.js';
 import { plural, t } from './i18n.js';
 import { mutate, set, state, throttle, toast, update } from './store.js';
-import { go, href } from './data.js';
+import { go, href, replaceQuery } from './data.js';
 import { resultsById, testDraft, testForApi } from './test-drafts.js';
 
 export const finished = (run) => !!run && !['queued', 'running'].includes(run.status);
@@ -51,6 +51,12 @@ async function follow(runId, wanted) {
   // A stored run is about the test as it was then.
   if (view.own !== run.id && !view.ran && state.test) { view.older = state.test.updatedAt > run.startedAt; if (!view.older) view.ran = asWritten(testForApi(testDraft(state.test))); }
   Object.assign(view, { run, rows, result: result || (finished(run) ? row || null : null), live: finished(run) ? new Map() : view.live });
+  // Straight after a run the step that failed is the one to look at.
+  if (view.jump && finished(run) && result) {
+    view.jump = false;
+    const bad = result.status === 'failed' && [...resultsById(result).values()].find((step) => step.status === 'failed' && !step.children);
+    if (bad && state.route.name === 'test' && !state.route.params.part) replaceQuery({ ...state.route.query, step: bad.id });
+  }
   update();
 }
 export const showRow = (id) => mutate(() => follow(state.testView.run.id, id));
@@ -58,6 +64,7 @@ export async function runDraft(test, definition) {
   const view = state.testView;
   view.ran = asWritten(definition);
   view.older = false;
+  view.jump = true;
   const run = await api.post('/test-runs', { definition: { ...definition, id: test.id }, workspaceId: test.workspaceId, label: definition.name, ...chosen() });
   if (state.testView !== view) return run;
   Object.assign(view, { run, own: run.id, rows: [], result: null, live: new Map() });

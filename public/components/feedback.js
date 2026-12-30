@@ -18,6 +18,7 @@ const fieldName = (path) => path.replace(/\.(\d+)\./g, (_all, i) => ` ${Number(i
 // Save / discard for a form, with its outcome always on screen.
 export function saveBar(entry, save, { label = t('Save changes'), always = false, failure = t('Not saved. {reason}'), describe = fieldName } = {}) {
   const dirty = isDirty(entry);
+  entry.save = save; // so that others can save it, see openSendEvent
   // Nothing to save, nothing to show: the bar appears with the first change.
   if (!dirty && !always && !entry.saving && !entry.failed && !entry.savedAt && !entry.theirs) return null;
   const listed = Object.entries(entry.errors);

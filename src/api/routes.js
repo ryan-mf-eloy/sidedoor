@@ -1,6 +1,7 @@
 // All admin REST handlers. Each handler receives a request context (rc) with
 // { ctx, params, query, body, req, res } and returns a JSON-serializable value,
 // or writes to rc.res directly (downloads/SSE) and returns undefined.
+import { randomUUID } from 'node:crypto';
 import { Router, ApiError } from './router.js';
 import { slugify, newId } from '../lib/ids.js';
 import { presetFor } from '../lib/hmac.js';
@@ -27,8 +28,8 @@ import { applyConfig } from './applyConfig.js';
 import { sendProviderEvent } from './sendEvent.js';
 import { simulateDeliveries } from './simulate.js';
 import { PACKS, packText } from '../packs/index.js';
-import { TUNNELS } from '../lib/tunnel.js';
-import { targetProblem } from '../lib/target.js';
+import { TUNNELS, installedTunnels } from '../lib/tunnel.js';
+import { TAG_HEADER, targetProblem } from '../lib/target.js';
 import { schemaProblem } from '../lib/jsonSchema.js';
 import { ImportError, planImport } from '../lib/importers.js';
 import { diffConfig, exportConfig, readConfig, toYaml } from '../lib/configFile.js';
@@ -169,9 +170,12 @@ function assertRealtimeEndpoint(ep) {
   return ep;
 }
 
+const takenBy = (store, slug) => { const other = store.getEndpointBySlug(slug); return `This address is already used${other ? ` by “${other.name}”` : ''}. Try ${uniqueSlug(store, slug)}`; };
 function forwardTargetOrThrow(ctx, value) {
-  const target = value == null ? '' : String(value).trim();
-  if (!target) return null;
+  const typed = value == null ? '' : String(value).trim();
+  if (!typed) return null;
+  // Without http:// it can only be a host.
+  const target = /^[a-z][a-z\d+.-]*:\/\//i.test(typed) || !/^(localhost|[\w-]+(\.[\w-]+)+|[\w.-]+(?=:\d))(:\d+)?([/?#]|$)/i.test(typed) ? typed : `http://${typed}`;
   const problem = targetProblem(target, { adminPort: ctx.adminPort });
   if (problem) throw new ApiError(400, problem, { forwardTarget: problem });
   return target;
@@ -515,7 +519,7 @@ export function createApiRouter() {
     if (body.slug != null) {
       const slug = slugify(body.slug);
       if (!slug) throw new ApiError(400, 'Invalid slug', { slug: 'A slug is required' });
-      if (store.slugExists(slug, params.id)) throw new ApiError(400, 'Slug in use', { slug: 'That slug is already in use' });
+      if (store.slugExists(slug, params.id)) throw new ApiError(400, 'Address in use', { slug: takenBy(store, slug) });
       patch.slug = slug;
     }
     if (body.projectName || body.projectId) patch.projectId = resolveProject(store, cur.workspace_id, body);
@@ -873,6 +877,15 @@ export function createApiRouter() {
     return run;
   });
 
+  r.post('/event-runs/:id/again', ({ ctx, params }) => {
+    if (!ctx.store.getEventRun(params.id)) throw new ApiError(404, 'Delivery run not found');
+    const run = ctx.store.againEventRun(params.id);
+    if (!run) throw new ApiError(409, 'This response has no callbacks any more');
+    ctx.events.broadcast('delivery', { endpointId: run.endpointId, run });
+    if (ctx.dispatcher) ctx.dispatcher.wake();
+    return run;
+  });
+
   // ---------- match rules ----------
   r.post('/endpoints/:id/match-rules', ({ ctx, params, body }) => {
     const ep = ctx.store.getRawEndpoint(params.id);
@@ -944,8 +957,10 @@ export function createApiRouter() {
     const a = ctx.store.getRequest(query.a);
     const b = ctx.store.getRequest(query.b);
     if (!a || !b) throw new ApiError(400, 'Two valid request ids (a, b) are required');
-    const rows = diffLines(pretty(a.body || ''), pretty(b.body || ''));
-    return { rows, coarse: !!rows.coarse, summary: diffSummary(rows), a, b };
+    // The older one first, so that what is new reads as added.
+    const [first, second] = a.receivedAt > b.receivedAt || (a.receivedAt === b.receivedAt && a.seq > b.seq) ? [b, a] : [a, b];
+    const compared = (read) => { const lines = diffLines(pretty(read(first) || ''), pretty(read(second) || '')); return { rows: lines, coarse: !!lines.coarse, summary: diffSummary(lines) }; };
+    return { ...compared((request) => request.body), response: compared((request) => request.responseBody), a: first, b: second };
   });
   r.get('/requests/overview', ({ ctx, query }) => {
     const workspaceId = query.workspace || ctx.store.getActiveWorkspace();
@@ -956,7 +971,7 @@ export function createApiRouter() {
   r.get('/requests/:id', ({ ctx, params }) => {
     const req = ctx.store.getRequest(params.id);
     if (!req) throw new ApiError(404, 'Request not found');
-    return req;
+    return { ...req, callbacks: ctx.store.callbacksOf(req.id) };
   });
   r.delete('/requests/:id', ({ ctx, params }) => {
     if (!ctx.store.deleteRequest(params.id)) throw new ApiError(404, 'Request not found');
@@ -1000,11 +1015,15 @@ export function createApiRouter() {
     const known = [own, ep.forward_target].filter(Boolean).map(origin).includes(origin(target));
     // Header values masked when they were stored cannot be sent again.
     const rawHeaders = (req.rawHeaders || Object.entries(req.headers).map(([k, v]) => [k, String(v)])).filter(([, v]) => !String(v).includes('•'));
+    // Back at its own endpoint it is marked as what it is.
+    const tag = randomUUID();
+    if (origin(target) === origin(own)) { ctx.tags.set(tag, { from: req.id, id: null }); extraHeaders[TAG_HEADER] = tag; }
     const sent = await sendRequest({
       target, method, rawHeaders, extraHeaders, body: bytes, adminPort: ctx.adminPort,
       subpath: custom && custom !== own ? '' : req.path.slice(ep.slug.length + 1), rawQuery: req.rawQuery,
       dropCredentials: !known && !body.includeCredentials, maxResponseBytes: ctx.config.maxBodyBytes,
     });
+    ctx.tags.delete(tag);
     const text = sent.text == null ? null : sent.text.slice(0, 40_000);
     const replay = ctx.store.addReplay({ requestId: req.id, target: sent.target, method, status: sent.ok ? sent.status : null, error: sent.error || null, responseHeaders: sent.headers, responseBody: text, durationMs: sent.durationMs });
     return { id: replay.id, ok: sent.ok, target: sent.target, method, status: sent.status, statusText: sent.statusText, durationMs: sent.durationMs, headers: sent.headers, body: text, error: sent.error, credentialsRemoved: !known && !body.includeCredentials };
@@ -1060,5 +1079,5 @@ function funnelPayload(ctx, state) {
     signed: !!e.config.hmac.enabled, url: epUrls(ctx, e).public || epUrls(ctx, e).local,
     requestCount: e.request_count,
   }));
-  return { setup: ctx.tailscale.setup || null, providers: ['tailscale', ...Object.keys(TUNNELS)], state: state || store.getFunnel(), history: store.listFunnelHistory(20), exposed, baseUrls: baseUrls(ctx) };
+  return { setup: ctx.tailscale.setup || null, providers: ['tailscale', ...Object.keys(TUNNELS)], installed: installedTunnels(ctx.tailscale.binaries), state: state || store.getFunnel(), history: store.listFunnelHistory(20), exposed, baseUrls: baseUrls(ctx) };
 }

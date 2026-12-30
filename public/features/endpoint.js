@@ -12,7 +12,7 @@ import { conversations, openConversationTest, realtimeLimits, schemaAndFixtures,
 import { deliveries } from './deliveries.js';
 import { condition, languageOf, mockBehavior, routesOf, schemaCheck } from './mock.js';
 import { openSendEvent } from './events.js';
-import { endpointFlow } from './how.js';
+import { endpointFlow, missingCredential } from './how.js';
 
 const base = (endpoint) => `/endpoints/${endpoint.id}`;
 export const isWebhook = (endpoint) => endpoint.type === 'inspector';
@@ -50,7 +50,7 @@ export function endpointScreen(endpoint) {
   const http = endpoint.protocol === 'http' || endpoint.protocol === 'graphql';
   const head = [
     h('div', { class: 'page-head', key: 'head' },
-      h('div', { class: 'grow row wrap' }, h('h1', {}, endpoint.name), badge(protocolName(endpoint)), endpoint.signed && badge(t('Checks signatures'), 'success'), endpoint.config.auth.enabled && badge(t('Authentication'), 'success')),
+      h('div', { class: 'grow row wrap' }, h('h1', {}, endpoint.name), badge(protocolName(endpoint)), missingCredential(endpoint.config) ? h('a', { class: 'plain-link', href: href('endpoint', { id: endpoint.id, tab: 'settings' }) }, badge(endpoint.config.hmac.enabled && !endpoint.config.hmac.secret ? t('Secret missing') : t('Credentials missing'), 'warning')) : [endpoint.signed && badge(t('Checks signatures'), 'success'), endpoint.config.auth.enabled && badge(t('Authentication'), 'success')]),
       testable && button(endpoint.protocol === 'http' ? (isWebhook(endpoint) ? t('Send an event') : t('Call it')) : t('Try it'), () => runTest(endpoint), { kind: 'primary', icon: 'play' }),
       endpointMenu(endpoint, http ? [
         !isHttpMock(endpoint) && endpoint.protocol === 'http' && { label: endpoint.failNext ? t('Cancel the ordered failures') : t('Make the next call fail'), icon: 'warning', run: () => mutate(() => patchOpen(endpoint, { failNext: endpoint.failNext ? 0 : 1 })) },
@@ -95,9 +95,11 @@ function overview(endpoint) {
     endpointFlow(endpoint, isHttpMock(endpoint) ? routesOf(endpoint) : []),
     h('section', { class: 'card stack' }, h('div', {}, h('h2', {}, isWebhook(endpoint) ? (urls.public ? t('Register this address with the provider') : t('The address of this webhook')) : t('Call this mock')), !urls.public && h('p', { class: 'small muted' }, t('Only this computer can reach it. '), h('a', { class: 'link', href: href('access') }, t('Turn on public access')))),
       isHttpMock(endpoint) && routesOf(endpoint).length > 1 && routeSummary(endpoint),
-      addresses.filter(Boolean).map(([label, url]) => h('div', { key: label }, urlBox(url, `ov-${label}`, label)))),
+      // With one route its whole address is what one wants to call.
+      isHttpMock(endpoint) && routesOf(endpoint).length === 1 && endpoint.path !== '/' ? [h('div', { key: 'full' }, urlBox(`${urls.public || urls.local}${endpoint.path}`, 'ov-full', routesOf(endpoint)[0].methods[0])), h('p', { class: 'small muted' }, t('In the settings of your app, use the base address. Your app adds the path.')), addresses.filter(Boolean).map(([label, url]) => h('div', { key: label }, urlBox(url, `ov-${label}`, label === t('Local') ? t('Base') : label)))]
+        : addresses.filter(Boolean).map(([label, url]) => h('div', { key: label }, urlBox(url, `ov-${label}`, label)))),
     urls.public && open && note('warning', t('Anyone with the public address can use this endpoint. '), h('a', { class: 'link', href: settingsLink }, t('Require authentication or a signature'))),
-    h('section', { class: 'card stack' }, h('div', { class: 'row' }, h('h2', { class: 'grow' }, t('Try it')), needsSignature(endpoint) ? button(t('Send an event'), () => runTest(endpoint), { small: true, icon: 'play' }) : copyButton(sample, 'sample-ov')), needsSignature(endpoint) ? h('p', { class: 'small muted' }, t('Only signed requests are accepted here, so a plain command would get 401.')) : code(sample, { language: 'shell', id: 'sample-ov' })),
+    h('section', { class: 'card stack' }, h('div', { class: 'row' }, h('h2', { class: 'grow' }, t('Try it')), needsSignature(endpoint) ? button(t('Send an event'), () => runTest(endpoint), { small: true, icon: 'play' }) : copyButton(sample, 'sample-ov')), needsSignature(endpoint) ? h('p', { class: 'small muted' }, missingCredential(endpoint.config) ? t('Every request is refused until the signing secret is saved in the settings.') : t('Only signed requests are accepted here, so a plain command would get 401.')) : code(sample, { language: 'shell', id: 'sample-ov' })),
   ];
 }
 

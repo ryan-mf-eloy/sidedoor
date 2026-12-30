@@ -25,9 +25,15 @@ export const titleOf = (step) => step.name || {
 
 const located = (item, run) => (item.path && item.path.includes('{{') ? { ...item, path: run.variables.text(item.path) } : item);
 const filled = (check, run) => ({ ...located(check, run), ...(check.value === undefined ? {} : { value: run.variables.value(check.value) }) });
+// A name that is almost another one is more likely a slip than something missing.
+function withHint(message, run) {
+  const [, name] = /^(?:Variable "[^"]*": )?"([A-Za-z_][\w-]*)" has no value$/.exec(message) || [];
+  const near = name && run.variables.near(name);
+  return near ? `${message}. There is "${near}"` : message;
+}
 const explain = (error, run) => {
   if (run.signal.aborted && error === run.signal.reason) return run.signal.reason.message || 'Stopped';
-  if (error instanceof StepError || error instanceof TemplateError) return error.message;
+  if (error instanceof StepError || error instanceof TemplateError) return withHint(error.message, run);
   if (error && error.status && error.message) return error.message; // refused by the API
   return `Unexpected error: ${error && error.message || error}`;
 };
@@ -252,6 +258,8 @@ export async function runTest(ctx, definition, { workspaceId, environment = [], 
   const surroundings = new Variables(own);
   const limit = bound && bound.secrets;
   for (const { name, value, secret } of environment) {
+    // Left empty, it leaves the word to the test.
+    if (value === '' && Object.hasOwn(definition.variables, name)) continue;
     if (secret && limit && !limit.allowed.includes(name)) { secrets.add(value); surroundings.withhold(name, limit.why(name)); } else surroundings.write({ [name]: value }, { secret });
   }
   const data = new Variables(surroundings).write(row);

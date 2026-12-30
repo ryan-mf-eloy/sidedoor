@@ -92,6 +92,17 @@ export class Variables {
     const found = this.exact(root[0], below);
     return found && found.value !== undefined ? byPath(typeof found.value === 'string' && looksJson(found.value) ? parsed(found.value) : found.value, name.slice(root[0].length)) : undefined;
   }
+  // A known name that looks like this one: a letter off, or with the same last word.
+  near(name) {
+    const names = new Set();
+    for (const top of [this, this.given]) for (let layer = top; layer; layer = layer.parent) for (const key of Object.keys(layer.values)) names.add(key);
+    names.delete('sidegate');
+    const last = (text) => (/([A-Z][a-z\d]*|[a-z\d]+)$/.exec(text) || [''])[0].toLowerCase();
+    const apart = (a, b) => { let row = Array.from({ length: b.length + 1 }, (_, i) => i); for (let i = 1; i <= a.length; i++) { const next = [i]; for (let j = 1; j <= b.length; j++) next[j] = Math.min(next[j - 1] + 1, row[j] + 1, row[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); row = next; } return row[b.length]; };
+    const ranked = [...names].filter((key) => key.length < 60).map((key) => [key, apart(key.toLowerCase(), name.slice(0, 60).toLowerCase())]).sort((a, b) => a[1] - b[1]);
+    const [best] = ranked.filter(([key, distance]) => distance <= 2 || (last(key) === last(name) && last(key) !== name.toLowerCase()));
+    return best ? best[0] : null;
+  }
   // Kept by the nearest layer that keeps values: the test, or a round of its own.
   // doubtful: it came from where an agent can change things. by: a reused test left it.
   set(name, value, { doubtful = false, by = null } = {}) {

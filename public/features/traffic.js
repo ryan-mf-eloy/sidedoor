@@ -4,9 +4,10 @@ import * as api from '../core/api.js';
 import { bytes, clock, day, duration, number, plural, relative, stamp, t } from '../core/i18n.js';
 import { isDirty, removeWithUndo, visible, closeDialog, copyText, edit, form, mutate, openDialog, set, state, submit, throttle, toast, update } from '../core/store.js';
 import { go, href, refreshLists, loadFeed, openRequest, openSession, replaceQuery, showPreview } from '../core/data.js';
-import { button, check, code, confirm, copyButton, copyIcon, dialogView, empty, field, icon, input, linkButton, loading, menu, method, METHODS, moreMenu, note, outcome, OUTCOME_LIST, saveBar, searchInput, select, status, textarea } from '../components/base.js';
+import { button, callName, check, code, confirm, copyButton, copyIcon, dialogView, empty, field, icon, input, isCall, linkButton, loading, menu, method, METHODS, moreMenu, note, originBadge, outcome, OUTCOME_LIST, saveBar, searchInput, segmented, select, status, textarea } from '../components/base.js';
 import { needsSignature, sampleCurl } from './lists.js';
 import { openSendEvent } from './events.js';
+import { routesOf, ruleText } from './mock.js';
 import { sessionBadge, transcript } from './realtime.js';
 import { layout, visibleLines } from '../core/window.js';
 import { hasTree, treeView } from '../components/tree.js';
@@ -24,7 +25,7 @@ const REASONS = {
 export function whyNoAnswer(reason, target) {
   let host = target || '';
   try { host = new URL(target).host; } catch { /* as it is */ }
-  if (/ECONNREFUSED/.test(reason)) return t('Nothing is running at {host}. Start your app and replay the request.', { host });
+  if (/ECONNREFUSED/.test(reason)) return t('Nothing is running at {host}. Start your app and send it again.', { host });
   if (/ENOTFOUND|EAI_AGAIN/.test(reason)) return t('The name {host} does not exist. Check the address.', { host });
   if (/^no response in|TimeoutError|ETIMEDOUT/.test(reason)) return t('{host} took too long to answer.', { host });
   if (/ECONNRESET|UND_ERR_SOCKET/.test(reason)) return t('{host} closed the connection without answering.', { host });
@@ -40,10 +41,11 @@ function unreachable(request) {
 export function diagnose(request, endpoint) {
   const reason = REASONS[request.note] ? t(REASONS[request.note]) : request.note || '';
   const settings = endpoint && { label: t('Open settings'), href: href('endpoint', { id: endpoint.id, tab: 'settings' }) };
-  const behavior = endpoint && { label: endpoint.type === 'inspector' ? t('Open “Forward and answer”') : t('Open behavior'), href: href('endpoint', { id: endpoint.id, tab: 'behavior' }) };
+  const behavior = endpoint && { label: endpoint.type === 'inspector' ? t('Open “Forward and answer”') : t('Open “Routes and answers”'), href: href('endpoint', { id: endpoint.id, tab: 'behavior' }) };
   switch (request.outcome) {
     case 'pending': return { tone: 'info', title: t('Still being answered'), text: request.forwardedTo ? t('Waiting for {target}', { target: request.forwardedTo }) : t('The mock is waiting for its delay.') };
-    case 'unauthorized': return { tone: 'danger', title: request.signature === 'invalid' ? t('Refused: invalid signature') : t('Refused: authentication failed'), text: reason, fix: settings };
+    case 'unauthorized': if (request.note === 'no-secret-configured') return { tone: 'danger', title: t('Refused: there is no signing secret'), text: t('Signatures are checked here, but there is nothing to check them with. Copy the secret from the provider.'), fix: settings && { ...settings, label: t('Add the secret') } };
+      return { tone: 'danger', title: request.signature === 'invalid' ? t('Refused: invalid signature') : t('Refused: authentication failed'), text: reason, fix: settings };
     case 'rate_limited': return { tone: 'warning', title: t('Refused: rate limit reached'), text: t('The body was not stored.'), fix: settings };
     case 'forward_failed': return { tone: 'danger', title: t('Your app did not answer'), text: unreachable(request), fix: behavior };
     case 'unmatched': return { tone: 'warning', title: request.status === 405 ? t('This mock does not answer {method}', { method: request.method }) : t('This mock has no such path'), text: endpoint && endpoint.path ? t('It answers {method} {path}', { method: endpoint.method, path: endpoint.path }) : '', fix: behavior };
@@ -72,7 +74,7 @@ export function pipeline(request, endpoint) {
     ['auth', t('Authentication'), config && config.auth.enabled],
     ['signature', t('Signature'), request.signature && request.signature !== 'skipped'],
     ['rate', t('Rate limit'), config && config.rate.enabled],
-    ['rule', request.scenarioId ? t('Scenario') : t('Rule'), request.ruleId || request.scenarioId],
+    ['rule', request.scenarioId ? t('Response') : t('Rule'), request.ruleId || request.scenarioId],
     ['forward', t('Forwarding'), request.forwardedTo],
   ];
   return steps.filter(([, , active]) => active).map(([id, label]) => {
@@ -87,6 +89,31 @@ export function diagnosis(request, endpoint) {
   return h('div', { class: 'stack tight' },
     found && note(found.tone === 'info' ? '' : found.tone, h('div', { class: 'strong' }, found.title), found.text && h('div', { class: 'break' }, found.text), found.fix && h('a', { class: 'link', href: found.fix.href }, found.fix.label)),
     steps.length > 0 && h('ol', { class: 'timeline', 'aria-label': t('Processing steps') }, steps.map((step) => h('li', { key: step.id, class: step.state === 'ok' ? 'ok' : step.state === 'bad' ? 'bad' : '' }, icon(step.state === 'bad' ? 'x' : step.state === 'ok' ? 'check' : 'circleInfo', { w: 12 }), step.label, h('span', { class: 'sr-only' }, step.state === 'ok' ? t('passed') : step.state === 'bad' ? t('failed') : t('not reached'))))));
+}
+
+// Which response of a mock answered, and why that one.
+function answeredWith(request, endpoint) {
+  const route = routesOf(endpoint).find((item) => (item.scenarios || []).some((one) => one.id === request.scenarioId));
+  if (!route) return [request.event || t('Deleted'), t('It has been deleted since.')];
+  const { name } = route.scenarios.find((one) => one.id === request.scenarioId);
+  const at = (route.matchRules || []).findIndex((rule) => rule.id === request.ruleId);
+  const why = at >= 0 ? t('Rule {n} chose it: {rule}', { n: at + 1, rule: ruleText(route.matchRules[at]) }) : request.ruleId ? t('A rule chose it that has been deleted since.') : route.mode === 'sequence' ? t('It was next in the sequence.') : route.selection && route.selection.random ? t('It was picked at random.') : (route.matchRules || []).length ? t('No rule matched, so the active response was used.') : t('It is the active response.');
+  return [name, why, href('endpoint', { id: endpoint.id, tab: 'behavior' }, { route: route.id, ...(at >= 0 ? { part: 'rules' } : { response: request.scenarioId }) })];
+}
+function answerLine(request, endpoint) {
+  if (!request.scenarioId || !endpoint || endpoint.type !== 'mock' || endpoint.protocol !== 'http') return null;
+  const [name, why, to] = answeredWith(request, endpoint);
+  return h('p', { class: 'small' }, t('Answered with'), ' ', to ? h('a', { class: 'link', href: to }, name) : name, '. ', h('span', { class: 'muted' }, why));
+}
+// What a mock sent afterwards, right where one looks at the call.
+export const callbacksOpen = (found) => !!found && !['completed', 'completed_with_failures', 'cancelled', 'failed'].includes(found.status);
+export function callbackLine(found, endpoint, onfollow) {
+  if (!found) return null;
+  const { status: at, target, error, responseStatus, total } = found;
+  const bad = ['failed', 'completed_with_failures'].includes(at);
+  const where = target ? target.replace(/^\w+:\/\//, '') : plural(total, '{n} callback', '{n} callbacks');
+  return note(bad ? 'danger' : at === 'completed' ? 'success' : '', h('div', { class: 'row wrap' }, h('span', { class: 'grow break' }, at === 'completed' ? t('Then sent to {target}, which answered {status}.', { target: where, status: responseStatus || '—' }) : bad ? t('Then sent to {target}, but it failed. {reason}', { target: where, reason: whyNoAnswer(error || '', target) || error || (responseStatus ? t('It answered {status}.', { status: responseStatus }) : '') }) : at === 'cancelled' ? t('The callback was cancelled.') : t('The callback is on its way…')),
+    h('a', { class: 'link', href: href('endpoint', { id: endpoint.id, tab: 'deliveries' }, { run: found.runId }), onclick: onfollow }, t('Details'))));
 }
 
 // ---------------- copy as code ----------------
@@ -181,6 +208,12 @@ function deleteSelection(endpoint) {
 }
 // Tells apart rows of the same event.
 const idOf = (entry) => { const found = /"id"\s*:\s*"?([\w-]{3,60})/.exec(entry.bodyPreview || ''); return found ? found[1] : ''; };
+// In a mock the path says more than the name of the answer, which stands after it.
+function rowName(entry) {
+  const { endpoint } = state;
+  if (!endpoint || endpoint.type !== 'mock' || endpoint.protocol !== 'http') return [entry.event || entry.path];
+  return [entry.path.slice(endpoint.slug.length + 1) || '/', entry.event && entry.event !== entry.path && h('span', { class: 'muted' }, ` · ${entry.event}`)];
+}
 function feedRow(entry, position, total) {
   const selected = state.feed.previewId === entry.id;
   const chosen = state.selection.includes(entry.id);
@@ -192,7 +225,7 @@ function feedRow(entry, position, total) {
   return memo(entry.id, [entry, selected, chosen, position, total], () => h('div', { ...common, 'aria-checked': String(chosen), onclick: (event) => (event.shiftKey || event.ctrlKey || event.metaKey ? mark(entry.id, { range: event.shiftKey }) : select_(entry)), ondblclick: () => go('request', { id: entry.endpointId, request: entry.id }) },
     h('span', { class: 'tick', title: t('Select'), onclick: (event) => { event.stopPropagation(); mark(entry.id, { range: event.shiftKey }); } }, chosen && icon('check', { w: 11 })),
     h('span', { class: 'time mono muted' }, clock(entry.receivedAt)), method(entry.method),
-    h('span', { class: 'ellipsis' }, entry.pinned && [icon('pin', { w: 12 }), ' '], entry.annotation && [icon('edit', { w: 12 }), ' '], entry.event || entry.path),
+    h('span', { class: 'ellipsis' }, entry.pinned && [icon('pin', { w: 12 }), ' '], entry.annotation && [icon('edit', { w: 12 }), ' '], ...rowName(entry), originBadge(entry) && [' ', originBadge(entry)]),
     status(entry.status), h('span', { class: 'outcome ellipsis' }, outcome(entry)), h('span', { class: 'size mono muted', title: idOf(entry) || bytes(entry.size) }, idOf(entry) ? `…${idOf(entry).slice(-7)}` : bytes(entry.size))));
 }
 function feedRows(entries) {
@@ -246,14 +279,14 @@ export function traffic(endpoint) {
       h('span', { class: 'grow' }), state.selection.length === 0 && savedSearches(endpoint, filtered),
       state.selection.length > 0 && [
         h('span', { class: 'small strong', role: 'status' }, plural(state.selection.length, '{n} selected', '{n} selected')),
-        button(t('Compare'), () => go('compare', { id: endpoint.id, a, b }), { small: true, icon: 'compare', disabled: state.selection.length !== 2, title: t('Select two requests to compare them') }),
+        button(state.selection.length === 1 ? t('Compare: choose one more') : t('Compare'), () => go('compare', { id: endpoint.id, a, b }), { small: true, icon: 'compare', disabled: state.selection.length !== 2, title: t('Select two requests to compare them') }),
         endpoint.protocol === 'http' && button(t('Make a test'), () => testFromRequests(state.selection), { small: true, icon: 'flask', title: t('A test that repeats these events and expects these calls') }),
         button(t('Delete…'), () => deleteSelection(endpoint), { small: true, kind: 'danger', icon: 'trash' }),
         button('', () => set({ selection: [] }), { small: true, kind: 'ghost', icon: 'x', label: t('Clear the selection') })],
       button(feed.paused ? t('Resume') : t('Pause'), () => { feed.paused = !feed.paused; if (!feed.paused) loadFeed(); update(); }, { small: true, icon: feed.paused ? 'play' : 'pause' })),
     h('div', { class: `traffic ${feed.previewId ? 'open' : ''}`, key: 'traffic' },
       h('div', { class: 'feed-panel' },
-        h('div', { class: 'feed-row feed-head', 'aria-hidden': 'true' }, h('span', {}), h('span', { class: 'time' }, t('Time')), h('span', {}, t('Method')), h('span', {}, t('Event')), h('span', {}, t('Status')), h('span', {}, t('Result')), h('span', { class: 'size' }, t('Id or size'))),
+        h('div', { class: 'feed-row feed-head', 'aria-hidden': 'true' }, h('span', {}), h('span', { class: 'time' }, t('Time')), h('span', {}, t('Method')), h('span', {}, endpoint.type === 'mock' && endpoint.protocol === 'http' ? t('Path') : t('Event')), h('span', {}, t('Status')), h('span', {}, t('Result')), h('span', { class: 'size' }, t('Id or size'))),
         feed.fresh > 0 && button(plural(feed.fresh, '{n} new request', '{n} new requests'), () => { feed.paused = false; feed.scrolled = false; feed.top = 0; const list = document.getElementById('feed'); if (list) list.scrollTop = 0; loadFeed(); }, { small: true, kind: 'primary fresh', icon: 'up' }),
         h('div', { id: 'feed', class: 'feed', role: 'listbox', tabindex: '0', 'aria-label': t('Captured requests'), 'aria-activedescendant': feed.previewId ? `r-${feed.previewId}` : undefined, 'aria-multiselectable': 'true', onkeydown: feedKeys, onscroll: onScroll, mount: watchSize, unmount: (el) => el._watch.disconnect() },
           entries.length > 0 && feedRows(entries),
@@ -270,9 +303,9 @@ function preview(endpoint) {
   if (!request) return h('section', { class: 'preview', 'aria-label': t('Selected request') }, previewId ? loading() : h('p', { class: 'muted small' }, t('Select a request to see it here. Use the arrow keys to move and Enter to open.')));
   return h('section', { class: 'preview', 'aria-label': t('Selected request') },
     button(t('Back to the list'), () => { Object.assign(state.feed, { preview: null, previewId: null }); replaceQuery({ ...state.feed.filters }); update(); }, { small: true, kind: 'ghost back', icon: 'chevLeft' }),
-    h('div', { class: 'row top' }, h('div', { class: 'grow' }, h('h2', { class: 'break' }, request.event || request.path), h('div', { class: 'row wrap' }, method(request.method), h('code', { class: 'break small' }, request.path), status(request.status), outcome(request))),
-      linkButton(t('Open'), href('request', { id: endpoint.id, request: request.id }), { small: true, kind: 'primary' }), requestMenu(request, endpoint)),
-    request.annotation && note('', request.annotation), diagnosis(request, endpoint), bodyView(request, 'preview'));
+    h('div', { class: 'row top' }, h('div', { class: 'grow' }, h('h2', { class: 'break' }, callName(request)), h('div', { class: 'row wrap' }, method(request.method), !isCall(request) && h('code', { class: 'break small' }, request.path), status(request.status), outcome(request), originBadge(request))),
+      endpoint.protocol === 'http' && linkButton(t('Replay'), href('request', { id: endpoint.id, request: request.id }, { replay: '1' }), { small: true, icon: 'replay' }), linkButton(t('Open'), href('request', { id: endpoint.id, request: request.id }), { small: true, kind: 'primary' }), requestMenu(request, endpoint)),
+    request.annotation && note('', request.annotation), diagnosis(request, endpoint), answerLine(request, endpoint), callbackLine(request.callbacks, endpoint), bodyView(request, 'preview'));
 }
 function requestMenu(request, endpoint) {
   return moreMenu(t('More actions'), [
@@ -348,22 +381,28 @@ export function requestScreen(endpoint) {
   const tab = state.requestTab;
   const query = [...new URLSearchParams(request.rawQuery || '')];
   const tabs = [['body', t('Body')], ['headers', t('Headers'), headerEntries(request).length], ['query', t('Query'), query.length], ['response', t('Response')], ['replays', t('Replays'), (state.replays || []).length]];
-  const back = state.route.query.from === 'dashboard' ? [t('Back to dashboard'), href('dashboard')] : [t('Back to traffic'), href('endpoint', { id: endpoint.id, tab: 'traffic' }, { selected: request.id })];
+  const back = state.route.query.from === 'dashboard' ? [t('Back to dashboard'), href('dashboard')] : [t('Back to traffic'), href('endpoint', { id: endpoint.id, tab: 'traffic' }, window.innerWidth > 900 ? { selected: request.id } : {})];
+  const again = (state.replays || [])[0];
+  const refused = ['unauthorized', 'forward_failed'].includes(request.outcome);
   return h('div', { class: 'page' },
     h('div', {}, linkButton(back[0], back[1], { kind: 'ghost', small: true, icon: 'chevLeft' })),
-    h('div', { class: 'page-head' }, h('div', { class: 'grow stack tight' }, h('h1', {}, request.event || request.path), h('div', { class: 'row wrap' }, method(request.method), h('code', { class: 'break' }, request.path + (request.rawQuery || '')), status(request.status), outcome(request))),
-      copyMenu(request, endpoint), button(t('Replay'), () => set({ replay: state.replay ? null : { target: endpoint.forwardTarget || endpoint.urls.local, method: request.method, edit: false, body: request.body || '', headers: '', resign: false, includeCredentials: false } }), { kind: 'primary', icon: 'replay', 'aria-expanded': String(!!state.replay) }), requestMenu(request, endpoint)),
-    diagnosis(request, endpoint), state.replay && replayPanel(request, endpoint),
-    h('dl', { class: 'meta' }, [[t('Received'), stamp(request.receivedAt)], [t('From'), request.ip || '—'], [t('Size'), bytes(request.size)], [t('Type'), request.contentType || '—'], [t('Took'), duration(request.durationMs)], request.scenarioId && [t('Scenario'), (endpoint.scenarios || []).find((item) => item.id === request.scenarioId)?.name || t('Deleted')], request.replayOf && [t('Replay of'), request.replayOf]].filter(Boolean).map(([label, value]) => h('div', { key: label }, h('dt', {}, label), h('dd', {}, value)))),
+    h('div', { class: 'page-head' }, h('div', { class: 'grow stack tight' }, h('h1', {}, callName(request)), h('div', { class: 'row wrap' }, method(request.method), (!isCall(request) || request.rawQuery) && h('code', { class: 'break' }, request.path + (request.rawQuery || '')), status(request.status), outcome(request), originBadge(request))),
+      copyMenu(request, endpoint), button(t('Replay'), () => set({ replay: state.replay ? null : newReplay(request, endpoint) }), { kind: 'primary', icon: 'replay', 'aria-expanded': String(!!state.replay) }), requestMenu(request, endpoint)),
+    diagnosis(request, endpoint), refused && again && again.status && again.status < 400 && note('success', t('Sent again {time}: {target} answered {status}.', { time: relative(again.at), target: again.target.replace(/^\w+:\/\//, ''), status: again.status })),
+    answerLine(request, endpoint), callbackLine(request.callbacks, endpoint), state.replay && replayPanel(request, endpoint),
+    h('dl', { class: 'meta' }, [[t('Received'), stamp(request.receivedAt)], [t('From'), request.ip || '—'], [t('Size'), bytes(request.size)], [t('Type'), request.contentType || '—'], [t('Took'), duration(request.durationMs)], request.replayOf && [t('Replay of'), h('a', { class: 'link', href: href('request', { id: endpoint.id, request: request.replayOf }) }, request.replayOf)]].filter(Boolean).map(([label, value]) => h('div', { key: label }, h('dt', {}, label), h('dd', {}, value)))),
     annotation(request),
     h('div', { class: 'tabs', role: 'tablist' }, tabs.map(([id, label, count]) => h('button', { key: id, type: 'button', role: 'tab', id: `tab-${id}`, 'aria-selected': String(tab === id), 'aria-controls': 'panel', onclick: () => { state.requestTab = id; replaceQuery({ ...state.route.query, tab: id }); update(); } }, label, count > 0 && h('span', { class: 'muted' }, number(count))))),
     h('div', { id: 'panel', role: 'tabpanel', 'aria-labelledby': `tab-${tab}` },
       tab === 'headers' ? fields(headerEntries(request), 'h') : tab === 'query' ? fields(query, 'q') : tab === 'response' ? responseView(request) : tab === 'replays' ? replayList() : bodyView(request, 'detail')));
 }
+// A signature is only good for some minutes, so it is made again wherever that is
+// possible: a replay that is refused for its age says nothing.
+export const newReplay = (request, endpoint) => ({ target: endpoint.forwardTarget || endpoint.urls.local, method: request.method, edit: false, body: request.body || '', headers: '', resign: !!(endpoint.config.hmac.enabled && endpoint.config.hmac.secret), includeCredentials: false });
 function replayPanel(request, endpoint) {
   const form = state.replay;
   const change = (key) => (value) => { form[key] = value; form.error = null; update(); };
-  const targets = [[endpoint.urls.local, t('This endpoint')], endpoint.forwardTarget && [endpoint.forwardTarget, t('Forward target')]].filter(Boolean);
+  const targets = [[endpoint.urls.local, t('This endpoint')], endpoint.forwardTarget && [endpoint.forwardTarget, t('Your app')]].filter(Boolean);
   const send = async (event) => {
     event.preventDefault();
     let headers;
@@ -378,9 +417,9 @@ function replayPanel(request, endpoint) {
   const { result } = form;
   return h('form', { class: 'card stack', onsubmit: send },
     field(t('Send again to'), input(form.target, change('target'), { mono: true }), { error: form.error }),
-    h('div', { class: 'row wrap' }, targets.map(([url, label]) => button(label, () => change('target')(url), { small: true, key: url })), !form.edit && !request.bodyBase64 && button(t('Edit before sending'), () => change('edit')(true), { small: true, icon: 'edit' })),
+    h('div', { class: 'row wrap' }, targets.length > 1 && segmented(t('Send again to'), form.target, targets, change('target')), !form.edit && !request.bodyBase64 && button(t('Edit before sending'), () => change('edit')(true), { small: true, icon: 'edit' })),
     form.edit && [field(t('Method'), select(form.method, METHODS, change('method'))), field(t('Headers to change'), textarea(form.headers, change('headers'), { mono: true, placeholder: 'X-Example: value' })), field(t('Body'), textarea(form.body, change('body'), { mono: true, rows: 8 }))],
-    endpoint.config.hmac.enabled && check(t('Sign again with the current time and secret'), form.resign, change('resign')),
+    endpoint.config.hmac.enabled && h('div', {}, check(t('Sign again with the current time and secret'), form.resign, change('resign')), !form.resign && h('p', { class: 'small t-warning' }, t('The original signature is only valid for a few minutes, so this may be refused.'))),
     check(t('Include credentials and signatures even when the address is new'), form.includeCredentials, change('includeCredentials')),
     h('div', { class: 'row' }, h('button', { type: 'submit', class: 'btn primary', disabled: state.busy.replay }, state.busy.replay ? t('Sending…') : t('Send')), button(t('Close'), () => set({ replay: null }), { kind: 'ghost' })),
     result && h('div', { class: 'stack tight', role: 'status' }, result.ok ? h('div', { class: 'row wrap' }, t('Sent to {target}', { target: result.target }), '·', status(result.status), '·', duration(result.durationMs)) : note('danger', t('Not delivered to {target}: {reason}', { target: result.target, reason: result.error })), result.credentialsRemoved && h('p', { class: 'small muted' }, t('Credentials were left out because this address is new.')), result.body && code(result.body, { short: true, id: 'replayed' })));
@@ -396,14 +435,15 @@ const describeHeaders = (request) => headerEntries(request).map(([name, value]) 
 export function compareScreen(endpoint) {
   const { compare } = state;
   if (!compare || !endpoint) return loading();
-  const { a, b, rows, summary, coarse } = compare;
-  const side = (request) => h('a', { class: 'card card-link grow', href: href('request', { id: endpoint.id, request: request.id }) }, h('div', { class: 'strong break' }, request.event || request.path), h('div', { class: 'row wrap small' }, method(request.method), status(request.status), h('span', { class: 'muted' }, stamp(request.receivedAt))));
+  const { a, b } = compare;
   const mode = state.busy.compare || 'body';
+  const { rows, coarse } = mode === 'response' ? compare.response : compare;
+  const side = (request, label) => h('a', { class: 'card card-link grow', href: href('request', { id: endpoint.id, request: request.id }) }, h('div', { class: 'small muted' }, label), h('div', { class: 'strong break' }, callName(request)), h('div', { class: 'row wrap small' }, method(request.method), status(request.status), h('span', { class: 'muted' }, stamp(request.receivedAt))));
   const lines = (left, right) => { const l = new Set(left), r = new Set(right); return [...left.filter((x) => !r.has(x)).map((text) => ({ type: 'del', text })), ...right.filter((x) => !l.has(x)).map((text) => ({ type: 'add', text }))].sort((x, y) => x.text.split(':')[0].localeCompare(y.text.split(':')[0])); };
-  const shown = mode === 'body' ? rows : mode === 'headers' ? lines(describeHeaders(a), describeHeaders(b)) : lines([...new URLSearchParams(a.rawQuery)].map(([k, v]) => `${k}: ${v}`), [...new URLSearchParams(b.rawQuery)].map(([k, v]) => `${k}: ${v}`));
+  const shown = mode === 'body' || mode === 'response' ? rows : mode === 'headers' ? lines(describeHeaders(a), describeHeaders(b)) : lines([...new URLSearchParams(a.rawQuery)].map(([k, v]) => `${k}: ${v}`), [...new URLSearchParams(b.rawQuery)].map(([k, v]) => `${k}: ${v}`));
   return h('div', { class: 'page' }, h('div', {}, linkButton(t('Back to traffic'), href('endpoint', { id: endpoint.id, tab: 'traffic' }), { kind: 'ghost', small: true, icon: 'chevLeft' })), h('h1', {}, t('Compare')),
-    h('div', { class: 'row wrap', style: 'align-items:stretch' }, side(a), side(b)),
-    h('div', { class: 'row wrap' }, h('div', { class: 'segmented', role: 'group', 'aria-label': t('What to compare') }, [['body', t('Body')], ['headers', t('Headers')], ['query', t('Query')]].map(([id, label]) => h('button', { key: id, type: 'button', 'aria-pressed': String(mode === id), onclick: () => { state.busy.compare = id; update(); } }, label))), mode === 'body' && h('span', { class: 'small muted' }, t('{add} added, {del} removed', { add: number(summary.add), del: number(summary.del) }))),
+    h('div', { class: 'row wrap', style: 'align-items:stretch' }, side(a, t('− Older')), side(b, t('+ Newer'))),
+    h('div', { class: 'row wrap' }, h('div', { class: 'segmented', role: 'group', 'aria-label': t('What to compare') }, [['body', t('Body')], ['headers', t('Headers')], ['query', t('Query')], ['response', t('Response')]].map(([id, label]) => h('button', { key: id, type: 'button', 'aria-pressed': String(mode === id), onclick: () => { state.busy.compare = id; update(); } }, label))), h('span', { class: 'small muted' }, a.status !== b.status && mode === 'response' && `${t('Status {a} and {b}', { a: a.status, b: b.status })} · `, plural(Math.max(shown.filter((row) => row.type === 'add').length, shown.filter((row) => row.type === 'del').length), '{n} line differs', '{n} lines differ'))),
     coarse && note('', t('These bodies are too different and too large for a line-by-line comparison.')),
     shown.length ? h('div', { class: 'card flush diff' }, shown.slice(0, 5000).map((row, i) => h('div', { key: i, class: row.type }, h('span', { class: 'n' }, row.an || ''), h('span', { class: 'n' }, row.bn || ''), h('span', { 'aria-label': row.type === 'add' ? t('added') : row.type === 'del' ? t('removed') : undefined }, row.type === 'add' ? '+' : row.type === 'del' ? '−' : ''), h('span', {}, row.text)))) : empty(t('No differences')));
 }

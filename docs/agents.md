@@ -70,7 +70,7 @@ Sidegate never serves MCP on its public port.
 
 ## Permissions
 
-When you connect an agent on screen it starts as *Read only*; one that asks for access
+When you connect an agent on screen you choose what it may do; one that asks for access
 by itself suggests *Build*, and you choose before accepting. Access lasts 30 days unless
 you change that.
 

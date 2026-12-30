@@ -186,8 +186,8 @@ export function stepSays(step) {
 // Names that can be used in a step: everything known before it.
 export function variablesBefore(draft, id, environment = [], givenBy = () => []) {
   const names = new Map([['sidegate', t('Address of the mocks and webhooks')]]);
-  for (const item of draft.variables) if (item.name.trim()) names.set(item.name.trim(), t('Variable of this test'));
-  for (const item of environment) names.set(item.name, item.secret ? t('Secret of the environment') : t('From the environment'));
+  for (const item of draft.variables) if (item.name.trim()) names.set(item.name.trim(), item.value === '' ? t('Variable of this test') : t('Variable of this test: {value}', { value: String(item.value).slice(0, 80) }));
+  for (const item of environment) if (item.value !== '' || !names.has(item.name)) names.set(item.name, item.secret ? t('Secret of the environment') : t('From the environment: {value}', { value: typeof item.value === 'object' ? JSON.stringify(item.value).slice(0, 80) : String(item.value).slice(0, 80) }));
   try { for (const row of JSON.parse(draft.dataText || '[]')) for (const name of Object.keys(row)) names.set(name, t('From the data')); } catch { /* being typed */ }
   let inside = [];
   for (const { step, path } of walkSteps(draft)) {

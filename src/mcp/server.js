@@ -246,6 +246,7 @@ function describe(tool, args) {
 
 // Routes no tool offers, and why. Checked against ROUTES by the tests.
 export const NOT_FOR_AGENTS = {
+  'POST /event-runs/:id/again': 'run_async_flow does it',
   'POST /tests/:id/allow': 'lifts the limits of what an agent wrote', 'POST /test-environments/:id/allow': 'lifts the limits of what an agent wrote',
   'GET /endpoints/:id/secrets': 'secrets stay with the person',
   'POST /prefs/sidebar': 'only affects the screen',

@@ -2,12 +2,20 @@
 // Each one runs as a child process for as long as Sidegate does; the interface
 // and the stored state are those of tailscale.js.
 import { spawn, spawnSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { delimiter, isAbsolute, join } from 'node:path';
 
 export const TUNNELS = {
   cloudflare: { name: 'Cloudflare Tunnel', binary: 'cloudflared', args: (port) => ['tunnel', '--no-autoupdate', '--url', `http://127.0.0.1:${port}`], url: /https:\/\/[a-z0-9-]+\.trycloudflare\.com/ },
   ngrok: { name: 'ngrok', binary: 'ngrok', args: (port) => ['http', String(port), '--log', 'stdout', '--log-format', 'json'], url: /"url":"(https:\/\/[^"]+)"/ },
 };
 const START_MS = 25_000;
+// Which of these programs can be started, looked up as a terminal would.
+export function installedTunnels(binaries = {}) {
+  const places = String(process.env.PATH || '').split(delimiter).filter(Boolean);
+  const names = (name) => (process.platform === 'win32' ? [`${name}.exe`, `${name}.cmd`, name] : [name]);
+  return Object.fromEntries(Object.entries(TUNNELS).map(([id, { binary }]) => { const name = (binaries || {})[id] || binary; return [id, isAbsolute(name) ? existsSync(name) : places.some((place) => names(name).some((file) => existsSync(join(place, file))))]; }));
+}
 
 export class Exposure {
   constructor({ store, config, events, tailscale, binaries = {} }) {

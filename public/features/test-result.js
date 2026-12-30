@@ -75,6 +75,7 @@ export function stepDetail(step, id, actions) {
   return h('div', { class: 'stack' },
     step.message && !failing && step.type !== 'group' && note(step.status === 'failed' ? 'danger' : '', h('span', { class: 'break' }, step.message)),
     step.checks && step.checks.length > 0 && checksView(step.checks),
+    step.hint && note('warning', h('span', { class: 'break' }, step.hint)),
     step.near && step.near.length > 0 && note('', h('div', { class: 'stack tight' }, h('strong', {}, t('Closest calls')), step.near.map((item, i) => h('div', { key: i, class: 'small' }, h('code', {}, item.request), ` — ${item.differences.join('; ')}`)))),
     summary(step.summary),
     step.attempts && step.attempts.length > 1 && deliveries(step.attempts, id),

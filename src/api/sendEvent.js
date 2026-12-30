@@ -54,9 +54,10 @@ export async function sendProviderEvent(ctx, { provider, type, endpointId, targe
     signed = true;
   }
   const tag = randomUUID();
-  if (own) { ctx.tags.set(tag, null); extra[TAG_HEADER] = tag; }
+  if (own) { ctx.tags.set(tag, { from: 'test', id: null }); extra[TAG_HEADER] = tag; }
   const sent = await sendRequest({ target: to, method, extraHeaders: extra, body: Buffer.from(tamper ? `${payload} ` : payload), rawQuery: search, adminPort: ctx.adminPort, timeoutMs: 65_000 });
-  const captured = own && ctx.tags.get(tag) ? ctx.store.getRequest(ctx.tags.get(tag)) : null;
+  const { id = null } = ctx.tags.get(tag) || {};
+  const captured = own && id ? ctx.store.getRequest(id) : null;
   ctx.tags.delete(tag);
   return {
     ok: sent.ok, status: sent.ok ? sent.status : null, error: sent.error, durationMs: sent.durationMs, target: sent.target, signed, sentBody: payload, sentHeaders: extra,

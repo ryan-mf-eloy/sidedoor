@@ -1,7 +1,7 @@
 // The request a test sends: address, authentication, cookies, body, redirects.
 import { sendRequest } from '../lib/proxy.js';
 import { tryParse } from '../lib/json.js';
-import { isLoopbackHost } from '../lib/target.js';
+import { isLoopbackHost, withScheme } from '../lib/target.js';
 import { StepError } from './errors.js';
 import { SENSITIVE_NAME } from './names.js';
 import { MASK, shownBody, shownHeaders } from './variables.js';
@@ -44,7 +44,7 @@ async function bodyOf(step, variables, headers) {
 }
 
 function addressOf(text, variables) {
-  let url = variables.line(text).trim();
+  let url = withScheme(variables.line(text).trim());
   const base = variables.find('baseUrl');
   if (url.startsWith('/') && base) url = String(base).replace(/\/$/, '') + url;
   try { return new URL(url); } catch { throw new StepError(url.startsWith('/') ? `"${url}" has no host. Write the full address or set the variable baseUrl` : `"${url}" is not a full address, for example http://localhost:3000/orders`); }

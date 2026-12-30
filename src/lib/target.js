@@ -29,6 +29,15 @@ export function isLoopbackHost(hostname) {
   return isIP(host) === 4 && host.startsWith('127.');
 }
 
+// "localhost:3000/hook" is what people type for an address.
+export const withScheme = (text) => (/^[\w-]+(\.[\w-]+)*:\d{1,5}([/?#]|$)/.test(text) || /^\[[\da-f:]+\](:\d+)?([/?#]|$)/i.test(text) ? `http://${text}` : text);
+// Why nothing answered, in words. The technical name stays after it.
+export function plainReason(error) {
+  const text = String(error || '');
+  const words = /ECONNREFUSED/.test(text) ? 'nothing is running there' : /ENOTFOUND|EAI_AGAIN/.test(text) ? 'there is no such host' : /^no response in|TimeoutError|ETIMEDOUT/.test(text) ? 'it took too long' : /ECONNRESET|UND_ERR_SOCKET/.test(text) ? 'it closed the connection without answering' : '';
+  return words ? `${words} (${text})` : text;
+}
+
 // Returns an error message, or null when the URL is an acceptable destination.
 export function targetProblem(value, { adminPort } = {}) {
   let url;

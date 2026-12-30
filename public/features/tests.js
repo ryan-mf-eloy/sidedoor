@@ -18,16 +18,17 @@ export function environmentSelect() {
   return h('span', { class: 'row' }, h('span', { class: 'small muted wide-only' }, t('Environment')), select(environmentId || '', [['', t('None')], ...environments.map((env) => [env.id, env.name]), ['+', t('Edit environments…')]], (id) => (id === '+' ? go('test-environments') : chooseEnvironment(id)), { fit: true, 'aria-label': t('Environment') })());
 }
 
+// The first one begins with what the open test uses, so that nothing changes by it.
 const addEnvironment = () => mutate(async () => {
   const { environments } = state.tests;
   const taken = new Set(environments.map((env) => env.name.toLowerCase()));
   const name = ['Local', 'Staging', 'Production'].find((item) => !taken.has(item.toLowerCase())) || `Environment ${environments.length + 1}`;
-  await api.post('/test-environments', { workspaceId: state.workspace, name, variables: [{ name: 'baseUrl', value: environments.length ? '' : 'http://localhost:3000' }] });
+  await api.post('/test-environments', { workspaceId: state.workspace, name, variables: [{ name: 'baseUrl', value: (!environments.length && state.route.name === 'test' && state.test && state.test.variables.baseUrl) || '' }] });
   await loadTests();
 });
 
 // ---------------- list ----------------
-const open = async (definition) => { const made = await mutate(() => api.post('/tests', { workspaceId: state.workspace, ...definition })); if (made) { await loadTests(); go('test', { test: made.id, part: '' }); } };
+const open = async (definition) => { const made = await mutate(() => api.post('/tests', { workspaceId: state.workspace, ...definition })); if (made) { state.busy.rename = made.id; await loadTests(); go('test', { test: made.id, part: '' }); } };
 const freeName = (base) => { const taken = new Set(state.tests.tests.map((test) => test.name.toLowerCase())); let name = base; for (let n = 2; taken.has(name.toLowerCase()); n++) name = `${base} ${n}`; return name; };
 export const newTest = (suite = '') => open({ name: freeName(t('New test')), suite, steps: [{ request: 'GET {{baseUrl}}/', checks: [{ status: 200 }] }], ...(environmentOf() && environmentOf().variables.some((item) => item.name === 'baseUrl') ? {} : { variables: { baseUrl: 'http://localhost:3000' } }) });
 export async function testFromRequests(ids) {
@@ -178,7 +179,7 @@ function environmentCard(env) {
       const shown = item.secret && !state.busy[`show-${item.key}`];
       return h('div', { key: item.key, class: 'row' },
         input(item.name, change('name'), { mono: true, placeholder: t('name'), 'aria-label': t('Name of variable {n}', { n: i + 1 }), 'aria-invalid': errors[`variables.${i}.name`] ? 'true' : undefined })({}),
-        input(item.value, change('value'), { mono: true, type: shown ? 'password' : 'text', autocomplete: 'new-password', placeholder: t('value'), 'aria-label': t('Value of variable {n}', { n: i + 1 }), onfocus: (event) => { if (/^•+$/.test(event.target.value)) event.target.select(); } })({}),
+        input(item.value, change('value'), { mono: true, type: shown ? 'password' : 'text', autocomplete: 'new-password', placeholder: item.secret ? t('value') : t('empty: the test decides'), 'aria-label': t('Value of variable {n}', { n: i + 1 }), onfocus: (event) => { if (/^•+$/.test(event.target.value)) event.target.select(); } })({}),
         check(t('Secret'), item.secret, change('secret')),
         button('', () => edit(entry, (f) => { f.variables.splice(i, 1); }), { small: true, kind: 'ghost', icon: 'x', label: t('Remove variable {n}', { n: i + 1 }) }));
     })),

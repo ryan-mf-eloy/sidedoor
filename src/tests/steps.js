@@ -7,7 +7,7 @@ import { simulateDeliveries } from '../api/simulate.js';
 import { forceFailures, forceScenario, release } from '../ingest/forced.js';
 import { tryParse } from '../lib/json.js';
 import { allowedMethods } from '../lib/mockPath.js';
-import { targetProblem } from '../lib/target.js';
+import { plainReason, targetProblem, withScheme } from '../lib/target.js';
 import { coverFor } from '../ingest/shown.js';
 import { history, matchesRequest, mismatch } from '../lib/verify.js';
 import { difference } from './checks.js';
@@ -55,7 +55,7 @@ async function request(step, run, each) {
     const prepared = await prepare(step, run);
     const answer = await send(prepared, step, run);
     const shown = shownRequest(prepared, clean);
-    if (!answer.ok) return { request: shown, message: `No answer from ${prepared.method} ${prepared.url}: ${answer.error}` };
+    if (!answer.ok) return { request: shown, message: `No answer from ${prepared.method} ${prepared.url}: ${plainReason(answer.error)}` };
     return { request: shown, response: shownResponse(answer, clean), own: isOwn(answer.url, run), subject: subjectOf(answer, { result: { redirects: answer.redirects.length, url: answer.url } }) };
   }
   // Many at once: every answer is checked when it comes, and the first one that
@@ -84,7 +84,7 @@ async function request(step, run, each) {
   await Promise.all(Array.from({ length: Math.min(times, step.concurrency || 1) }, worker));
   const sorted = taken.sort((a, b) => a - b);
   const result = { sent: taken.length + failed, answered: taken.length, failed, statuses, averageMs: sorted.length ? Math.round(sorted.reduce((a, b) => a + b, 0) / sorted.length) : null, p50: percentile(sorted, 0.5) ?? null, p95: percentile(sorted, 0.95) ?? null, maxMs: sorted.at(-1) ?? null };
-  if (lost) return { request: lost.request, summary: result, message: `${failed} of ${times} requests had no answer: ${lost.error}` };
+  if (lost) return { request: lost.request, summary: result, message: `${failed} of ${times} requests had no answer: ${plainReason(lost.error)}` };
   const { bad: _bad, ...message } = shown;
   return { ...message, summary: result, own: run.vouch && isOwn(run.variables.text(step.url).replace(/^\//, `${run.variables.find('baseUrl') || ''}/`), run), subject: { ...last, result }, each: each.results() };
 }
@@ -92,7 +92,7 @@ async function request(step, run, each) {
 // ---- event ----
 async function event(step, run) {
   const [to, doubtful] = run.variables.trace(() => {
-    const text = run.variables.line(step.to).trim();
+    const text = withScheme(run.variables.line(step.to).trim());
     return /^\/./.test(text) && run.variables.find('baseUrl') ? String(run.variables.find('baseUrl')).replace(/\/$/, '') + text : text;
   });
   const address = /^https?:\/\//i.test(to);
@@ -122,10 +122,10 @@ async function event(step, run) {
   const sent = await orStop(sendProviderEvent(run.ctx, options), run.signal);
   // The signature is what one wants to see here, and it is no secret.
   const shown = { method: 'POST', url: sent.target, headers: { ...shownHeaders(sent.sentHeaders), ...Object.fromEntries(Object.entries(sent.sentHeaders).filter(([name]) => /signature|hmac/i.test(name))) }, ...shownBody(sent.sentBody, run.secrets.clean) };
-  if (!sent.ok) return { request: shown, message: `The event could not be delivered to ${sent.target}: ${sent.error}` };
+  if (!sent.ok) return { request: shown, message: `The event could not be delivered to ${sent.target}: ${plainReason(sent.error)}` };
   const parsed = parseJson(sent.body);
   return {
-    request: shown, response: { status: sent.status, headers: shownHeaders(sent.headers), ...shownBody(sent.body, run.secrets.clean), timeMs: sent.durationMs }, requestIds: sent.requestId ? [sent.requestId] : [], own,
+    request: shown, response: { status: sent.status, headers: shownHeaders(sent.headers), ...shownBody(sent.body, run.secrets.clean), timeMs: sent.durationMs }, requestIds: sent.requestId ? [sent.requestId] : [], own, ...(sent.outcome === 'forward_failed' ? { hint: `The webhook passed it on to ${ep.forwardTarget || ep.forward_target}, which did not answer: ${plainReason((run.ctx.store.getRequest(sent.requestId) || {}).note || '')}` } : {}),
     subject: { status: sent.status, headers: sent.headers, text: sent.body || '', body: parsed !== undefined ? parsed : sent.body, ...asNumbers(sent.body), time: sent.durationMs, result: { sent: tryParse(sent.sentBody).value ?? sent.sentBody, signed: sent.signed, outcome: sent.outcome, signature: sent.signature } },
   };
 }
@@ -218,7 +218,7 @@ function mock(step, run) {
 async function websocket(step, run) {
   // The same address as for requests, with the protocol that is needed here.
   let [url, doubtful] = run.variables.trace(() => {
-    const text = run.variables.line(step.url).trim().replace(/^http/i, 'ws');
+    const text = withScheme(run.variables.line(step.url).trim()).replace(/^http/i, 'ws');
     return text.startsWith('/') && run.variables.find('baseUrl') ? String(run.variables.find('baseUrl')).replace(/\/$/, '').replace(/^http/i, 'ws') + text : text;
   });
   if (!/^wss?:\/\//i.test(url)) url = `ws://127.0.0.1:${run.ctx.ingestPort}/${endpointOf(run, url).slug}`;

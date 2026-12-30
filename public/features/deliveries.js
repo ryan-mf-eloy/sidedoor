@@ -13,7 +13,7 @@ export const runBadge = (value) => { const [label, tone] = STATES[value] || [val
 const titleOf = (run) => (run.source === 'test' ? t('Test') : run.request ? `${run.request.method} ${run.request.path} · ${run.request.status || '—'}` : t('Call to the mock'));
 export function deliveries(endpoint) {
   const { runs, run } = state;
-  if (!runs.length) return h('div', { class: 'card' }, empty(t('No callbacks sent yet'), t('Add a callback to a response. It is sent after each call to this mock, and every attempt appears here.'), linkButton(t('Open behavior'), href('endpoint', { id: endpoint.id, tab: 'behavior' }, { part: 'callbacks' }))));
+  if (!runs.length) return h('div', { class: 'card' }, empty(t('No callbacks sent yet'), t('Add a callback to a response. It is sent after each call to this mock, and every attempt appears here.'), linkButton(t('Open “Routes and answers”'), href('endpoint', { id: endpoint.id, tab: 'behavior' }, { part: 'callbacks' }))));
   return h('div', { class: 'split' },
     h('div', { class: 'card flush' }, runs.map((item) => h('button', { key: item.id, type: 'button', class: 'list-row', 'aria-current': run && run.id === item.id ? 'true' : undefined, onclick: () => mutate(() => openRun(item.id)) },
       h('span', { class: 'grow' }, h('span', { class: 'strong' }, titleOf(item)), h('br', {}), h('span', { class: 'small muted' }, `${plural(item.totalJobs, '{n} callback', '{n} callbacks')} · ${relative(item.createdAt)}`)), runBadge(item.status)))),
@@ -22,6 +22,7 @@ export function deliveries(endpoint) {
 function runDetail(endpoint, run) {
   return h('div', { class: 'stack' },
     h('div', { class: 'row wrap' }, h('div', { class: 'grow' }, h('h2', {}, titleOf(run)), h('div', { class: 'small muted' }, stamp(run.createdAt))), runBadge(run.status),
+      !run.pendingJobs && button(t('Send again'), () => mutate(async () => { const next = await api.post(`/event-runs/${run.id}/again`); await Promise.all([openRun(next.id), loadRuns(endpoint.id)]); }), { small: true, icon: 'replay' }),
       run.pendingJobs > 0 && button(t('Cancel the rest'), () => confirm({ title: t('Cancel the rest?'), text: plural(run.pendingJobs, '{n} callback will not be sent.', '{n} callbacks will not be sent.'), action: t('Cancel the rest'), danger: true, run: () => mutate(async () => { await api.post(`/event-runs/${run.id}/cancel`); await Promise.all([openRun(run.id), loadRuns(endpoint.id)]); }) }), { small: true, kind: 'danger' })),
     run.jobs.map((job) => h('div', { key: job.id, class: 'card stack tight' },
       h('div', { class: 'row wrap' }, h('h3', { class: 'grow' }, job.eventName, job.repeatIndex > 0 && h('span', { class: 'muted' }, ` · ${t('time {n}', { n: job.repeatIndex + 1 })}`)), job.responseStatus && status(job.responseStatus), runBadge(job.status)),

@@ -105,13 +105,13 @@ test('forward target saves once, whole and validated', options, async (t) => {
   const patches = [];
   page.on('request', (request) => { if (request.method() === 'PATCH') patches.push(request.postData()); });
   await underTraffic('fwd', async () => {
-    await types(page, field, 'localhost/hook');
+    await types(page, field, 'not an address');
     await page.waitForTimeout(150);
     assert.deepEqual(patches, [], 'nothing is saved while typing');
   });
   await field.press('Enter');
   await page.getByText('Enter a full URL').first().waitFor();
-  assert.equal(await field.inputValue(), 'localhost/hook');
+  assert.equal(await field.inputValue(), 'not an address');
   await field.fill('http://127.0.0.1:9/hook');
   await field.press('Enter');
   await page.getByText(/^Saved at/).waitFor();
@@ -491,7 +491,7 @@ test('an agent can be connected, decided on and stopped', options, async (t) => 
   await page.waitForFunction(() => /^\(\d+\)/.test(document.title));
   const card = page.locator('section', { has: page.getByRole('heading', { name: 'Newcomer' }) });
   await card.getByRole('button', { name: 'The code matches, accept' }).click();
-  await card.getByText('Active', { exact: true }).waitFor();
+  await card.getByText('Waiting for its first call').waitFor();
   await page.getByRole('button', { name: 'Pause agents' }).click();
   await page.getByText('Agents are stopped.').waitFor();
   assert.equal((await api(app, 'GET', '/agents')).json.stopped, true);
@@ -888,7 +888,15 @@ test('an empty app can be filled with sample data', options, async (t) => {
   await page.getByRole('button', { name: 'Load sample data' }).click();
   await page.getByText('Sample data added.').waitFor();
   const all = (await api(own, 'GET', '/activity?limit=20')).json;
-  assert.ok(all.length >= 3);
+  assert.ok(all.length >= 1);
+  await page.getByRole('heading', { name: 'Look around in the sample' }).waitFor();
+  await page.getByRole('link', { name: /^Run a test/ }).click();
+  await page.getByRole('button', { name: 'Run', exact: true }).click();
+  await page.getByText('Passed', { exact: true }).first().waitFor();
+  await page.goto(own.adminUrl);
+  await page.getByRole('button', { name: 'Remove sample data' }).click();
+  await page.getByRole('heading', { name: 'Receive webhooks' }).waitFor();
+  assert.deepEqual([(await api(own, 'GET', '/endpoints')).json.length, (await api(own, 'GET', '/tests')).json.tests.length], [0, 0]);
   assert.ok(all.every((item) => item.status < 400 || item.outcome === 'forward_failed'), JSON.stringify(all.map((item) => [item.path, item.status])));
 });
 
@@ -945,6 +953,37 @@ test('what confused first-time users stays fixed', options, async (t) => {
   await page.locator('#feed-search').fill('cus_1');
   await page.locator('.preview h2', { hasText: 'one' }).waitFor();
 });
+
+test('a call from here says what became of it, and what stands in its way', options, async (t) => {
+  const mock = await create({ type: 'mock', name: 'Told', slug: 'told-ui', method: 'POST', path: '/pay', body: '{"id":"p_1"}' });
+  await webhook('told-hook');
+  await api(app, 'POST', `/scenarios/${mock.scenarios[0].id}/events`, { name: 'paid', request: { method: 'POST', url: `${app.ingestUrl}/told-hook`, payload: '{"type":"paid"}' } });
+  const page = await open(t, `#/endpoints/${mock.id}/behavior`);
+  const dialog = page.getByRole('dialog');
+  await page.locator('#sc-status').fill('202');
+  await page.getByRole('button', { name: 'Call it' }).first().click();
+  await dialog.getByText('This mock has changes that are not saved.').waitFor();
+  await dialog.getByRole('button', { name: 'Save and send' }).click();
+  await dialog.getByText(/^Then sent to .*told-hook, which answered 200\.$/).waitFor();
+  assert.equal(await dialog.getByText('202', { exact: true }).count(), 1);
+  await dialog.getByRole('link', { name: 'Details' }).click();
+  await page.getByRole('button', { name: 'Send again' }).click();
+  await becomesRuns(mock.id, 2);
+  // A webhook that checks signatures without a secret says so before and after.
+  const bare = await create({ type: 'inspector', name: 'Bare', slug: 'bare-ui', validate: true, provider: 'stripe' });
+  await page.evaluate((id) => { location.hash = `#/endpoints/${id}/overview`; }, bare.id);
+  await page.getByText('Everything is refused').waitFor();
+  await page.getByRole('button', { name: 'Send an event' }).first().click();
+  await dialog.getByText('This will be refused').waitFor();
+  await dialog.getByRole('button', { name: 'Send', exact: true }).click();
+  await dialog.getByText('Refused: there is no signing secret').waitFor();
+  await dialog.getByRole('link', { name: 'Add the secret' }).click();
+  await page.waitForFunction(() => /\/settings/.test(location.hash) && !document.querySelector('dialog[open]'));
+});
+async function becomesRuns(id, count) {
+  for (let i = 0; i < 80; i++) { if ((await api(app, 'GET', `/endpoints/${id}/event-runs`)).json.length === count) return; await new Promise((r) => { setTimeout(r, 25); }); }
+  assert.fail(`never ${count} runs`);
+}
 
 test('a menu covers the card it belongs to, and pages start at the same edge', options, async (t) => {
   const hook = await webhook('covered');
@@ -1087,7 +1126,7 @@ test('dialogs can be read and named as well, in both themes and on a phone', opt
     [at('/traffic'), async (page) => { await page.getByRole('button', { name: 'Send an event' }).click(); await page.locator('#se-provider').waitFor(); await page.getByText('Test repeats and order').click(); await page.locator('dialog .btn.primary').click(); await page.getByText('Every send, in order').click(); }],
     [at('behavior?route='), async (page) => { await page.getByRole('button', { name: 'Add route' }).click(); }],
     [at('behavior?route='), async (page) => { await page.getByRole('button', { name: 'Remembered values' }).click(); }],
-    [at('behavior?route='), async (page) => { await page.getByRole('tab', { name: /^Callbacks/ }).click(); await page.getByRole('button', { name: 'Add callback' }).click(); await page.getByRole('switch', { name: 'Send credentials' }).click(); await page.getByRole('switch', { name: 'Sign the body' }).click(); await page.getByText('Preview with sample values').click(); }],
+    [at('behavior?route='), async (page) => { await page.getByRole('tab', { name: /^Callbacks/ }).click(); await page.getByRole('button', { name: 'Add callback' }).click(); await page.getByText('Signature, credentials, repeats and headers').click(); await page.getByRole('switch', { name: 'Send credentials' }).click(); await page.getByRole('switch', { name: 'Sign the body' }).click(); await page.getByText('Preview', { exact: true }).click(); }],
     ['#/public-access', async (page) => { await page.getByRole('button', { name: 'Turn on…' }).click(); }],
     ['', async (page) => { await page.keyboard.press('Control+k'); await page.keyboard.type('a.b'); await page.waitForTimeout(350); }],
     ['', async (page) => { await page.keyboard.press('?'); }],

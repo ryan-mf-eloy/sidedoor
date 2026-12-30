@@ -88,7 +88,6 @@ function routeEditor(endpoint, route) {
 function routeHead(endpoint, route) {
   const remove = () => { removeWithUndo(route.id, `/routes/${route.id}`, t('Route {path} deleted', { path: route.path }), () => reload(endpoint)); pick({ id: null }); };
   return h('div', { class: 'row wrap' }, h('h3', { class: 'grow break' }, `${route.methods.join(', ')} ${route.path}`),
-    !route.id && routesOf(endpoint).length > 1 && badge(t('Main route')),
     route.id && [miniToggle(t('This route is on'), route.enabled, () => mutate(async () => { await patchRoute(endpoint, route, { enabled: !route.enabled }); await reload(endpoint); })), button('', remove, { small: true, kind: 'ghost', icon: 'trash', label: t('Delete route') })]);
 }
 // Which of the responses is used when no rule decides.
@@ -266,6 +265,8 @@ const fieldOptions = (mock) => [['header', t('Header')], ['body', t('Body field'
 const CONTENT_TYPES = ['application/json', 'text/plain', 'text/html', 'application/xml', 'text/event-stream'];
 const opOptions = () => [['equals', t('equals')], ['≠', t('is not')], ['contains', t('contains')], ['regex', t('matches regex')], ['not_regex', t('does not match regex')], ['exists', t('exists')], ['not_exists', t('does not exist')], ['>', t('greater than')], ['<', t('less than')]];
 const PLACEHOLDER = { header: 'x-event', body: 'data.status', query: 'page', params: 'id', state: 'total' };
+// A rule in words: body amount greater than 1000.
+export const ruleText = (rule) => [rule, ...((rule.conditions && rule.conditions.items) || [])].map((item) => [(fieldOptions(true).find(([id]) => id === item.when) || [0, item.when])[1].toLowerCase(), item.key, (opOptions().find(([id]) => id === item.op) || [0, item.op])[1], item.value].filter((text) => text !== '' && text != null).join(' ')).join(rule.conditions && rule.conditions.match === 'any' ? t(' or ') : t(' and '));
 // One condition, shared by forwarding rules and response rules.
 export function condition(rule, name, change, id, mock = false) {
   const op = ['ne', 'not_equal'].includes(rule.op) ? '≠' : rule.op;
@@ -379,21 +380,27 @@ function editCallback(endpoint, scenario, event = null, others = []) {
       delete state.forms[key];
       await reload(endpoint);
     };
+    // Filled in with the answer this callback comes after.
+    const answer = previewTemplate(scenario.body || '');
+    const sampleOf = (text) => previewTemplate(text, { response: { status: scenario.status, body: answer } });
+    const more = !!event && (request.hmac.enabled || request.auth.enabled || !!request.headersText || Number(schedule.repeatCount) > 1 || Number(schedule.retryCount) > 0) || Object.keys(errors).some((name) => /hmac|auth|headers|schedule\.(repeat|retry)|timeout|contentType/.test(name));
     const count = (label, name) => field(label, input(schedule[name], change(schedule, name, numeric), { type: 'number', min: 0 }), { error: errors[`schedule.${name}`], id: `ev-${name}` });
     return dialogView({ id, size: 'wide', title: event ? t('Edit callback') : t('New callback'), dirty: () => isDirty(entry),
-      body: h('form', { class: 'stack loose', onsubmit: (e) => { e.preventDefault(); save(); } },
-        h('div', { class: 'stack' }, field(t('Name'), input(value.name, change(value, 'name'), { placeholder: t('e.g. Payment confirmed') }), { error: errors.name, id: 'ev-name' }),
-          !event && others.length > 0 && toggle(t('After every response of this route'), value.everywhere, () => edit(entry, () => { value.everywhere = !value.everywhere; }), { hint: t('Off: only after “{name}”.', { name: scenario.name }) }),
-          h('div', { class: 'row top' }, h('div', { style: 'width:120px' }, field(t('Method'), select(request.method, METHODS, change(request, 'method')), { id: 'ev-method' })), h('div', { class: 'grow' }, field(t('Send to'), templateInput(request.url, change(request, 'url'), suggestions, { placeholder: 'http://localhost:3000/events' }), { error: errors['request.url'], id: 'ev-url', hint: t('Variables work in the path and query, not in the host.') }))),
-          h('div', { class: 'field' }, h('span', { class: 'label' }, t('Body')), codeEditor(request.payload, change(request, 'payload'), { language: languageOf(request.contentType), rows: 7, label: t('Body'), suggestions })),
+      body: h('form', { class: 'stack', onsubmit: (e) => { e.preventDefault(); save(); } },
+        field(t('Name'), input(value.name, change(value, 'name'), { placeholder: t('e.g. Payment confirmed') }), { error: errors.name, id: 'ev-name' }),
+        !event && others.length > 0 && toggle(t('After every response of this route'), value.everywhere, () => edit(entry, () => { value.everywhere = !value.everywhere; }), { hint: t('Off: only after “{name}”.', { name: scenario.name }) }),
+        h('div', { class: 'row top wrap' }, h('div', { style: 'width:120px' }, field(t('Method'), select(request.method, METHODS, change(request, 'method')), { id: 'ev-method' })), h('div', { style: 'flex:1 1 260px' }, field(t('Send to'), templateInput(request.url, change(request, 'url'), suggestions, { placeholder: 'http://localhost:3000/webhook' }), { error: errors['request.url'], id: 'ev-url', hint: t('An address of your app, or of a webhook here to look at it.') })), h('div', { style: 'width:130px' }, count(t('Delay (ms)'), 'delayMs'))),
+        h('div', { class: 'field' }, h('span', { class: 'label' }, t('Body')), codeEditor(request.payload, change(request, 'payload'), { language: languageOf(request.contentType), rows: 7, label: t('Body'), suggestions })),
+        h('details', {}, h('summary', {}, t('Preview')), h('div', { style: 'margin-top:8px' }, code(`${request.method} ${sampleOf(request.url)}\n${sampleOf(request.headersText)}\n\n${sampleOf(request.payload)}`, { language: 'http', id: 'event-preview' }))),
+        h('details', { open: more || undefined }, h('summary', {}, t('Signature, credentials, repeats and headers')), h('div', { class: 'stack loose', style: 'margin-top:12px' },
+          h('div', { class: 'stack' }, toggle(t('Sign the body'), request.hmac.enabled, () => edit(entry, () => { request.hmac.enabled = !request.hmac.enabled; }), { hint: t('As the real provider would.') }),
+            request.hmac.enabled && h('div', { class: 'grid2' }, field(t('Provider'), select(request.hmac.provider, PROVIDERS.filter(([name]) => EVENT_PROVIDERS[name]), (v) => edit(entry, () => { const [algo, header, encoding] = EVENT_PROVIDERS[v]; Object.assign(request.hmac, { provider: v, algo, header, encoding }); })), { id: 'ev-provider' }), field(t('Signing secret'), input(request.hmac.secret, change(request.hmac, 'secret'), { type: 'password', autocomplete: 'new-password' }), { error: errors['request.hmac.secret'], id: 'ev-secret' }), field(t('Signature header'), input(request.hmac.header, change(request.hmac, 'header'), { mono: true }), { id: 'ev-sigheader' }), field(t('Algorithm'), select(request.hmac.algo, ['sha256', 'sha1', 'sha384', 'sha512'], change(request.hmac, 'algo')), { id: 'ev-algo' }), field(t('Encoding'), select(request.hmac.encoding, ['hex', 'base64', 'base64url'], change(request.hmac, 'encoding')), { id: 'ev-encoding' }))),
+          h('div', { class: 'stack' }, toggle(t('Send credentials'), request.auth.enabled, () => edit(entry, () => { request.auth.enabled = !request.auth.enabled; if (request.auth.method === 'none') request.auth.method = 'bearer'; })), request.auth.enabled && credentials(request.auth, (name) => change(request.auth, name), errors, 'request.auth.')),
+          h('div', { class: 'grid3' }, count(t('How many times'), 'repeatCount'), count(t('Between repeats (ms)'), 'repeatIntervalMs'), count(t('Retries after a failure'), 'retryCount'), count(t('First retry after (ms)'), 'retryBaseDelayMs')),
           h('div', { class: 'grid2' }, field(t('Content type'), suggest(request.contentType, change(request, 'contentType'), CONTENT_TYPES, { mono: true }), { error: errors['request.contentType'], id: 'ev-type' }), field(t('Wait at most (ms)'), input(request.timeoutMs, change(request, 'timeoutMs', numeric), { type: 'number' }), { error: errors['request.timeoutMs'], id: 'ev-timeout' })),
-          field(t('Headers'), textarea(request.headersText, change(request, 'headersText'), { mono: true, rows: 3, placeholder: 'X-Example: value' }), { error: errors['request.headers'], id: 'ev-headers', hint: t('One per line') })),
-        h('div', { class: 'stack' }, h('h3', {}, t('When')), h('div', { class: 'grid3' }, count(t('Delay (ms)'), 'delayMs'), count(t('How many times'), 'repeatCount'), count(t('Between repeats (ms)'), 'repeatIntervalMs'), count(t('Retries after a failure'), 'retryCount'), count(t('First retry after (ms)'), 'retryBaseDelayMs'))),
-        h('div', { class: 'stack' }, toggle(t('Send credentials'), request.auth.enabled, () => edit(entry, () => { request.auth.enabled = !request.auth.enabled; if (request.auth.method === 'none') request.auth.method = 'bearer'; })), request.auth.enabled && credentials(request.auth, (name) => change(request.auth, name), errors, 'request.auth.')),
-        h('div', { class: 'stack' }, toggle(t('Sign the body'), request.hmac.enabled, () => edit(entry, () => { request.hmac.enabled = !request.hmac.enabled; }), { hint: t('As the real provider would.') }),
-          request.hmac.enabled && h('div', { class: 'grid2' }, field(t('Provider'), select(request.hmac.provider, PROVIDERS.filter(([name]) => EVENT_PROVIDERS[name]), (v) => edit(entry, () => { const [algo, header, encoding] = EVENT_PROVIDERS[v]; Object.assign(request.hmac, { provider: v, algo, header, encoding }); })), { id: 'ev-provider' }), field(t('Signing secret'), input(request.hmac.secret, change(request.hmac, 'secret'), { type: 'password', autocomplete: 'new-password' }), { error: errors['request.hmac.secret'], id: 'ev-secret' }), field(t('Signature header'), input(request.hmac.header, change(request.hmac, 'header'), { mono: true }), { id: 'ev-sigheader' }), field(t('Algorithm'), select(request.hmac.algo, ['sha256', 'sha1', 'sha384', 'sha512'], change(request.hmac, 'algo')), { id: 'ev-algo' }), field(t('Encoding'), select(request.hmac.encoding, ['hex', 'base64', 'base64url'], change(request.hmac, 'encoding')), { id: 'ev-encoding' }))),
-        h('details', {}, h('summary', {}, t('Preview with sample values')), h('div', { style: 'margin-top:8px' }, code(`${request.method} ${previewTemplate(request.url)}\n${previewTemplate(request.headersText)}\n\n${previewTemplate(request.payload)}`, { language: 'http', id: 'event-preview' }))),
-        saveBar(entry, save, { label: event ? t('Save changes') : t('Add callback'), always: true })) });
+          field(t('Headers'), textarea(request.headersText, change(request, 'headersText'), { mono: true, rows: 3, placeholder: 'X-Example: value' }), { error: errors['request.headers'], id: 'ev-headers', hint: t('One per line') }))),
+        entry.failed && h('div', { class: 'error', role: 'alert' }, entry.failed, Object.keys(errors).length > 0 && `: ${Object.values(errors).map((text) => t(text)).join(', ')}`)),
+      footer: (close) => [button(t('Cancel'), close), button(entry.saving ? t('Saving…') : event ? t('Save changes') : t('Add callback'), save, { kind: 'primary', disabled: entry.saving })] });
   } });
 }
 function testCallbacks(endpoint, scenario) {

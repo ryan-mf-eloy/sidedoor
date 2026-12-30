@@ -369,3 +369,27 @@ test('a change made elsewhere does not overwrite what is being written', options
   await becomes(() => page.getByLabel('Address').inputValue(), '{{baseUrl}}/again');
   await ok('DELETE', `/tests/${made.id}`);
 });
+
+test('the first environment changes nothing, and a failure is explained at the top', options, async (t) => {
+  const ws = await place('Explained');
+  const { id } = await ok('POST', '/tests', { workspaceId: ws, name: 'New test', variables: { baseUrl: base }, steps: [
+    { name: 'Order', request: 'POST {{baseUrl}}/orders', body: { total: 5 }, checks: [{ status: 201 }] },
+    { name: 'Read it', request: 'GET {{baseUrl}}/orders/ord_8', checks: [{ status: 200 }] },
+  ] });
+  const page = await open(t, `#/tests/${id}`);
+  await page.locator('.step-row').first().click();
+  await page.getByText(`Goes to ${base}/orders`).waitFor();
+  await page.getByRole('button', { name: 'Run', exact: true }).click();
+  // The step that failed opens by itself, with the reason above everything else.
+  await page.getByText('Failed at “Read it”:').waitFor();
+  await page.getByText(`Goes to ${base}/orders/ord_8`).waitFor();
+  // Renamed where it stands.
+  await page.getByRole('button', { name: 'Rename' }).click();
+  await page.getByLabel('Name of the test').fill('Orders are kept');
+  await page.keyboard.press('Enter');
+  await page.getByRole('heading', { name: 'Orders are kept', level: 1 }).waitFor();
+  await page.getByRole('button', { name: 'Save changes' }).click();
+  await becomes(async () => (await ok('GET', `/tests/${id}`)).name, 'Orders are kept');
+  await page.getByRole('button', { name: 'Add environment' }).first().click();
+  await becomes(async () => (await ok('GET', `/tests?workspace=${ws}`)).environments.map((item) => [item.name, item.variables.map((one) => one.value)]), [['Local', [base]]]);
+});

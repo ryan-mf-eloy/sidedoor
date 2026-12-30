@@ -328,3 +328,14 @@ test('a reused test keeps its session for its clean-up, and its defaults give wa
   assert.equal((await ok(app, 'POST', '/test-runs', { wait: true, definition: { name: 'P', steps: [{ test: 'Page' }, { check: { 'variable.page': 2 } }, { test: 'Page' }] } })).status, 'passed');
   assert.deepEqual(calls.filter((call) => call.startsWith('/out')).sort(), ['/out who=ann', '/out who=bob', '/out who=eve']);
 });
+
+test('an empty value of an environment leaves the word to the test, and slips are pointed out', async (t) => {
+  const app = await boot(t);
+  await ok(app, 'POST', '/test-environments', { name: 'Local', variables: [{ name: 'baseUrl', value: '' }] });
+  const run = async (steps, variables = {}) => (await ok(app, 'POST', '/test-runs', { wait: true, definition: { name: 'T', variables, steps } })).results[0];
+  assert.equal((await run([{ check: { 'variable.baseUrl': 'http://a.test' } }], { baseUrl: 'http://a.test' })).status, 'passed');
+  assert.match((await run([{ set: { itemId: 1 } }, { request: 'GET http://a.test/{{orderId}}' }])).message, /"orderId" has no value\. There is "itemId"$/);
+  assert.match((await run([{ set: { token: 1 } }, { request: 'GET http://a.test/{{tokne}}' }])).message, /There is "token"$/);
+  assert.match((await run([{ set: { a: 1 } }, { request: 'GET http://a.test/{{orderId}}' }])).message, /"orderId" has no value$/);
+  assert.match((await run([{ request: 'GET localhost:9/x' }])).message, /No answer from GET http:\/\/localhost:9\/x/);
+});

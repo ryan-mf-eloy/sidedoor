@@ -46,16 +46,48 @@ export function testScreen() {
   shortcuts = { run: () => (busy ? null : run()), save: () => (isDirty(entry) ? save() : null) };
   return h('div', { class: 'page test-page' },
     h('div', { class: 'page-head' },
-      h('div', { class: 'grow' }, h('h1', {}, entry.value.name || t('Untitled')), h('div', { class: 'row wrap small muted', style: 'margin-top:6px' }, view && view.run ? [statusBadge(view.run.status === 'queued' ? 'queued' : busy ? 'running' : (view.result && view.result.status) || view.run.status), h('span', {}, relative(view.run.startedAt)), view.older && h('span', {}, t('before the last change'))] : h('span', {}, t('Never run')), entry.value.suite && h('span', {}, entry.value.suite), !entry.value.enabled && badge(t('Off')))),
+      h('div', { class: 'grow' }, titleOf(test, entry), h('div', { class: 'row wrap small muted', style: 'margin-top:6px' }, view && view.run ? [statusBadge(view.run.status === 'queued' ? 'queued' : busy ? 'running' : (view.result && view.result.status) || view.run.status), h('span', {}, relative(view.run.startedAt)), view.older && h('span', {}, t('before the last change'))] : h('span', {}, t('Never run')), entry.value.suite && h('span', {}, entry.value.suite), !entry.value.enabled && badge(t('Off')))),
       environmentSelect(),
       // One button for both, so that the keyboard does not lose its place.
       button(busy ? t('Stop') : isDirty(entry) ? t('Run without saving') : t('Run'), busy ? () => stopRun(view.run.id) : () => run(), { kind: busy ? '' : 'primary', icon: busy ? 'stop' : 'play', waiting: !busy && (!!state.busy[`run-${test.id}`] || !entry.value.steps.length), 'aria-keyshortcuts': 'Control+Enter' }),
       moreMenu(t('More for this test'), [{ label: t('Duplicate'), icon: 'copy', run: () => duplicateTest(test) }, { label: t('See as text'), icon: 'eye', run: () => viewSource(test) }, null, { label: t('Delete…'), icon: 'trash', danger: true, run: () => deleteTest(test) }])),
     h('nav', { class: 'tabs', 'aria-label': t('Parts of this test') }, PARTS().map(([id, label]) => h('a', { key: id, href: href('test', { test: test.id, part: id }), 'aria-current': id === part ? 'page' : undefined }, label))),
+    part !== 'runs' && failedLine(entry, view, busy),
     part !== 'runs' && agentNote(test.limits, true, `/tests/${test.id}`),
     part === 'runs' ? runsPart() : h('form', { class: 'stack', key: part || 'steps', onsubmit: (event) => { event.preventDefault(); save(); }, onkeydown: (event) => { if (event.key === 'Enter' && event.target.tagName === 'INPUT' && !event.defaultPrevented && !(event.ctrlKey || event.metaKey)) event.preventDefault(); } },
       part === '' && stepsPart(test, entry, view, run), part === 'data' && dataPart(entry), part === 'settings' && settingsPart(entry),
       h('div', { class: 'inset dock' }, saveBar(entry, save, { ...(entry.notRun ? { failure: t('Not run. {reason}') } : {}), describe: (path) => placeOf(entry.value, path) }))));
+}
+
+// The name is changed where it stands; a new test asks for it at once.
+function titleOf(test, entry) {
+  if (state.busy.rename !== test.id) return h('div', { class: 'row title-row' }, h('h1', {}, entry.value.name || t('Untitled')), button('', () => { state.busy.rename = test.id; update(); }, { small: true, kind: 'ghost', icon: 'edit', label: t('Rename') }));
+  const done = () => { if (state.busy.rename === test.id) { state.busy.rename = null; update(); } };
+  return h('h1', {}, h('input', { class: 'input title-input', value: entry.value.name, 'aria-label': t('Name of the test'), oninput: (event) => edit(entry, (f) => { f.name = event.target.value; }), onblur: done, onkeydown: (event) => { if (['Enter', 'Escape'].includes(event.key)) { event.preventDefault(); event.stopPropagation(); done(); } }, mount: (el) => { el.focus(); el.select(); } }));
+}
+// Why it failed, at the top: the step may be far down, or another one than the open one.
+function failedLine(entry, view, busy) {
+  if (busy || !view || !view.result || view.result.status !== 'failed') return null;
+  const at_ = [...walkSteps(entry.value)].find(({ step }) => { const found = stepOutcome(step.id); return found && found.status === 'failed' && step.type !== 'group'; });
+  const outcome = at_ && stepOutcome(at_.step.id);
+  if (!at_) return view.result.message ? note('danger', h('span', { class: 'break' }, view.result.message)) : null;
+  const where = view.run.environment ? t('Failed in {environment} at “{step}”:', { environment: view.run.environment, step: stepTitle(at_.step) }) : t('Failed at “{step}”:', { step: stepTitle(at_.step) });
+  return note('danger', h('div', { class: 'row wrap' }, h('span', { class: 'grow break' }, h('strong', {}, where), ` ${outcome.message || t('failed')}`), button(t('Show'), () => { if (state.route.params.part) location.hash = href('test', { test: view.testId, part: '' }, { step: at_.step.id }); else choose(at_.step.id); requestAnimationFrame(() => requestAnimationFrame(() => { const el = document.getElementById('outcome'); if (el) el.scrollIntoView({ block: 'center' }); })); }, { small: true })));
+}
+// {{baseUrl}}/orders with the values that are known now, and where they come from.
+function addressHint(text, entry) {
+  const names = [...String(text || '').matchAll(/\{\{\s*([A-Za-z_][\w-]*)\s*\}\}/g)].map((found) => found[1]);
+  if (!names.length) return null;
+  const environment = environmentOf();
+  const own = new Map(entry.value.variables.map((item) => [item.name.trim(), item.value]));
+  const shared = new Map((environment ? environment.variables : []).filter((item) => !item.secret && (item.value !== '' || !own.has(item.name))).map((item) => [item.name, String(item.value)]));
+  const known = (name) => (shared.has(name) ? shared.get(name) : own.get(name));
+  let out = String(text);
+  for (let i = 0; i < 3; i++) out = out.replace(/\{\{\s*([A-Za-z_][\w-]*)\s*\}\}/g, (all, name) => known(name) || all);
+  const [first] = names;
+  if (out === text) return known(first) === undefined ? null : t('{name} is empty. Give it a value.', { name: first });
+  const from = shared.has(first) ? h('a', { class: 'link', href: href('test-environments') }, t('Change {name} in {environment}', { name: first, environment: environment.name })) : own.has(first) ? h('a', { class: 'link', href: href('test', { test: state.route.params.test, part: 'data' }) }, t('Change {name}', { name: first })) : null;
+  return h('span', {}, t('Goes to {address}', { address: '' }), h('code', { class: 'break' }, out), from && [' · ', from]);
 }
 
 let shortcuts = null;
@@ -102,7 +134,7 @@ function tableEditor(table, put) {
 function dataPart(entry) {
   const { value, errors } = entry;
   const environment = environmentOf();
-  const covered = environment ? value.variables.filter((item) => environment.variables.some((other) => other.name === item.name.trim())).map((item) => item.name.trim()) : [];
+  const covered = environment ? value.variables.filter((item) => environment.variables.some((other) => other.name === item.name.trim() && other.value !== '')).map((item) => item.name.trim()) : [];
   const put = (text) => edit(entry, (f) => { f.dataText = text; });
   const load = (text) => { const rows = rowsFromCsv(text); put(rows ? JSON.stringify(rows, null, 2) : text); };
   const table = value.dataText ? tableOf(value.dataText) : null;
@@ -240,7 +272,7 @@ function stepPanel(test, entry, { step, path, list, index, total }, run) {
       EDITORS[step.type](ctx, test),
       options(ctx)),
     kind.sources.length > 0 && checksCard(ctx, outcome, stale),
-    outcome && !['queued', 'running'].includes(outcome.status) && outcome.status !== 'not_run' && h('section', { class: 'card stack', key: 'outcome' }, h('div', { class: 'row' }, h('h2', { class: 'grow' }, t('What happened')), stale && badge(t('Changed since'), 'warning'), statusBadge(outcome.status), outcome.tries > 1 && badge(t('{n} tries', { n: outcome.tries }))), stepDetail(stale ? outcome : { ...outcome, checks: elsewhere(step, outcome).length ? elsewhere(step, outcome) : null, saved: null }, `now-${step.id}`, actions)),
+    outcome && !['queued', 'running'].includes(outcome.status) && outcome.status !== 'not_run' && h('section', { class: 'card stack', key: 'outcome', id: 'outcome' }, h('div', { class: 'row' }, h('h2', { class: 'grow' }, t('What happened')), stale && badge(t('Changed since'), 'warning'), statusBadge(outcome.status), outcome.tries > 1 && badge(t('{n} tries', { n: outcome.tries }))), stepDetail(stale ? outcome : { ...outcome, checks: elsewhere(step, outcome).length ? elsewhere(step, outcome) : null, saved: null }, `now-${step.id}`, actions)),
     kind.sources.length > 0 && step.type !== 'set' && step.type !== 'check' && saveCard(ctx, stale ? null : outcome),
   ];
 }
@@ -258,7 +290,10 @@ function textAt(outcome, step, path) {
 function nameFor(path, step) {
   const last = (path.match(/[A-Za-z_][\w-]*/g) || ['value']).at(-1);
   const taken = new Set(step.save.map((item) => item.name));
-  const base = last === 'id' ? `${((path.match(/[A-Za-z_]\w*/g) || []).at(-2) || 'item').replace(/s$/, '')}Id` : last;
+  // The id in an answer to /orders is that of an order.
+  const place = step.type === 'request' ? step.url.replace(/^(\{\{[^}]*\}\}|https?:\/\/[^/]+)/, '').split(/[/?#]/).filter((part) => /^[a-z][\w-]*$/i.test(part) && !/^(v\d+|api)$/i.test(part)).at(-1) : step.type === 'event' || step.type === 'expect' ? 'event' : '';
+  const thing = ((path.match(/[A-Za-z_]\w*/g) || []).at(-2) || place || 'item').replace(/ies$/, 'y').replace(/s$/, '').replace(/[-_](\w)/g, (_all, letter) => letter.toUpperCase());
+  const base = last === 'id' ? `${thing}Id` : last;
   let name = base;
   for (let n = 2; taken.has(name); n++) name = `${base}${n}`;
   return name;
@@ -350,14 +385,14 @@ function options(ctx) {
 // ---------------- editors by type ----------------
 const endpointField = (label, value, onpick, list, { id, error, hint }) => field(label, suggest(value, onpick, list.map((ep) => ({ id: ep.slug, label: ep.slug, hint: ep.name })), { mono: true, placeholder: t('slug of a mock or webhook') }), { id, error, hint });
 const EDITORS = {
-  request({ step, put, change, E, text, suggestions, id }) {
+  request({ entry, step, put, change, E, text, suggestions, id }) {
     const part = state.busy[`${id}-part`] || 'body';
     const count = (value) => value.split('\n').filter((line) => line.trim()).length;
     const wrong = (key) => E(key) && badge('!', 'danger');
     const parts = [['body', t('Body'), step.bodyType !== 'none' && '•'], ['headers', t('Headers'), count(step.headersText)], ['query', t('Query'), count(step.queryText)], ['auth', t('Sign-in'), (step.auth.type !== 'none' || !step.cookies) && '•'], ['more', t('Repeat and limits'), step.times > 1 && `${step.times}×`]];
     const auth = (key) => (v) => change((s) => { s.auth[key] = v; });
     return h('div', { class: 'stack' },
-      h('div', { class: 'row top' }, h('div', { style: 'width:120px;flex-shrink:0' }, field(t('Method'), select(step.method, METHODS, put('method')), { id: `${id}-method` })), h('div', { class: 'grow' }, field(t('Address'), text(step.url, put('url'), { placeholder: '{{baseUrl}}/orders' }), { id: `${id}-url`, error: E('url') }))),
+      h('div', { class: 'row top' }, h('div', { style: 'width:120px;flex-shrink:0' }, field(t('Method'), select(step.method, METHODS, put('method')), { id: `${id}-method` })), h('div', { class: 'grow' }, field(t('Address'), text(step.url, put('url'), { placeholder: '{{baseUrl}}/orders' }), { id: `${id}-url`, error: E('url'), hint: addressHint(step.url, entry) }))),
       h('div', { class: 'tabs', role: 'group', 'aria-label': t('Parts of the request') }, parts.map(([key, label, mark]) => h('button', { key, type: 'button', 'aria-selected': undefined, 'aria-pressed': String(key === part), class: key === part ? 'on' : '', onclick: () => { state.busy[`${id}-part`] = key; update(); } }, label, mark ? h('span', { class: 'muted' }, mark) : null, wrong(key)))),
       part === 'body' && h('div', { class: 'stack tight' },
         segmented(t('Kind of body'), step.bodyType, [['none', t('None')], ['json', 'JSON'], ['form', t('Form')], ['multipart', t('Files')], ['graphql', 'GraphQL'], ['text', t('Text')]], (v) => change((s) => { s.bodyType = v; if (v === 'json' && !s.body.trim()) s.body = '{\n  \n}'; if (v === 'form' && !s.body.trim()) s.body = '{\n  "name": "value"\n}'; if (v === 'multipart' && !s.body.trim()) s.body = '{\n  "note": "value",\n  "file": { "filename": "a.txt", "content": "text" }\n}'; if (v === 'graphql' && !s.body.trim()) s.body = '{\n  health\n}'; })),
