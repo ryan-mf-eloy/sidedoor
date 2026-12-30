@@ -179,7 +179,7 @@ export function eventEditorDialog(app) {
       h('section', { style: 'background:#141210;border-radius:var(--radius-sm);padding:14px 15px' },
         h('div', { style: 'display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:8px;flex-wrap:wrap' }, h('div', { style: 'font-size:12.5px;font-weight:600;color:#d7d0c5' }, 'Rendered preview'), h('button', { style: 'background:#211d17;color:#c9c2b6;border-radius:var(--radius-xs);padding:5px 8px;font-size:11px;font-weight:600', onclick: app.refreshScenarioEventPreview }, 'Refresh preview')),
         h('div', { style: 'font-size:10.5px;color:#6f685e;margin-bottom:9px' }, 'Using a safe sample request/response. Use Run test flow to provide exact fixtures.'),
-        codeBlock(`${request.method || 'POST'} ${previewTemplate(request.url)}\n${safeHeaderPreview(editor.headersText)}\n\n${previewTemplate(request.payload)}`, { language: 'http', showMeta: false, style: "margin:0;max-height:190px;overflow:auto;font-family:'IBM Plex Mono',monospace;font-size:11px;line-height:1.55;color:#b9c4b5;white-space:pre-wrap;overflow-wrap:anywhere" })),
+        codeBlock(`${request.method || 'POST'} ${previewTemplate(request.url)}\n${safeHeaderPreview(editor.headersText)}\n\n${previewTemplate(request.payload)}`, { language: 'http', templates: true, showMeta: false, style: "margin:0;max-height:190px;overflow:auto;font-family:'IBM Plex Mono',monospace;font-size:11px;line-height:1.55;color:#b9c4b5;white-space:pre-wrap;overflow-wrap:anywhere" })),
       h('div', { style: 'display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;padding-top:2px' },
         h('button', { style: 'background:#211d17;color:#a49c91;border-radius:var(--radius-xs);padding:9px 13px;font-size:12.5px;font-weight:600', onclick: app.closeScenarioEventEditor }, 'Cancel'),
         h('button', { style: 'background:#edecec;color:#1a0e07;border-radius:var(--radius-xs);padding:9px 14px;font-size:12.5px;font-weight:700', onclick: app.saveScenarioEvent }, editor.id ? 'Save event' : 'Create event'))));
@@ -208,7 +208,7 @@ export function eventTestDialog(app) {
   return overlay;
 }
 
-export function deliveriesTab(app, endpoint) {
+export function deliveriesTab(app) {
   const state = app.s;
   const selected = state.selectedDeliveryRun;
   if (selected) return deliveryDetail(app, selected);

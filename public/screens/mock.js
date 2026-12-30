@@ -53,7 +53,7 @@ export function mockScreen(app) {
     h('div', { style: 'display:flex;align-items:center;gap:22px;margin-bottom:24px;box-shadow:inset 0 -1px 0 rgba(245,240,230,0.06);flex-wrap:wrap' },
       tabBtn('config', 'Configuration'), tabBtn('requests', 'Requests', ep.requestCount), tabBtn('deliveries', 'Deliveries')));
 
-  const body = s.mockTab === 'config' ? configTab(app, ep, active) : s.mockTab === 'deliveries' ? deliveriesTab(app, ep) : requestsTab(app, ep);
+  const body = s.mockTab === 'config' ? configTab(app, ep, active) : s.mockTab === 'deliveries' ? deliveriesTab(app) : requestsTab(app);
 
   return h('div', { style: 'height:100%;overflow-y:auto' },
     h('div', { style: 'max-width:900px;margin:0 auto;padding:22px 28px 64px 28px' }, head, body),
@@ -146,7 +146,7 @@ function scenarioCard(app, ep, sc, i, sequential) {
         h('div', { style: 'background:#141210;border-radius:var(--radius-xs);padding:10px 12px' }, h('div', { style: 'font-size:10.5px;color:#6a655c;margin-bottom:4px' }, 'Artificial delay'), h('div', { style: "font-family:'IBM Plex Mono',monospace;font-size:14px;font-weight:600;color:#c2bbb0" }, sc.delay ? sc.delay + 'ms' : 'none'))),
       headersArr.length ? h('div', {}, h('div', { style: 'font-size:10.5px;color:#6a655c;margin-bottom:6px' }, 'Response headers'),
         h('div', { style: 'background:#141210;border-radius:var(--radius-xs);padding:4px 0;margin-bottom:12px' }, ...headersArr.map(([k, v]) => h('div', { style: 'display:grid;grid-template-columns:200px 1fr;gap:12px;padding:6px 12px' }, h('span', { style: "font-family:'IBM Plex Mono',monospace;font-size:12px;color:#6a9fd4" }, k), h('span', { style: "font-family:'IBM Plex Mono',monospace;font-size:12px;color:#c2bbb0" }, String(v)))))) : null,
-      codeBlock(sc.body || '', { language: contentLanguage(sc.contentType), label: 'Response body', style: "margin:0;background:#141210;border-radius:var(--radius-xs);padding:13px;font-family:'IBM Plex Mono',monospace;font-size:12px;line-height:1.6;color:#c2bbb0;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere" }),
+      codeBlock(sc.body || '', { language: contentLanguage(sc.contentType), templates: true, label: 'Response body', style: "margin:0;background:#141210;border-radius:var(--radius-xs);padding:13px;font-family:'IBM Plex Mono',monospace;font-size:12px;line-height:1.6;color:#c2bbb0;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere" }),
       scenarioEventsPanel(app, sc)));
   }
   return card;
@@ -249,7 +249,7 @@ function ruleRow(app, ep, r, i, total) {
 }
 
 // ---------------- requests tab ----------------
-function requestsTab(app, ep) {
+function requestsTab(app) {
   const s = app.s;
   if (s.mockReqSelected) return mockReqDetail(app, s.mockReqSelected);
   if (!s.feed.length) return h('div', { style: 'background:#141210;border-radius:var(--radius-sm);padding:52px;text-align:center' },

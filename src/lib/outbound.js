@@ -4,6 +4,7 @@
 import { buildOutboundHmacHeaders } from './hmac.js';
 import { EventConfigError, isRetryableDelivery, redactEventUrl, redactHeaders, redactResponseBody, validateHeader, validateRenderedEventUrl } from './eventConfig.js';
 import { renderEventTemplate } from './eventTemplate.js';
+import { HOP_HEADER, hopCount } from './target.js';
 
 const RESPONSE_BODY_LIMIT = 40_000;
 
@@ -109,6 +110,7 @@ export async function sendOutboundEvent(event, context, { fetchImpl = globalThis
     };
   }
 
+  const hop = hopCount(context && context.request && context.request.headers);
   const controller = new AbortController();
   let timedOut = false;
   const onAbort = () => controller.abort();
@@ -120,7 +122,7 @@ export async function sendOutboundEvent(event, context, { fetchImpl = globalThis
   try {
     const response = await fetchImpl(built.url, {
       method: built.method,
-      headers: built.headers,
+      headers: { ...built.headers, [HOP_HEADER]: String(hop + 1) },
       body: built.body,
       // Do not follow redirects. Keeping the response visible lets the
       // retry classifier treat 3xx as the required final delivery failure.
@@ -130,7 +132,7 @@ export async function sendOutboundEvent(event, context, { fetchImpl = globalThis
     const responseHeaders = {};
     response.headers.forEach((value, name) => { responseHeaders[name] = value; });
     let responseBody = '';
-    try { responseBody = redactResponseBody((await response.text()).slice(0, RESPONSE_BODY_LIMIT)); } catch { responseBody = ''; }
+    try { responseBody = redactResponseBody(await response.text()).slice(0, RESPONSE_BODY_LIMIT); } catch { responseBody = ''; }
     const ok = response.status >= 200 && response.status < 300;
     return {
       ok, retryable: !ok && isRetryableDelivery(response.status), kind: ok ? 'succeeded' : 'response',

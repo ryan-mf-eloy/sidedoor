@@ -24,6 +24,29 @@ export class GraphqlConfigError extends Error {
   }
 }
 
+// Validation cost grows with the square of repeated fields, so documents are
+// bounded before validate() sees them.
+export const GRAPHQL_LIMITS = { maxTokens: 2000, maxRepeatedField: 50 };
+
+function repeatedFieldError(document) {
+  const stack = [...document.definitions];
+  while (stack.length) {
+    const node = stack.pop();
+    if (!node.selectionSet) continue;
+    const seen = new Map();
+    for (const selection of node.selectionSet.selections) {
+      stack.push(selection);
+      const key = selection.kind === 'Field' ? (selection.alias || selection.name).value : `...${selection.name ? selection.name.value : ''}`;
+      const count = (seen.get(key) || 0) + 1;
+      if (count > GRAPHQL_LIMITS.maxRepeatedField) {
+        return graphqlError(`"${key}" is selected more than ${GRAPHQL_LIMITS.maxRepeatedField} times in one selection`, 'GRAPHQL_QUERY_TOO_COMPLEX');
+      }
+      seen.set(key, count);
+    }
+  }
+  return null;
+}
+
 export const DEFAULT_GRAPHQL_SDL = 'type Query { health: String }';
 
 function graphqlError(message, code) {
@@ -100,10 +123,12 @@ export function analyzeGraphqlOperation({ sdl, query, variables = {}, operationN
   }
   let document;
   try {
-    document = parse(String(query));
+    document = parse(String(query), { maxTokens: GRAPHQL_LIMITS.maxTokens });
   } catch (error) {
     return { schema, errors: [error] };
   }
+  const repeated = repeatedFieldError(document);
+  if (repeated) return { schema, document, errors: [repeated] };
   const errors = validate(schema, document);
   if (errors.length) return { schema, document, errors };
   const operation = getOperationAST(document, operationName || undefined);

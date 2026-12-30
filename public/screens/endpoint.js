@@ -39,7 +39,7 @@ export function endpointEditor(app) {
   } else {
     fields.push(h('div', { style: 'margin-top:15px' }, label('Slug'), input(e.slug, 'stripe-prod', (v) => { e.slug = slugify(v); const el = document.getElementById('ep-edit-slug-preview'); if (el) el.textContent = `${(app.s.baseUrls.local || '')}/${e.slug || 'your-slug'}`; }, err.slug, { mono: true }), errline(err.slug),
       h('div', { id: 'ep-edit-slug-preview', style: "margin-top:8px;font-family:'IBM Plex Mono',monospace;font-size:11.5px;color:#8a837a" }, `${(app.s.baseUrls.local || '')}/${e.slug || 'your-slug'}`)));
-    if (!isRealtime) fields.push(h('div', { style: 'margin-top:15px' }, label('Forward target (optional)'), input(e.forwardTarget, 'http://localhost:3000/webhook', (v) => { e.forwardTarget = v; }, null, { mono: true }),
+    if (!isRealtime) fields.push(h('div', { style: 'margin-top:15px' }, label('Forward target (optional)'), input(e.forwardTarget, 'http://localhost:3000/webhook', (v) => { e.forwardTarget = v; }, err.forwardTarget, { mono: true }), errline(err.forwardTarget),
       h('div', { style: 'font-size:11.5px;color:#6a655c;margin-top:8px' }, 'Where "Forward to local" rules relay requests.')));
   }
 

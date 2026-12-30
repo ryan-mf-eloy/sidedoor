@@ -291,7 +291,7 @@ export function projectDeleteConfirm(app) {
       h('button', { style: 'display:flex;align-items:center;justify-content:center;background:#211d17;color:#a49c91;border-radius:var(--radius-sm);padding:11px 18px;font-size:13.5px;font-weight:600;cursor:pointer', onclick: app.cancelDeleteProj }, 'Cancel')));
 }
 
-function copyBtn(app, text, key, labelIdle, labelHoverColor) {
+function copyBtn(app, text, key, labelIdle) {
   const copied = app.s.copied === key;
   const b = h('button', { style: `background:transparent;color:${copied ? '#7fc79b' : '#948d83'};font-family:'IBM Plex Mono',monospace;font-size:10.5px;font-weight:600;padding:2px 4px`, onclick: (e) => { e.stopPropagation(); app.copy(text, key); } }, copied ? 'Copied' : labelIdle);
   return b;

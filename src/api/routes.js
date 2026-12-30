@@ -23,6 +23,8 @@ import {
 } from '../lib/realtime.js';
 import { compileGraphqlSchema, DEFAULT_GRAPHQL_SDL, GraphqlConfigError, validateGraphqlSdl } from '../lib/graphql.js';
 import { SOCKET_IO_PATH } from '../realtime-hub.js';
+import { AUTH_METHODS } from '../lib/auth.js';
+import { HOP_HEADER, targetProblem } from '../lib/target.js';
 
 // ---- URL helpers ----
 function baseUrls(ctx) {
@@ -135,8 +137,31 @@ function assertRealtimeEndpoint(ep) {
   return ep;
 }
 
+function assertAuthMethod(method) {
+  if (method != null && !AUTH_METHODS.includes(method)) {
+    throw new ApiError(400, 'Unsupported auth method', { auth: `Use one of: ${AUTH_METHODS.join(', ')}` });
+  }
+}
+
+function forwardTargetOrThrow(ctx, value) {
+  const target = value == null ? '' : String(value).trim();
+  if (!target) return null;
+  const problem = targetProblem(target, { adminPort: ctx.adminPort });
+  if (problem) throw new ApiError(400, problem, { forwardTarget: problem });
+  return target;
+}
+
+function assertWorkspaceLook(body) {
+  if (body.color != null && !/^#[0-9a-f]{6}$/i.test(String(body.color))) throw new ApiError(400, 'Invalid color', { color: 'Use a #rrggbb color' });
+  if (body.icon != null && !/^[a-z][a-z0-9-]{0,31}$/i.test(String(body.icon))) throw new ApiError(400, 'Invalid icon', { icon: 'Unknown icon' });
+}
+
 function initialAuth(body) {
-  if (body.auth && typeof body.auth === 'object' && !Array.isArray(body.auth)) return { ...defaultAuth(), ...body.auth };
+  if (body.auth && typeof body.auth === 'object' && !Array.isArray(body.auth)) {
+    assertAuthMethod(body.auth.method);
+    return { ...defaultAuth(), ...body.auth };
+  }
+  assertAuthMethod(body.auth);
   const auth = defaultAuth();
   if (!body.auth || body.auth === 'none') return auth;
   auth.enabled = true;
@@ -237,11 +262,13 @@ export function createApiRouter() {
   r.get('/workspaces', ({ ctx }) => ctx.store.listWorkspaces());
   r.post('/workspaces', ({ ctx, body }) => {
     if (!body.name || !String(body.name).trim()) throw new ApiError(400, 'Name is required', { name: 'Required' });
+    assertWorkspaceLook(body);
     const ws = ctx.store.createWorkspace(body);
     ctx.store.setActiveWorkspace(ws.id);
     return ws;
   });
   r.patch('/workspaces/:id', ({ ctx, params, body }) => {
+    assertWorkspaceLook(body);
     const ws = ctx.store.updateWorkspace(params.id, body);
     if (!ws) throw new ApiError(404, 'Workspace not found');
     return ws;
@@ -300,25 +327,7 @@ export function createApiRouter() {
       );
       if (!isEmpty(errors)) throw new ApiError(400, 'Validation failed', errors);
       const slug = uniqueSlug(store, body.slug ? slugify(body.slug) : slugify(body.name) || newId('mock'));
-      const auth = defaultAuth();
-      if (body.auth && body.auth !== 'none') {
-        auth.enabled = true;
-        auth.method = body.auth;
-        // Unlike a webhook's HMAC secret (issued by the third-party provider
-        // only after the endpoint is registered), a mock's credentials are
-        // invented by whoever is building the mock — so they're known up
-        // front and the create form can capture them immediately instead of
-        // leaving the endpoint enabled-but-unusable until a trip to Settings.
-        if (body.auth === 'bearer' || body.auth === 'apikey') auth.token = body.authToken ? String(body.authToken) : '';
-        if (body.auth === 'apikey') {
-          if (body.authApiKeyName) auth.apiKeyName = String(body.authApiKeyName);
-          if (body.authApiKeyLoc === 'query' || body.authApiKeyLoc === 'header') auth.apiKeyLoc = body.authApiKeyLoc;
-        }
-        if (body.auth === 'basic') {
-          auth.user = body.authUser ? String(body.authUser) : '';
-          auth.pass = body.authPass ? String(body.authPass) : '';
-        }
-      }
+      const auth = initialAuth(body);
       const projectId = resolveProject(store, workspaceId, body);
       const id = store.createEndpoint({
         workspaceId, projectId, type: 'mock', name: String(body.name).trim(), slug,
@@ -336,6 +345,8 @@ export function createApiRouter() {
     // inspector (webhook)
     const errors = validateInspector({ name: body.name, slug: body.slug ? slugify(body.slug) : body.slug }, store.allSlugs());
     if (!isEmpty(errors)) throw new ApiError(400, 'Validation failed', errors);
+    const auth = initialAuth(body);
+    const forwardTarget = forwardTargetOrThrow(ctx, body.forwardTarget);
     const hmac = defaultHmac();
     if (body.validate) {
       hmac.enabled = true;
@@ -352,8 +363,8 @@ export function createApiRouter() {
     const projectId = resolveProject(store, workspaceId, body);
     const id = store.createEndpoint({
       workspaceId, projectId, type: 'inspector', name: String(body.name).trim(), slug: slugify(body.slug),
-      forwardTarget: body.forwardTarget || null,
-      config: { auth: defaultAuth(), hmac, rate: defaultRate(), rules: [], ruleMatch: 'all' },
+      forwardTarget,
+      config: { auth, hmac, rate: defaultRate(), rules: [], ruleMatch: 'all' },
     });
     return presentEndpoint(ctx, store.getEndpoint(id));
   });
@@ -369,6 +380,10 @@ export function createApiRouter() {
     const cur = store.getEndpoint(params.id);
     if (!cur) throw new ApiError(404, 'Endpoint not found');
     const patch = { ...body };
+    if (body.auth) assertAuthMethod(body.auth.method);
+    if ('forwardTarget' in body) patch.forwardTarget = forwardTargetOrThrow(ctx, body.forwardTarget);
+    // Validate everything that can be refused before the first write.
+    if (body.sdl != null && String(body.protocol || cur.protocol).toLowerCase() === 'graphql') graphqlSchemaOrThrow(body.sdl);
     const nextProtocol = body.protocol == null ? cur.protocol : String(body.protocol).toLowerCase();
     if (nextProtocol !== 'http' && !REALTIME_PROTOCOLS.has(nextProtocol)) throw new ApiError(400, 'Unsupported protocol', { protocol: 'Unsupported protocol' });
     if (body.protocol != null) patch.protocol = nextProtocol;
@@ -646,7 +661,7 @@ export function createApiRouter() {
     const b = ctx.store.getRequest(query.b);
     if (!a || !b) throw new ApiError(400, 'Two valid request ids (a, b) are required');
     const rows = diffLines(pretty(a.body || ''), pretty(b.body || ''));
-    return { rows, summary: diffSummary(rows), a, b };
+    return { rows, coarse: !!rows.coarse, summary: diffSummary(rows), a, b };
   });
   r.get('/requests/overview', ({ ctx, query }) => {
     const workspaceId = query.workspace || ctx.store.getActiveWorkspace();
@@ -668,15 +683,17 @@ export function createApiRouter() {
     const target = (body && body.target && String(body.target).trim())
       || (ep && ep.forward_target)
       || `${localBase(ctx.config)}/${ep ? ep.slug : ''}`;
-    const headers = {};
-    const skip = new Set(['host', 'content-length', 'connection', 'transfer-encoding', 'accept-encoding']);
+    const problem = targetProblem(target, { adminPort: ctx.adminPort });
+    if (problem) throw new ApiError(400, problem, { target: problem });
+    const headers = { [HOP_HEADER]: '1' };
+    const skip = new Set(['host', 'content-length', 'connection', 'transfer-encoding', 'accept-encoding', HOP_HEADER]);
     for (const [k, v] of Object.entries(req.headers || {})) if (!skip.has(k.toLowerCase())) headers[k] = v;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 10000);
     const started = Date.now();
     try {
       const hasBody = req.method !== 'GET' && req.method !== 'HEAD' && req.body != null;
-      const resp = await fetch(target, { method: req.method, headers, body: hasBody ? req.body : undefined, signal: controller.signal });
+      const resp = await fetch(target, { method: req.method, headers, body: hasBody ? req.body : undefined, redirect: 'manual', signal: controller.signal });
       const text = await resp.text();
       const respHeaders = {};
       resp.headers.forEach((v, k) => { respHeaders[k] = v; });

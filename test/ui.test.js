@@ -175,3 +175,21 @@ test('template picker keeps one-line inputs anchored to the field', () => {
     else globalThis.document = previousDocument;
   }
 });
+
+test('formatting moves whitespace only and never rewrites tokens', () => {
+  const json = '{"id":1234567890123456789,"n":10.00,"a":1,"a":2,"2":"x","1":[]}';
+  assert.equal(formatCode(json, 'json').formatted.replace(/\s/g, ''), json);
+  const query = '{user{...F ...on User{id}n(x:1e5)}}fragment F on User{id}';
+  const sdl = 'type A implements B&C{id:ID!}';
+  for (const source of [query, sdl]) assert.equal(formatCode(source, 'graphql').formatted.replace(/\s/g, ''), source.replace(/\s/g, ''));
+  assert.match(formatCode('<p>Hi <b>x</b> <i>y</i></p>', 'xml').formatted, /Hi <b>x<\/b> <i>y<\/i>/);
+});
+
+test('hostile code stays within a linear time budget', () => {
+  const size = 90_000;
+  const inputs = ['['.repeat(5000) + ']'.repeat(5000), `{{${' '.repeat(size)}`, '{{a}}'.repeat(size / 5), `<a${' '.repeat(size)}`, '<!--'.repeat(size / 4), '<a "'.repeat(size / 4), `curl ${'\n'.repeat(size)}`];
+  const started = performance.now();
+  for (const input of inputs) highlightCode(input);
+  assert.ok(performance.now() - started < 2000);
+  assert.doesNotMatch(highlightCode('{"a":"{{x}}"}', 'json', { templates: false }), /font-weight:600/);
+});

@@ -26,6 +26,13 @@ import {
 
 const MAX_REALTIME_FRAME_BYTES = 16 * 1024 * 1024;
 const SOCKET_IO_PATH = '/_sidedoor/socket.io/';
+const HEARTBEAT_MS = 30_000;
+const CLOSE_GRACE_MS = 1_000;
+
+function reportError(where, error) {
+  // eslint-disable-next-line no-console
+  console.error(`[sidedoor] realtime ${where}:`, error && error.message || error);
+}
 
 function clientIp(req) {
   const xff = req.headers && req.headers['x-forwarded-for'];
@@ -86,7 +93,7 @@ function jsonPayload(value) {
   try {
     const text = JSON.stringify(value);
     return text == null ? '' : text;
-  } catch { return String(value); }
+  } catch { return ''; }
 }
 
 function messageKind(value, binary = false) {
@@ -132,7 +139,7 @@ export class RealtimeHub {
     const maxPayload = Math.max(1024, Number(this.ctx.config.maxRealtimeFrameBytes) || MAX_REALTIME_FRAME_BYTES);
     this.rawWss = new WebSocketServer({ noServer: true, perMessageDeflate: false, maxPayload });
     this.graphqlWss = new WebSocketServer({ noServer: true, perMessageDeflate: false, maxPayload });
-    this.rawWss.on('connection', (socket, req) => this.openRawSocket(socket, req));
+    this.rawWss.on('connection', (socket, req) => this.accept(socket, () => this.openRawSocket(socket, req)));
 
     this.graphqlDisposable = useServer({
       onConnect: async (gqlContext) => this.onGraphqlConnect(gqlContext),
@@ -155,8 +162,18 @@ export class RealtimeHub {
         const live = this.liveForGraphql(gqlContext);
         if (live) this.closeLive(live, { code, reason: live.closeReason || reason || 'closed', state: live.rejected ? 'rejected' : 'closed' });
       },
-    }, this.graphqlWss, 0);
-    this.graphqlWss.on('connection', (socket) => this.observeGraphqlSocket(socket));
+    }, this.graphqlWss, HEARTBEAT_MS);
+    this.graphqlWss.on('connection', (socket) => this.accept(socket, () => this.observeGraphqlSocket(socket)));
+    // Drop raw sockets whose peer vanished without closing. graphql-ws and
+    // Socket.IO run their own heartbeats.
+    this.heartbeat = setInterval(() => {
+      for (const socket of this.rawWss.clients) {
+        if (socket.sidedoorAlive === false) { socket.terminate(); continue; }
+        socket.sidedoorAlive = false;
+        socket.ping();
+      }
+    }, HEARTBEAT_MS);
+    this.heartbeat.unref();
 
     this.socketIo = new SocketIOServer(server, {
       path: SOCKET_IO_PATH,
@@ -178,27 +195,39 @@ export class RealtimeHub {
       },
     });
     const namespaces = this.socketIo.of((name, _auth, next) => {
-      const slug = String(name || '').replace(/^\//, '');
-      const endpoint = slug && this.ctx.store.getEndpointBySlug(slug);
-      next(null, !!(endpoint && endpoint.protocol === 'socketio'));
+      try {
+        const slug = String(name || '').replace(/^\//, '');
+        const endpoint = slug && this.ctx.store.getEndpointBySlug(slug);
+        next(null, !!(endpoint && endpoint.protocol === 'socketio'));
+      } catch (error) { reportError('namespace', error); next(null, false); }
     });
     namespaces.use((socket, next) => {
-      const endpoint = this.endpointForSocketIo(socket);
-      if (!endpoint) return next(new Error('Unknown Socket.IO namespace'));
-      const check = this.authorizeHandshake(endpoint, socket.handshake, { protocol: 'socketio' });
-      if (!check.ok) return next(new Error(check.reason));
-      if (endpoint.config.realtime.authSource === 'protocol_init' || endpoint.config.realtime.authSource === 'both') {
-        const protocolCheck = this.authorizeProtocol(endpoint, socket.handshake.auth || {});
-        if (!protocolCheck.ok) {
-          this.recordRejected(endpoint, 'socketio', socket.handshake, protocolCheck.reason);
-          return next(new Error(protocolCheck.reason));
-        }
-      }
-      return next();
+      let problem;
+      try { problem = this.socketIoProblem(socket); }
+      catch (error) { reportError('handshake', error); problem = 'Unavailable'; }
+      return problem ? next(new Error(problem)) : next();
     });
-    namespaces.on('connection', (socket) => this.openSocketIo(socket));
+    namespaces.on('connection', (socket) => {
+      try { this.openSocketIo(socket); }
+      catch (error) { reportError('connection', error); socket.disconnect(true); }
+    });
 
     server.on('upgrade', (req, socket, head) => this.handleUpgrade(req, socket, head));
+  }
+
+  socketIoProblem(socket) {
+    const endpoint = this.endpointForSocketIo(socket);
+    if (!endpoint) return 'Unknown Socket.IO namespace';
+    const check = this.authorizeHandshake(endpoint, socket.handshake, { protocol: 'socketio' });
+    if (!check.ok) return check.reason;
+    if (['protocol_init', 'both'].includes(endpoint.config.realtime.authSource)) {
+      const protocolCheck = this.authorizeProtocol(endpoint, socket.handshake.auth || {});
+      if (!protocolCheck.ok) {
+        this.recordRejected(endpoint, 'socketio', socket.handshake, protocolCheck.reason);
+        return protocolCheck.reason;
+      }
+    }
+    return null;
   }
 
   socketIoOriginAllowed(origin) {
@@ -212,10 +241,40 @@ export class RealtimeHub {
     return endpoint && endpoint.protocol === 'socketio' ? endpoint : null;
   }
 
+  // A failure while opening one connection closes that connection only.
+  accept(socket, open) {
+    try { open(); }
+    catch (error) {
+      reportError('connection', error);
+      socket.on('error', () => {});
+      try { socket.close(1011, 'internal_error'); } catch { socket.terminate(); }
+    }
+  }
+
+  // Runs a message handler so that no input can escape as an uncaught error.
+  async guard(live, handler) {
+    try { await handler(); }
+    catch (error) {
+      reportError('message', error);
+      this.closeLive(live, { code: 1011, reason: 'internal_error' });
+    }
+  }
+
   handleUpgrade(req, socket, head) {
+    // Until a protocol library takes the socket over nobody else listens for
+    // its errors, and an unhandled one would end the process.
+    const onError = () => socket.destroy();
+    socket.on('error', onError);
+    try { this.routeUpgrade(req, socket, head, onError); }
+    catch (error) { reportError('upgrade', error); rejectUpgrade(socket, 503, 'Unavailable'); }
+  }
+
+  routeUpgrade(req, socket, head, onError) {
     let url;
     try { url = requestUrl(req); } catch { return rejectUpgrade(socket, 400, 'Bad Request'); }
-    if (url.pathname.startsWith(SOCKET_IO_PATH)) return;
+    // Engine.IO compares the raw request target, so decide the same way: a path
+    // that only looks like ours after normalization would be left unanswered.
+    if (String(req.url).startsWith(SOCKET_IO_PATH)) return;
     const segments = url.pathname.split('/').filter(Boolean);
     if (segments.length !== 1) return rejectUpgrade(socket, 404, 'Not Found');
     const endpoint = this.ctx.store.getEndpointBySlug(segments[0]);
@@ -224,6 +283,7 @@ export class RealtimeHub {
     if (!authorized.ok) return rejectUpgrade(socket, authorized.status, authorized.reason);
     const target = endpoint.protocol === 'graphql' ? this.graphqlWss : this.rawWss;
     target.handleUpgrade(req, socket, head, (ws) => {
+      socket.removeListener('error', onError);
       this.wsMeta.set(ws, { endpoint, req, url });
       target.emit('connection', ws, req);
     });
@@ -333,7 +393,17 @@ export class RealtimeHub {
 
   log(live, data) {
     if (!live || live.closed && data.kind !== 'close') return null;
-    const safe = safeRealtimePayload(data.payload == null ? '' : data.payload, live.endpoint.config.realtime.maxPayloadCaptureBytes);
+    if (data.direction === 'out') this.scheduleIdle(live);
+    try { return this.persistMessage(live, data); }
+    catch (error) {
+      reportError('transcript', error);
+      this.closeLive(live, { code: 1011, reason: 'capture_failed' });
+      return null;
+    }
+  }
+
+  persistMessage(live, data) {
+    const safe = safeRealtimePayload(data.payload == null ? '' : data.payload, live.endpoint.config.realtime.maxPayloadCaptureBytes, data.size);
     const message = this.ctx.store.appendRealtimeMessage(live.id, {
       direction: data.direction,
       kind: data.kind,
@@ -354,8 +424,10 @@ export class RealtimeHub {
     if (live.idleTimer) clearTimeout(live.idleTimer);
     this.connections.delete(live.id);
     try { if (live.close) live.close(code, reason); } catch { /* socket already gone */ }
-    const session = this.ctx.store.closeRealtimeSession(live.id, { code, reason, state });
-    if (session) this.ctx.events.broadcast('realtime_session', { endpointId: live.endpoint.id, session });
+    try {
+      const session = this.ctx.store.closeRealtimeSession(live.id, { code, reason, state });
+      if (session) this.ctx.events.broadcast('realtime_session', { endpointId: live.endpoint.id, session });
+    } catch (error) { reportError('close', error); }
   }
 
   openRawSocket(socket, req) {
@@ -368,15 +440,18 @@ export class RealtimeHub {
     live.socket = socket;
     socket.on('error', () => this.closeLive(live, { reason: 'socket_error' }));
     socket.on('close', (code, reason) => this.closeLive(live, { code, reason: live.closeReason || String(reason || 'closed'), state: live.rejected ? 'rejected' : 'closed' }));
-    socket.on('message', async (data, binary) => {
+    socket.on('ping', () => this.scheduleIdle(live));
+    socket.on('pong', () => { socket.sidedoorAlive = true; });
+    socket.on('message', (data, binary) => this.guard(live, async () => {
+      socket.sidedoorAlive = true;
       if (live.closed || !this.touch(live)) return;
       const size = Buffer.isBuffer(data) ? data.length : Buffer.byteLength(String(data));
       if (size > live.endpoint.config.realtime.maxMessageBytes) return this.closeLive(live, { code: 1009, reason: 'message_too_large' });
       const payload = binary ? Buffer.from(data) : parsedPayload(data);
-      this.log(live, { direction: 'in', kind: messageKind(payload, binary), payload });
-      try { await this.applyScriptInput(live, { payload, text: payloadText(payload), kind: 'message' }); }
-      catch { this.closeLive(live, { code: 1011, reason: 'script_error' }); }
-    });
+      const text = binary ? payloadText(payload) : String(data);
+      this.log(live, { direction: 'in', kind: messageKind(payload, binary), payload: typeof payload === 'object' && !binary ? text : payload, size });
+      await this.applyScriptInput(live, { payload, text: binary || typeof payload === 'string' ? text : payloadText(payload), kind: 'message' });
+    }));
     this.runConnectActions(live).catch(() => this.closeLive(live, { code: 1011, reason: 'script_error' }));
   }
 
@@ -441,7 +516,7 @@ export class RealtimeHub {
       live.transport = socket.conn.transport.name || 'websocket';
       this.log(live, { direction: 'system', kind: 'transport_upgrade', payload: { transport: live.transport } });
     });
-    socket.onAny(async (eventName, ...args) => {
+    socket.onAny((eventName, ...args) => this.guard(live, async () => {
       if (live.closed || !this.touch(live)) return;
       const acknowledgement = typeof args[args.length - 1] === 'function' ? args.pop() : null;
       const payload = args.length <= 1 ? args[0] : args;
@@ -454,7 +529,7 @@ export class RealtimeHub {
         acknowledgement(response);
         this.log(live, { direction: 'out', kind: 'ack', eventName, payload: response });
       }
-    });
+    }));
     this.runConnectActions(live).catch(() => this.closeLive(live, { reason: 'script_error' }));
   }
 
@@ -466,14 +541,15 @@ export class RealtimeHub {
       close: (code, reason) => socket.readyState === WebSocket.OPEN && socket.close(code || 1000, reason),
     });
     live.socket = socket;
-    socket.on('message', (data) => {
+    socket.on('ping', () => this.scheduleIdle(live));
+    socket.on('message', (data) => this.guard(live, () => {
       if (live.closed || !this.touch(live)) return;
       const size = Buffer.isBuffer(data) ? data.length : Buffer.byteLength(String(data));
       if (size > live.endpoint.config.realtime.maxMessageBytes) return this.closeLive(live, { code: 1009, reason: 'message_too_large' });
       let payload;
       try { payload = JSON.parse(String(data)); } catch { payload = String(data); }
-      if (!payload || payload.type !== 'subscribe') this.log(live, { direction: 'in', kind: 'graphql_protocol', payload });
-    });
+      if (!payload || payload.type !== 'subscribe') this.log(live, { direction: 'in', kind: 'graphql_protocol', payload: String(data), size });
+    }));
     socket.on('error', () => this.closeLive(live, { reason: 'socket_error' }));
     socket.on('close', (code, reason) => this.closeLive(live, { code, reason: live.closeReason || String(reason || 'closed'), state: live.rejected ? 'rejected' : 'closed' }));
   }
@@ -619,8 +695,16 @@ export class RealtimeHub {
   }
 
   async close() {
+    if (this.heartbeat) clearInterval(this.heartbeat);
+    // Peers get a moment to complete the closing handshake, then are cut off.
+    const kill = setTimeout(() => {
+      for (const wss of [this.rawWss, this.graphqlWss]) for (const socket of wss ? wss.clients : []) socket.terminate();
+    }, CLOSE_GRACE_MS);
+    kill.unref();
     for (const live of [...this.connections.values()]) this.closeLive(live, { code: 1001, reason: 'server_shutdown' });
-    this.ctx.store.closeOpenRealtimeSessions();
+    // An instance that never got its ports must not touch the sessions of the
+    // one that is running on the same database.
+    try { if (this.ctx.running) this.ctx.store.closeOpenRealtimeSessions(); } catch (error) { reportError('shutdown', error); }
     try { if (this.graphqlDisposable) await this.graphqlDisposable.dispose(); } catch { /* server is closing */ }
     try { if (this.rawWss) this.rawWss.close(); } catch { /* already closed */ }
     try { if (this.socketIo) await this.socketIo.close(); } catch { /* already closed */ }

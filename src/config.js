@@ -31,6 +31,12 @@ export function loadConfig(overrides = {}) {
     // Max ingest body captured (bytes). Larger requests get 413.
     maxBodyBytes: int(env.SIDEDOOR_MAX_BODY, 5 * 1024 * 1024),
 
+    // Bytes of request bodies held in memory at once, across all requests.
+    maxInflightBytes: int(env.SIDEDOOR_MAX_INFLIGHT, 128 * 1024 * 1024),
+
+    // Extra host names the admin UI may be opened with (comma separated).
+    allowedHosts: String(env.SIDEDOOR_ALLOWED_HOSTS || '').split(',').map((v) => v.trim().toLowerCase()).filter(Boolean),
+
     // Absolute process-wide WebSocket/Socket.IO frame ceiling. Individual
     // endpoints can only choose a smaller value in their realtime settings.
     maxRealtimeFrameBytes: int(env.SIDEDOOR_MAX_REALTIME_FRAME, 16 * 1024 * 1024),

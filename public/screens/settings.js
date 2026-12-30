@@ -184,16 +184,33 @@ function hmacPanel(app, ep) {
   return h('div', { style: 'display:flex;flex-direction:column;gap:16px' }, ...kids);
 }
 
+function forwardTargetField(app, ep) {
+  const draft = app.s.forwardDraft && app.s.forwardDraft.endpointId === ep.id ? app.s.forwardDraft : null;
+  const note = h('div', { role: 'status', style: 'font-size:11.5px;min-height:16px;margin-top:6px' });
+  const report = (error, status) => {
+    note.textContent = error || status || '';
+    note.style.color = error ? '#e08b7f' : '#8a837a';
+    field.style.boxShadow = `inset 0 0 0 1px ${error ? '#8a4a42' : 'rgba(245,240,230,0.12)'}`;
+  };
+  const field = boxInput(draft ? draft.value : ep.forwardTarget || '', 'http://localhost:3000/webhook', (value) => { app.setForwardDraft(value); report('', ''); }, { mono: true });
+  const commit = () => app.commitForwardTarget(report);
+  // A render replaces this node while it has focus; only a real exit commits.
+  field.addEventListener('blur', () => { if (field.isConnected) commit(); });
+  field.addEventListener('keydown', (event) => { if (event.key === 'Enter') commit(); });
+  if (draft && draft.error) report(draft.error, '');
+  return h('div', {}, field, note);
+}
+
 function rulesPanel(app, ep) {
   const rules = ep.config.rules || [];
   const head = h('div', { style: 'display:flex;align-items:center;justify-content:space-between;gap:18px' },
     h('div', { style: 'font-size:12.5px;color:#8a837a;line-height:1.5' }, 'Rules run top-to-bottom. A request must satisfy ', h('span', { style: 'color:#c9c2b6;font-weight:600' }, ep.config.ruleMatch === 'all' ? 'every' : 'any'), ' enabled condition to trigger its action.'),
     h('div', { style: 'width:220px;flex-shrink:0' }, segment({ value: ep.config.ruleMatch, options: [{ value: 'all', label: 'Match ALL' }, { value: 'any', label: 'Match ANY' }], onPick: (v) => app.patchConfigTop({ ruleMatch: v }) })));
   const list = rules.length ? h('div', { style: 'display:flex;flex-direction:column;gap:10px' }, ...rules.map((r, i) => cfgRuleRow(app, r, i)))
-    : h('div', { style: 'background:#141210;border-radius:var(--radius-sm);padding:30px;text-align:center' }, h('div', { style: 'font-size:13.5px;font-weight:600;color:#a49c91;margin-bottom:3px' }, 'No rules yet'), h('div', { style: 'font-size:12.5px;color:#7a746a' }, ep.forward_target ? 'Every request forwards to your local server untouched.' : 'Every request is accepted and captured.'));
+    : h('div', { style: 'background:#141210;border-radius:var(--radius-sm);padding:30px;text-align:center' }, h('div', { style: 'font-size:13.5px;font-weight:600;color:#a49c91;margin-bottom:3px' }, 'No rules yet'), h('div', { style: 'font-size:12.5px;color:#7a746a' }, ep.forwardTarget ? 'Every request forwards to your local server untouched.' : 'Every request is accepted and captured.'));
   const addBtn = h('button', { style: 'display:flex;align-items:center;justify-content:center;gap:8px;background:transparent;box-shadow:inset 0 0 0 1px rgba(245,240,230,0.1);color:#a49c91;border-radius:var(--radius-sm);padding:12px;font-size:13px;font-weight:600;cursor:pointer', onclick: app.addCfgRule }, raw(icons.plus({ w: 15, sw: 2 })), 'Add rule');
   const target = h('div', { style: 'background:#191712;border-radius:var(--radius-md);padding:16px 18px' }, label('Forward target (local server)'),
-    boxInput(ep.forward_target || '', 'http://localhost:3000/webhook', (v) => { ep.forward_target = v; app.patchConfigTop({ forwardTarget: v }); }, { mono: true }),
+    forwardTargetField(app, ep),
     h('div', { style: 'font-size:11.5px;color:#6a655c;margin-top:8px' }, 'Where "Forward to local" sends requests. Leave blank to just accept & capture.'));
   return h('div', { style: 'display:flex;flex-direction:column;gap:15px' }, target, head, list, addBtn);
 }

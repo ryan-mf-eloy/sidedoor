@@ -1,7 +1,7 @@
 // Shared realtime configuration, validation, matching and safe history helpers.
 // Runtime transports consume these plain data objects; no user configuration is
 // ever evaluated as code.
-import { redactHeaders, redactResponseBody } from './eventConfig.js';
+import { redactBody, redactHeaders, redactResponseBody } from './eventConfig.js';
 
 const MB = 1024 * 1024;
 const MAX_CONNECTIONS = 10_000;
@@ -203,29 +203,22 @@ export function payloadText(value) {
   try {
     const text = JSON.stringify(value);
     return text == null ? '' : text;
-  } catch { return String(value); }
+  } catch { return '[payload could not be serialized]'; }
 }
 
-export function safeRealtimePayload(value, limit) {
+// `knownSize` is the byte count seen on the wire, when the caller has it.
+export function safeRealtimePayload(value, limit, knownSize = null) {
   const raw = payloadText(value);
-  const size = Buffer.byteLength(raw);
+  const size = knownSize == null ? Buffer.byteLength(raw) : knownSize;
   const cap = Math.max(0, Number(limit) || 0);
   if (cap === 0) return { payload: '', size, truncated: size > 0 };
-  if (size <= cap) return { payload: redactResponseBody(raw), size, truncated: false };
-  // Byte-aware truncation avoids persisting more than the configured cap for
-  // multi-byte UTF-8 payloads. Strip only an incomplete final code point,
-  // rather than letting Buffer#toString add a replacement character.
-  const bytes = Buffer.from(raw);
+  const redacted = redactBody(raw);
+  const bytes = Buffer.from(redacted);
+  if (bytes.length <= cap) return { payload: redacted, size, truncated: false };
+  // Do not split a multi-byte code point at the cut.
   let end = cap;
-  let start = end - 1;
-  while (start >= 0 && (bytes[start] & 0xc0) === 0x80) start--;
-  if (start >= 0) {
-    const lead = bytes[start];
-    const expected = lead < 0x80 ? 1 : lead < 0xe0 ? 2 : lead < 0xf0 ? 3 : lead < 0xf8 ? 4 : 1;
-    if (end - start < expected) end = start;
-  }
-  const stored = bytes.subarray(0, end).toString('utf8');
-  return { payload: redactResponseBody(stored), size, truncated: true };
+  while (end > 0 && (bytes[end] & 0xc0) === 0x80) end--;
+  return { payload: bytes.subarray(0, end).toString('utf8'), size, truncated: true };
 }
 
 export function safeRealtimeHeaders(headers) {

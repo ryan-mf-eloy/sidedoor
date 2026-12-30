@@ -8,7 +8,7 @@ Capture and replay webhooks, mock HTTP, WebSocket, Socket.IO, and GraphQL APIs,
 send scripted callbacks, and expose a single port to the internet through
 Tailscale Funnel. Everything runs on your machine and is stored in one SQLite file.
 
-![Node.js 24+](https://img.shields.io/badge/node-%3E%3D24-339933?logo=node.js&logoColor=white)
+![Node.js 24.2+](https://img.shields.io/badge/node-%3E%3D24.2-339933?logo=node.js&logoColor=white)
 ![SQLite](https://img.shields.io/badge/storage-SQLite-003B57?logo=sqlite&logoColor=white)
 ![Tests](https://img.shields.io/badge/tests-node%3Atest-555555)
 ![UI](https://img.shields.io/badge/UI-dependency--free-555555)
@@ -95,7 +95,7 @@ The screenshots use the demo data from `npm run seed`.
 
 ## Quick start
 
-**Requirements:** Node.js **24 or newer** (Sidedoor uses the built-in
+**Requirements:** Node.js **24.2 or newer** (Sidedoor uses the built-in
 `node:sqlite`) and npm. Tailscale is optional and is needed only for public
 exposure.
 
@@ -279,6 +279,8 @@ Every setting is optional and read from the environment.
 | `SIDEDOOR_INGEST_PORT` | `4601` | Ingest and Funnel port |
 | `SIDEDOOR_DB` | `./sidedoor.db` | SQLite path; `:memory:` is supported |
 | `SIDEDOOR_MAX_BODY` | `5242880` | Maximum captured HTTP body, in bytes |
+| `SIDEDOOR_MAX_INFLIGHT` | `134217728` | Request-body bytes held in memory at once, across all requests |
+| `SIDEDOOR_ALLOWED_HOSTS` | none | Extra host names the admin UI may be opened with, comma separated |
 | `SIDEDOOR_MAX_REALTIME_FRAME` | `16777216` | Process-wide realtime frame limit, in bytes |
 | `SIDEDOOR_TAILSCALE_BIN` | `tailscale` | Path to the Tailscale executable |
 | `SIDEDOOR_FUNNEL_POLL_MS` | `10000` | Funnel status poll interval; `0` disables polling |
@@ -337,6 +339,10 @@ Design decisions are recorded in [`docs/adr`](docs/adr):
 ## Security
 
 - The admin API binds to localhost by default and is never exposed through Funnel.
+  It refuses cross-origin browser requests and unknown host names, and Sidedoor's
+  own forwarding, replay, and callbacks cannot target it.
+- A webhook is stored before it is answered. If it cannot be stored, the sender
+  gets `503` so that it retries.
 - Auth and HMAC checks fail closed, and HMAC comparisons are timing-safe.
 - Callback destinations must be absolute HTTP(S) URLs without embedded
   credentials. Redirects, hop-by-hop headers, and `Host` overrides are rejected.
@@ -352,6 +358,8 @@ Design decisions are recorded in [`docs/adr`](docs/adr):
 ```bash
 npm ci
 npm test
+npm run lint
+npm run test:e2e   # browser tests; needs `npx playwright install chromium`
 ```
 
 The `node:test` suite covers auth and HMAC providers, rate limiting, matching and

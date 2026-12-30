@@ -39,7 +39,9 @@ export class Store {
   }
 
   tx(fn) {
-    this.db.exec('BEGIN');
+    // Take the write lock up front: upgrading a read lock can fail at once
+    // with SQLITE_BUSY, ignoring busy_timeout.
+    this.db.exec('BEGIN IMMEDIATE');
     try {
       const r = fn();
       this.db.exec('COMMIT');

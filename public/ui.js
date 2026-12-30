@@ -1,6 +1,6 @@
 // Shared UI helpers: a tiny hyperscript builder, formatters, colors, code
 // presentation, icons, and small components.
-import { codeStatus, detectCodeLanguage, escCode, formatCode, highlightCode, validateCode } from './code-format.js';
+import { codeStatus, escCode, highlightCode, prettyJson } from './code-format.js';
 import { activeTemplateAt, contextualTemplateSuggestions, insertTemplateSuggestion } from './template-assist.js';
 
 export { codeStatus, detectCodeLanguage, formatCode, highlightCode, validateCode } from './code-format.js';
@@ -75,7 +75,8 @@ export function fmtStamp(ms) { const d = new Date(ms); return d.getFullYear() + 
 
 // ---- colors ----
 export function methodColor(m) {
-  return { GET: '#6a9fd4', POST: '#238636', PUT: '#d69a3c', PATCH: '#b28de0', DELETE: '#e5675c', HEAD: '#948d83', QUERY: '#4fb0a0' }[m] || '#948d83';
+  const colors = { GET: '#6a9fd4', POST: '#238636', PUT: '#d69a3c', PATCH: '#b28de0', DELETE: '#e5675c', HEAD: '#948d83', QUERY: '#4fb0a0' };
+  return Object.hasOwn(colors, m) ? colors[m] : '#948d83';
 }
 export function statusColor(c) {
   if (c >= 500) return '#e5675c';
@@ -103,18 +104,40 @@ export function hlJSON(obj) {
 }
 
 export function pretty(objOrStr) {
-  if (typeof objOrStr === 'string') { try { return JSON.stringify(JSON.parse(objOrStr), null, 2); } catch { return objOrStr; } }
+  if (typeof objOrStr === 'string') { try { JSON.parse(objOrStr); return prettyJson(objOrStr); } catch { return objOrStr; } }
   try { return JSON.stringify(objOrStr, null, 2); } catch { return String(objOrStr); }
 }
 
 // Read-only code surface with a consistent safe formatter and validity badge.
 // Callers can opt out of the compact badge when the surrounding layout already
 // names the representation (for example a small transcript row).
+//
+// Most values shown here are captured traffic, so `{{...}}` is literal unless
+// the caller passes `templates: true` for configuration it owns.
+const MAX_DISPLAY_CHARS = 200_000;
+const presentations = new Map();
+function present(source, opts) {
+  const key = `${opts.language || 'auto'}|${opts.templates ? 1 : 0}|${source}`;
+  const cached = presentations.get(key);
+  if (cached) return cached;
+  const clipped = source.length > MAX_DISPLAY_CHARS;
+  const status = clipped
+    ? { valid: true, label: 'Text', text: `Showing the first ${fmtBytes(MAX_DISPLAY_CHARS)} of ${fmtBytes(source.length)}, unformatted. Copy or export for the full body.` }
+    : codeStatus(source, opts.language || 'auto');
+  const html = clipped
+    ? escCode(source.slice(0, MAX_DISPLAY_CHARS))
+    : highlightCode(status.formatted, status.language, { format: false, templates: !!opts.templates });
+  const result = { valid: status.valid, label: status.label, text: status.text, html };
+  presentations.set(key, result);
+  if (presentations.size > 24) presentations.delete(presentations.keys().next().value);
+  return result;
+}
+
 export function codeBlock(value, opts = {}) {
-  const presentation = codeStatus(value == null ? '' : String(value), opts.language || 'auto');
+  const presentation = present(value == null ? '' : String(value), opts);
   const pre = h('pre', {
     style: opts.style || "margin:0;background:#141210;border-radius:var(--radius-sm);padding:14px 16px;font-family:'IBM Plex Mono',monospace;font-size:12px;line-height:1.6;color:#c2bbb0;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere",
-    html: highlightCode(presentation.formatted, presentation.language),
+    html: presentation.html,
   });
   if (opts.showMeta === false) return pre;
   const tone = presentation.valid ? '#6f9f78' : '#e08b7f';
@@ -161,8 +184,11 @@ export const WS_ICON_PATHS = {
 };
 export const WS_COLORS = ['#edecec', '#238636', '#d69a3c', '#6ea8fe', '#b79cff', '#f0857d'];
 
+// Workspace colors reach a style attribute, so only plain hex is accepted.
+export function wsColor(value) { return /^#[0-9a-f]{3,8}$/i.test(String(value)) ? String(value) : WS_COLORS[0]; }
+
 export function wsIconSvg(key, o = {}) {
-  const paths = (WS_ICON_PATHS[key] || WS_ICON_PATHS.box).map((d) => `<path d="${d}"></path>`).join('');
+  const paths = (Object.hasOwn(WS_ICON_PATHS, key) ? WS_ICON_PATHS[key] : WS_ICON_PATHS.box).map((d) => `<path d="${d}"></path>`).join('');
   return `<svg width="${o.w || 16}" height="${o.h || o.w || 16}" viewBox="0 0 24 24" fill="none" stroke="${o.stroke || '#1a0e07'}" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">${paths}</svg>`;
 }
 
@@ -244,6 +270,7 @@ export function floatingPlacement(rect, viewport, desiredHeight, opts = {}) {
 }
 
 const floatingClosers = new Set();
+export function hasFloatingPanel() { return floatingClosers.size > 0; }
 export function closeFloatingPanels() {
   for (const close of [...floatingClosers]) close();
 }

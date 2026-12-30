@@ -143,7 +143,7 @@ export function requestScreen(app) {
   const replayPanel = s.replayOpen ? h('div', { style: 'background:#191712;border-radius:var(--radius-sm);padding:15px;margin-bottom:20px;animation:sd-in .14s ease' },
     h('div', { style: 'font-size:12px;color:#8a837a;margin-bottom:9px' }, 'Replay this payload to a target URL'),
     h('div', { style: 'display:flex;gap:9px' },
-      h('input', { value: s.replayTarget, placeholder: s.activeEp && s.activeEp.forward_target || s.activeEp && s.activeEp.urls.local || 'http://localhost:3000/webhook', style: "flex:1;background:#0f0e0b;border-radius:var(--radius-xs);padding:9px 12px;box-shadow:inset 0 0 0 1px rgba(245,240,230,0.05);font-family:'IBM Plex Mono',monospace;font-size:12px;color:#e8e2d7", oninput: (e) => app.setReplayTarget(e.target.value) }),
+      h('input', { value: s.replayTarget, placeholder: 'http://localhost:3000/webhook', style: "flex:1;background:#0f0e0b;border-radius:var(--radius-xs);padding:9px 12px;box-shadow:inset 0 0 0 1px rgba(245,240,230,0.05);font-family:'IBM Plex Mono',monospace;font-size:12px;color:#e8e2d7", oninput: (e) => app.setReplayTarget(e.target.value) }),
       h('button', { style: 'background:#edecec;color:#1a0e07;border-radius:var(--radius-xs);padding:9px 18px;font-size:13px;font-weight:700', onclick: app.doReplay }, 'Send replay')),
     s.replayResult ? h('div', { style: 'margin-top:12px' }, replayResultView(s.replayResult)) : null) : null;
 
@@ -158,7 +158,7 @@ export function requestScreen(app) {
     codeBlock(r.body, { label: 'Payload', style: "margin:0;background:#141210;border-radius:var(--radius-sm);padding:18px 20px;font-family:'IBM Plex Mono',monospace;font-size:13px;line-height:1.65;color:#c2bbb0;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere" })) : emptyBox('No request body.');
 
   return h('div', { style: 'height:100%;overflow-y:auto' }, h('div', { style: 'max-width:900px;margin:0 auto;padding:22px 28px 64px 28px' },
-    h('button', { style: 'display:flex;align-items:center;gap:7px;background:transparent;color:#8a837a;font-size:13px;font-weight:500;padding:0;margin-bottom:20px', onclick: app.backToInspector }, raw(icons.chevLeft({ w: 16, sw: 1.9 })), 'Back to live feed'),
+    h('button', { style: 'display:flex;align-items:center;gap:7px;background:transparent;color:#8a837a;font-size:13px;font-weight:500;padding:0;margin-bottom:20px', onclick: app.backFromRequest }, raw(icons.chevLeft({ w: 16, sw: 1.9 })), s.requestOrigin === 'dashboard' ? 'Back to dashboard' : s.activeEp && s.activeEp.type === 'mock' ? 'Back to requests' : 'Back to live feed'),
     h('div', { style: 'display:flex;align-items:flex-start;justify-content:space-between;gap:20px;margin-bottom:20px' },
       h('div', { style: 'min-width:0' },
         h('div', { style: 'display:flex;align-items:center;gap:10px;margin-bottom:8px' },
@@ -178,10 +178,10 @@ export function requestScreen(app) {
 }
 
 function replayResultView(res) {
-  if (!res.ok) return h('div', { style: 'background:#1a1210;border-radius:var(--radius-xs);padding:11px 13px;font-size:12px;color:#e08b7f' }, 'Error: ' + res.error);
+  if (!res.ok) return h('div', { style: 'background:#1a1210;border-radius:var(--radius-xs);padding:11px 13px;font-size:12px;color:#e08b7f;overflow-wrap:anywhere' }, `Could not send to ${res.target}: ${res.error}`);
   return h('div', { style: 'background:#0f0e0b;border-radius:var(--radius-xs);padding:11px 13px' },
     h('div', { style: "font-family:'IBM Plex Mono',monospace;font-size:12px;margin-bottom:6px" },
-      h('span', { style: `font-weight:700;color:${statusColor(res.status)}` }, String(res.status)), h('span', { style: 'color:#7a746a' }, ` ${res.statusText || ''} · ${res.durationMs}ms`)),
+      h('span', { style: `font-weight:700;color:${statusColor(res.status)}` }, String(res.status)), h('span', { style: 'color:#7a746a' }, ` ${res.statusText || ''} · ${res.durationMs}ms · sent to ${res.target}`)),
     res.body ? codeBlock(res.body, { label: 'Response', showMeta: false, style: "margin:0;font-family:'IBM Plex Mono',monospace;font-size:11.5px;color:#b3aca1;max-height:180px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere" }) : null);
 }
 

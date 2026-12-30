@@ -1,5 +1,5 @@
 // Workspace create/edit modal + delete-confirmation modal.
-import { h, raw, icons, wsIconSvg, WS_ICON_PATHS, WS_COLORS } from '../ui.js';
+import { h, raw, icons, wsColor, wsIconSvg, WS_ICON_PATHS, WS_COLORS } from '../ui.js';
 
 function scrim(onClose, ...kids) {
   const overlay = h('div', { style: 'position:fixed;inset:0;z-index:90;display:flex;align-items:center;justify-content:center;padding:24px;background:rgba(8,7,5,0.64);backdrop-filter:blur(4px);animation:sd-scrim .16s ease', onclick: onClose });
@@ -36,7 +36,7 @@ export function workspaceEditor(app) {
 
   return scrim(app.cancelWsEditor,
     h('div', { style: 'display:flex;align-items:center;gap:13px;margin-bottom:21px' },
-      h('span', { style: `width:30px;height:30px;border-radius:var(--radius-sm);background:${e.color};display:flex;align-items:center;justify-content:center;flex-shrink:0` }, raw(wsIconSvg(e.icon, { w: 20 }))),
+      h('span', { style: `width:30px;height:30px;border-radius:var(--radius-sm);background:${wsColor(e.color)};display:flex;align-items:center;justify-content:center;flex-shrink:0` }, raw(wsIconSvg(e.icon, { w: 20 }))),
       h('div', { style: 'flex:1;min-width:0' }, h('div', { style: 'font-size:16.5px;font-weight:600;color:#f4efe6;letter-spacing:-0.01em' }, title), h('div', { style: 'font-size:12px;color:#7a746a;margin-top:2px' }, 'Name it, pick an icon and a color')),
       h('button', { title: 'Close', style: 'width:30px;height:30px;display:flex;align-items:center;justify-content:center;border-radius:var(--radius-sm);background:transparent;color:#6a655c;cursor:pointer;flex-shrink:0', onclick: app.cancelWsEditor }, raw(icons.x({ w: 16, sw: 1.9 })))),
     h('div', { style: 'font-size:10.5px;font-weight:600;letter-spacing:0.06em;text-transform:uppercase;color:#5c574e;margin:0 2px 8px' }, 'Name'),

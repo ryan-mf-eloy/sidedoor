@@ -60,3 +60,8 @@ a { color: inherit; }
   padding: 10px 16px; border-radius: var(--radius-sm); box-shadow: 0 16px 40px rgba(0,0,0,0.55), inset 0 0 0 1px rgba(245,240,230,0.08);
   animation: sd-pop .2s cubic-bezier(.22,.9,.32,1.16); display: flex; align-items: center; gap: 9px;
 }
+
+/* Refreshing an open screen or dialog is not an entrance. */
+#app[data-live] [style*="animation:sd-in"],
+#app[data-live] [style*="animation:sd-pop"],
+#app[data-live] [style*="animation:sd-scrim"] { animation: none !important; }

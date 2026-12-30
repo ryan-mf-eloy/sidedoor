@@ -3,6 +3,7 @@
 import { verifyAuth, failStatus } from '../lib/auth.js';
 import { verify as verifyHmac } from '../lib/hmac.js';
 import { clampStatus } from './handler.js';
+import { createRecorder } from './capture.js';
 import { safeRealtimeHeaders, safeRealtimePayload, safeRealtimeQuery } from '../lib/realtime.js';
 import {
   analyzeGraphqlOperation,
@@ -34,7 +35,7 @@ function parseVariables(raw) {
     if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('variables must be an object');
     return value;
   } catch (error) {
-    throw new Error(error.message === 'variables must be an object' ? error.message : 'variables must be valid JSON');
+    throw new Error(error.message === 'variables must be an object' ? error.message : 'variables must be valid JSON', { cause: error });
   }
 }
 
@@ -74,18 +75,13 @@ export async function handleGraphqlHttp(ctx, ep, rc, respond) {
   const cfg = ep.config;
   const base = captureBase(ep, rc);
   let signature = null;
-  const capture = (extra) => {
-    const row = store.insertRequest({ ...base, ...extra });
-    store.bumpActivity(ep.id, base.receivedAt);
-    ctx.events.broadcast('request', { endpointId: ep.id, request: row });
-    return row;
-  };
+  const record = createRecorder(ctx, ep, base, respond);
   const responseType = contentTypeFor(rc.headers.accept);
   const reply = (status, result, headers = {}) => {
     const output = json(result);
-    respond(status, { 'Content-Type': responseType || 'application/json; charset=utf-8', ...headers }, output);
+    const sent = { 'Content-Type': responseType || 'application/json; charset=utf-8', ...headers };
     const safeOutput = safeRealtimePayload(output, ep.config.realtime.maxPayloadCaptureBytes);
-    capture({ status, responseStatus: status, responseHeaders: safeRealtimeHeaders({ 'Content-Type': responseType || 'application/json; charset=utf-8', ...headers }), responseBody: safeOutput.payload, outcome: 'graphql', signature });
+    record(status, sent, output, { responseHeaders: safeRealtimeHeaders(sent), responseBody: safeOutput.payload, outcome: 'graphql', signature });
   };
 
   if (!responseType) return reply(406, errorResult('Accept must allow application/graphql-response+json or application/json', 'NOT_ACCEPTABLE'));

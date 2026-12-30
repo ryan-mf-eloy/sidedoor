@@ -4,6 +4,7 @@
 import { h, raw, codeBlock, codeEditor, icons, kebabMenu, select, toggle, fmtRel, fmtStamp, fmtBytes } from '../ui.js';
 import { endpointMenuItems } from './endpoint.js';
 import { projectPicker } from './forms.js';
+import { actionDraft } from '../drafts.js';
 
 const INPUT = "width:100%;background:#141210;border-radius:var(--radius-xs);padding:9px 11px;box-shadow:inset 0 0 0 1px rgba(245,240,230,0.09);color:#e8e2d7;font-size:13px";
 const TEXTAREA = `${INPUT};min-height:92px;resize:vertical;font-family:'IBM Plex Mono',monospace;font-size:12px;line-height:1.5`;
@@ -25,9 +26,10 @@ export function newRealtimeScreen(app) {
   const graph = f.protocol === 'graphql';
   const title = `New ${protocolLabel(f.protocol)} mock`;
   const local = app.s.baseUrls.local || 'http://localhost:4601';
-  const protocolPreview = graph ? `${local}/${f.slug || 'graphql-api'}` : f.protocol === 'socketio'
+  const previewText = () => (graph ? `${local}/${f.slug || 'graphql-api'}` : f.protocol === 'socketio'
     ? `${local}/_sidedoor/socket.io/  ·  namespace /${f.slug || 'socket-api'}`
-    : `${local.replace(/^http/, 'ws')}/${f.slug || 'socket-api'}`;
+    : `${local.replace(/^http/, 'ws')}/${f.slug || 'socket-api'}`);
+  const preview = h('div', { style: "background:#141210;border-radius:var(--radius-xs);padding:10px 12px;font-family:'IBM Plex Mono',monospace;font-size:11.5px;color:#948d83;word-break:break-all" }, previewText());
   return h('div', { style: 'height:100%;overflow-y:auto' }, h('div', { style: 'max-width:690px;margin:0 auto;padding:34px 40px 64px' },
     h('button', { style: 'display:flex;align-items:center;gap:7px;background:transparent;color:#8a837a;font-size:13px;font-weight:500;padding:0;margin-bottom:18px', onclick: app.backToMockProtocol }, raw(icons.chevLeft({ w: 16, sw: 1.9 })), 'Choose protocol'),
     h('h1', { style: 'margin:0 0 6px;font-size:23px;font-weight:600;color:#f2ede3;letter-spacing:-.02em' }, title),
@@ -39,9 +41,9 @@ export function newRealtimeScreen(app) {
         h('span', { style: 'font-size:12px;color:#8a837a' }, 'Protocol selected for this mock server')),
       h('div', { style: 'display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px' },
         h('div', {}, label('Name'), input(f.name, graph ? 'e.g. Orders graph' : 'e.g. Order events', (event) => app.setRealtimeForm('name', event.target.value))),
-        h('div', {}, label('Slug'), input(f.slug, 'orders', (event) => app.setRealtimeForm('slug', event.target.value), "font-family:'IBM Plex Mono',monospace"))),
+        h('div', {}, label('Slug'), input(f.slug, 'orders', (event) => { app.setRealtimeForm('slug', event.target.value); preview.textContent = previewText(); }, "font-family:'IBM Plex Mono',monospace"))),
       h('div', {}, label('Project'), projectPicker(app, { id: 'realtime-project', value: f.projectName, onPick: (value) => { f.projectName = value; }, onClear: () => { f.projectName = ''; } })),
-      h('div', { style: "background:#141210;border-radius:var(--radius-xs);padding:10px 12px;font-family:'IBM Plex Mono',monospace;font-size:11.5px;color:#948d83;word-break:break-all" }, protocolPreview),
+      preview,
       graph ? h('div', {}, label('Schema definition language'), codeEditor(f.sdl, 9, (value, editor) => {
         f.sdl = value;
         f.sdlValidation = null;
@@ -101,9 +103,6 @@ function sessionsPanel(app, ep, focusMessages = false) {
       h('div', { style: 'background:#191712;border-radius:var(--radius-sm);padding:14px;min-width:0;max-height:520px;overflow-y:auto' }, transcript)));
 }
 
-function actionDraft(action = {}) {
-  return { type: action.type || 'send', event: action.event || '', payloadText: typeof action.payload === 'string' ? action.payload : JSON.stringify(action.payload == null ? {} : action.payload, null, 2), delayMs: action.delayMs || 0, code: action.code || 1000, reason: action.reason || '' };
-}
 function scriptStepCard(app, ep, step, index) {
   const action = step.actions[0] || null;
   const isSocketIo = ep.protocol === 'socketio';
@@ -136,11 +135,6 @@ function scriptStepCard(app, ep, step, index) {
 function scriptsPanel(app, ep) {
   const scripts = app.s.realtimeScripts || [];
   const cards = scripts.map((script, scriptIndex) => {
-    if (!script._drafted) {
-      script._drafted = true;
-      script.connectActions = (script.connectActions || []).map(actionDraft);
-      script.steps = (script.steps || []).map((step) => ({ ...step, matchText: step.match && step.match.payload != null ? JSON.stringify(step.match.payload, null, 2) : step.match && step.match.text || '', actions: (step.actions || []).map(actionDraft) }));
-    }
     const steps = script.steps || [];
     const connectAction = script.connectActions[0] || null;
     return h('div', { style: 'background:#191712;border-radius:var(--radius-sm);padding:15px;box-shadow:inset 0 0 0 1px rgba(245,240,230,.04)' },
@@ -173,14 +167,9 @@ function scriptsPanel(app, ep) {
     cards.length ? h('div', { style: 'display:flex;flex-direction:column;gap:12px' }, ...cards) : h('div', { style: 'background:#191712;border-radius:var(--radius-sm);padding:32px;text-align:center' }, h('div', { style: 'font-size:13px;color:#8a837a;margin-bottom:12px' }, 'No script yet. This mock currently records conversations without responding.'), button('Create first script', () => app.addRealtimeScript(ep.id), true, { compact: true, icon: icons.plus })));
 }
 
-function fixtureDraft(fixture) {
-  if (!fixture._drafted) Object.assign(fixture, { _drafted: true, variablesText: fixture.variablesMatch == null ? '' : JSON.stringify(fixture.variablesMatch, null, 2), responseText: JSON.stringify(fixture.response || {}, null, 2), eventsText: JSON.stringify(fixture.subscriptionEvents || [], null, 2) });
-  return fixture;
-}
 function fixturesPanel(app, ep, subscriptionOnly = false) {
   const fixtures = (app.s.realtimeFixtures || []).filter((fixture) => !subscriptionOnly || fixture.operationType === 'subscription');
-  const cards = fixtures.map((rawFixture) => {
-    const fixture = fixtureDraft(rawFixture);
+  const cards = fixtures.map((fixture) => {
     return h('div', { style: 'background:#191712;border-radius:var(--radius-sm);padding:15px;box-shadow:inset 0 0 0 1px rgba(245,240,230,.04)' },
       h('div', { style: 'display:flex;align-items:center;gap:10px;margin-bottom:12px;flex-wrap:wrap' },
         h('div', { style: 'flex:1;min-width:180px' }, input(fixture.name, 'Fixture name', (event) => { fixture.name = event.target.value; })),

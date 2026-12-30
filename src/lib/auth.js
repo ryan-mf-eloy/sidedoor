@@ -2,6 +2,8 @@
 import { timingSafeEqual } from 'node:crypto';
 import { getHeader } from './hmac.js';
 
+export const AUTH_METHODS = ['none', 'bearer', 'apikey', 'basic'];
+
 function safeEqual(a, b) {
   const ba = Buffer.from(String(a == null ? '' : a));
   const bb = Buffer.from(String(b == null ? '' : b));
@@ -45,7 +47,7 @@ export function verifyAuth(cfg, { headers = {}, query = {} } = {}) {
     const raw = getHeader(headers, 'Authorization') || '';
     const m = /^Basic\s+(.*)$/i.exec(String(raw).trim());
     if (!m) return { ok: false, reason: 'missing-basic' };
-    let decoded = '';
+    let decoded;
     try { decoded = Buffer.from(m[1], 'base64').toString('utf8'); } catch { return { ok: false, reason: 'bad-basic' }; }
     const idx = decoded.indexOf(':');
     const user = idx >= 0 ? decoded.slice(0, idx) : decoded;
@@ -55,7 +57,7 @@ export function verifyAuth(cfg, { headers = {}, query = {} } = {}) {
     return okUser && okPass ? { ok: true } : { ok: false, reason: 'bad-credentials' };
   }
 
-  return { ok: true };
+  return { ok: false, reason: 'unsupported-method' };
 }
 
 export function failStatus(cfg) {

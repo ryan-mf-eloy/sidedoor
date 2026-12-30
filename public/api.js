@@ -4,11 +4,13 @@ const BASE = '/__sd/api';
 export async function req(method, path, body) {
   const res = await fetch(BASE + path, {
     method,
-    headers: body !== undefined ? { 'Content-Type': 'application/json' } : {},
+    // The server rejects writes that are not JSON (a cross-site form can only
+    // send other types), so declare it even when there is no body.
+    headers: method !== 'GET' ? { 'Content-Type': 'application/json' } : {},
     body: body !== undefined ? JSON.stringify(body) : undefined,
   });
   const text = await res.text();
-  let data = null;
+  let data;
   try { data = text ? JSON.parse(text) : null; } catch { data = text; }
   if (!res.ok) {
     const err = new Error((data && data.error) || `HTTP ${res.status}`);

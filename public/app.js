@@ -1,7 +1,7 @@
 // Sidedoor SPA controller: state, actions, live updates, and the app shell
 // (sidebar + header). Screen bodies live in ./screens/*.
 import * as api from './api.js';
-import { h, raw, clear, closeFloatingPanels, icons, wsIconSvg, copy as clip, toast } from './ui.js';
+import { h, raw, closeFloatingPanels, hasFloatingPanel, icons, wsColor, wsIconSvg, copy as clip, toast } from './ui.js';
 import { dashboardScreen } from './screens/lists.js';
 import { webhooksScreen, mocksScreen, mockProtocolPickerScreen, isMockServerEndpoint, projectEditor, projectDeleteConfirm } from './screens/lists.js';
 import { inspectorScreen, requestScreen, diffScreen } from './screens/inspector.js';
@@ -12,6 +12,8 @@ import { newInspectorScreen, newMockScreen } from './screens/forms.js';
 import { workspaceEditor, workspaceDeleteConfirm } from './screens/workspace.js';
 import { endpointEditor, endpointDeleteConfirm } from './screens/endpoint.js';
 import { newRealtimeScreen, realtimeScreen } from './screens/realtime.js';
+import { captureViewState, restoreViewState } from './render-state.js';
+import { markSaved, mergeFixtures, mergeScripts } from './drafts.js';
 import { isNavigationChange, navigationViewKey } from './navigation-motion.js';
 
 const state = {
@@ -21,9 +23,9 @@ const state = {
   templateCatalog: {},
   endpoints: [], projects: [], activity: [], projQuery: '',
   overview: null, overviewPeriod: '24h',
-  activeEp: null, feed: [], feedFilter: { search: '', method: 'ALL' }, previewReqId: null,
+  activeEp: null, feed: [], feedEndpointId: null, feedFilter: { search: '', method: 'ALL' }, previewReqId: null,
   activeReq: null, compareMode: false, selected: [], detailTab: 'body',
-  replayOpen: false, replayTarget: '', replayResult: null,
+  replayOpen: false, replayTarget: '', replayResult: null, requestOrigin: 'feed',
   mockTab: 'config', mockProtocolFilter: 'all', mockReqSelected: null, mockReqTab: 'body', expandedScenario: null,
   addScenarioOpen: false, newScenario: { name: '', status: 200, delay: 0, contentType: 'application/json', body: '{ "ok": true }' },
   editingScenario: null, editScenario: null,
@@ -32,7 +34,7 @@ const state = {
   realtimeScripts: [], realtimeSchema: null, realtimeFixtures: [],
   realtimeError: '', realtimeSchemaValidation: null, realtimeTest: null, realtimeTestResult: null,
   addRuleOpen: false, newRule: { when: 'header', key: '', op: 'equals', value: '', then: '' },
-  settingsTab: 'auth', secretReveal: false, settingsRequests: [],
+  settingsTab: 'auth', forwardDraft: null, secretReveal: false, settingsRequests: [],
   diff: null,
   dropdown: null, wsMenuOpen: false, wsEditor: null, wsConfirmDelete: null, createMenuOpen: false,
   epEditor: null, epConfirmDelete: null,
@@ -81,7 +83,7 @@ async function boot() {
     delivery: (evt) => onLiveDelivery(evt),
     realtime_session: (evt) => onLiveRealtime(evt),
     realtime_message: (evt) => onLiveRealtime(evt),
-    funnel: (fs) => { state.funnel = { ...state.funnel, state: fs }; if (['dashboard', 'tailscale', 'webhooks', 'mocks'].includes(state.route)) render(); },
+    funnel: (fs) => { state.funnel = { ...state.funnel, state: fs }; if (['dashboard', 'tailscale', 'webhooks', 'mocks'].includes(state.route)) liveRender(); },
   });
   window.addEventListener('hashchange', applyHashRoute);
 }
@@ -116,39 +118,69 @@ function endpointListRoute(endpoint) {
   if (isRealtimeEndpoint(endpoint)) return realtimeListRoute(endpoint);
   return endpoint && endpoint.type === 'mock' ? 'mocks' : 'webhooks';
 }
-async function loadRealtimeData() {
+// Sessions and transcripts change with every live message. They load on their
+// own so traffic never touches the scripts, schema or fixtures being edited.
+async function loadRealtimeSessions() {
   const endpoint = state.activeEp;
-  if (!isRealtimeEndpoint(endpoint)) {
-    state.realtimeSessions = []; state.realtimeSelectedSession = null;
-    state.realtimeScripts = []; state.realtimeSchema = null; state.realtimeSchemaValidation = null; state.realtimeFixtures = [];
-    return;
-  }
+  if (!isRealtimeEndpoint(endpoint)) { state.realtimeSessions = []; state.realtimeSelectedSession = null; return; }
+  const current = () => state.activeEp && state.activeEp.id === endpoint.id;
   const sessions = await api.get('/endpoints/' + endpoint.id + '/realtime-sessions?limit=200');
+  if (!current()) return;
   state.realtimeSessions = sessions;
   const selectedId = state.realtimeSelectedSession && state.realtimeSelectedSession.id;
-  if (selectedId) {
-    try { state.realtimeSelectedSession = await api.get('/realtime-sessions/' + selectedId); }
-    catch { state.realtimeSelectedSession = null; }
-  }
+  if (!selectedId) return;
+  let session = null;
+  try { session = await api.get('/realtime-sessions/' + selectedId); } catch { /* deleted */ }
+  if (current() && state.realtimeSelectedSession && state.realtimeSelectedSession.id === selectedId) state.realtimeSelectedSession = session;
+}
+function clearRealtimeConfig() {
+  state.realtimeScripts = []; state.realtimeSchema = null; state.realtimeSchemaValidation = null; state.realtimeFixtures = [];
+}
+async function loadRealtimeConfig() {
+  const endpoint = state.activeEp;
+  if (!isRealtimeEndpoint(endpoint)) { clearRealtimeConfig(); return; }
+  const current = () => state.activeEp && state.activeEp.id === endpoint.id;
   if (endpoint.protocol === 'graphql') {
     const [schema, fixtures] = await Promise.all([
       api.get('/endpoints/' + endpoint.id + '/graphql/schema'),
       api.get('/endpoints/' + endpoint.id + '/graphql/fixtures'),
     ]);
-    state.realtimeSchema = schema;
-    state.realtimeSchemaValidation = { source: schema.sdl, valid: true };
-    state.realtimeFixtures = fixtures;
+    if (!current()) return;
+    const mine = state.realtimeSchema;
+    if (!(mine && mine.endpointId === endpoint.id && mine.sdl !== mine.savedSdl)) {
+      state.realtimeSchema = { ...schema, endpointId: endpoint.id, savedSdl: schema.sdl };
+      state.realtimeSchemaValidation = { source: schema.sdl, valid: true };
+    }
+    state.realtimeFixtures = mergeFixtures(state.realtimeFixtures, fixtures);
     state.realtimeScripts = [];
-  } else if (endpoint.type === 'mock') {
-    state.realtimeScripts = await api.get('/endpoints/' + endpoint.id + '/realtime-scripts');
-    state.realtimeSchema = null; state.realtimeSchemaValidation = null; state.realtimeFixtures = [];
   } else {
-    state.realtimeScripts = []; state.realtimeSchema = null; state.realtimeSchemaValidation = null; state.realtimeFixtures = [];
+    const scripts = endpoint.type === 'mock' ? await api.get('/endpoints/' + endpoint.id + '/realtime-scripts') : [];
+    if (!current()) return;
+    state.realtimeScripts = mergeScripts(state.realtimeScripts, scripts);
+    state.realtimeSchema = null; state.realtimeSchemaValidation = null; state.realtimeFixtures = [];
   }
 }
+async function loadRealtimeData() { await Promise.all([loadRealtimeSessions(), loadRealtimeConfig()]); }
 app.loadRealtimeData = loadRealtimeData;
 
 // ---------------- live feed ----------------
+// Runs a refresh at most once at a time: a burst of events costs one request
+// in flight plus one more that picks up everything that arrived meanwhile.
+function coalesced(load) {
+  let running = false, again = false;
+  return async () => {
+    if (running) { again = true; return; }
+    running = true;
+    do {
+      again = false;
+      try { await load(); liveRender(); } catch { /* the next event retries */ }
+    } while (again);
+    running = false;
+  };
+}
+const refreshDashboard = coalesced(() => Promise.all([loadActivity(), loadCounts(), loadOverview()]));
+const refreshSessions = coalesced(loadRealtimeSessions);
+
 function onLiveRequest(evt) {
   // Update the list card counts.
   const listEp = state.endpoints.find((e) => e.id === evt.endpointId);
@@ -158,27 +190,26 @@ function onLiveRequest(evt) {
     state.activeEp.requestCount = (state.activeEp.requestCount || 0) + 1;
     state.activeEp.lastActivity = evt.request.receivedAt;
   }
-  if (activeMatches && (state.route === 'inspector' || (state.route === 'mock' && state.mockTab === 'requests'))) {
+  if (activeMatches && state.feedEndpointId === evt.endpointId && (state.route === 'inspector' || (state.route === 'mock' && state.mockTab === 'requests'))) {
     if (matchesFilter(evt.request)) {
       state.feed.push(evt.request);
       if (state.feed.length > 500) state.feed.shift();
       if (state.route === 'inspector' && !state.previewReqId) state.previewReqId = evt.request.id;
-      render();
-      scrollFeedToBottom();
-      return;
     }
+    liveRender();
+    return;
   }
-  if (activeMatches && state.route === 'mock') { render(); return; }
+  if (activeMatches && state.route === 'mock') { liveRender(); return; }
   // Keep "Recent verifications" (HMAC tab) and "Recent window usage" (Rate
   // tab) live while Settings is open, instead of the one-time snapshot
   // fetched when the screen was first opened.
   if (state.route === 'settings' && state.activeEp && state.activeEp.id === evt.endpointId) {
     state.settingsRequests = (state.settingsRequests || []).concat([evt.request]).slice(-25);
-    render();
+    liveRender();
     return;
   }
-  if (state.route === 'dashboard') { Promise.all([loadActivity(), loadCounts(), loadOverview()]).then(render); }
-  else if (state.route === 'webhooks' || state.route === 'mocks') render();
+  if (state.route === 'dashboard') refreshDashboard();
+  else if (state.route === 'webhooks' || state.route === 'mocks') liveRender();
 }
 function onLiveDelivery(evt) {
   if (!evt || !evt.run || !state.activeEp || state.activeEp.id !== evt.endpointId) return;
@@ -191,21 +222,20 @@ function onLiveDelivery(evt) {
     api.get('/event-runs/' + summary.id).then((run) => {
       if (state.selectedDeliveryRun && state.selectedDeliveryRun.id === summary.id) {
         state.selectedDeliveryRun = run;
-        render();
+        liveRender();
       }
     }).catch(() => {});
-  } else render();
+  } else liveRender();
 }
 function onLiveRealtime(evt) {
   if (!evt || !evt.endpointId) return;
   const listEp = state.endpoints.find((endpoint) => endpoint.id === evt.endpointId);
   if (listEp) listEp.lastActivity = Date.now();
   if (!state.activeEp || state.activeEp.id !== evt.endpointId) {
-    if (state.route === 'mocks') render();
+    if (state.route === 'mocks') liveRender();
     return;
   }
-  if (state.route !== 'realtime') return;
-  loadRealtimeData().then(render).catch(() => {});
+  if (state.route === 'realtime') refreshSessions();
 }
 function matchesFilter(r) {
   const f = state.feedFilter;
@@ -226,6 +256,21 @@ app.scrollFeedToBottom = scrollFeedToBottom;
 function setRoute(route, extra = {}) { Object.assign(state, { route, dropdown: null, ...extra }); syncHash(); render(); }
 app.setRoute = setRoute;
 app.navDashboard = () => { Promise.all([loadActivity(), loadCounts(), loadOverview()]).then(() => setRoute('dashboard')); };
+// Every way back to an endpoint goes through here: the feed on screen always
+// belongs to that endpoint, and mocks never open inside the webhook view.
+app.returnToEndpoint = async () => {
+  const ep = state.activeEp;
+  if (!ep) { app.navDashboard(); return; }
+  if (isRealtimeEndpoint(ep)) { await app.openEndpoint(ep); return; }
+  const mock = ep.type === 'mock';
+  if (state.feedEndpointId !== ep.id) { state.feedFilter = { search: '', method: 'ALL' }; state.previewReqId = null; }
+  await reloadFeed();
+  if (state.activeEp !== ep) return;
+  if (!state.previewReqId && state.feed.length) state.previewReqId = state.feed[state.feed.length - 1].id;
+  if (mock) { setRoute('mock', { activeReq: null, mockTab: 'requests', mockReqSelected: null, selectedDeliveryRun: null }); return; }
+  setRoute('inspector', { activeReq: null });
+  scrollFeedToBottom();
+};
 app.navWebhooks = () => setRoute('webhooks');
 app.navMocks = () => setRoute('mocks');
 app.navWebSockets = app.navMocks;
@@ -286,6 +331,7 @@ async function applyHashRoute() {
     }
     if (!epId) { state.route = 'dashboard'; render(); return; }
     state.activeEp = await api.get('/endpoints/' + epId);
+    clearRealtimeConfig();
 
     if (route === 'inspector') {
       state.compareMode = false; state.selected = []; state.feedFilter = { search: '', method: 'ALL' };
@@ -306,7 +352,7 @@ async function applyHashRoute() {
       if (!reqId) throw new Error('missing req');
       state.activeReq = await api.get('/requests/' + reqId);
       state.detailTab = p.get('tab') || 'body';
-      state.replayOpen = false; state.replayResult = null; state.replayTarget = '';
+      state.replayOpen = false; state.replayResult = null; state.replayTarget = ''; state.requestOrigin = 'feed';
     } else if (route === 'diff') {
       const a = p.get('a'), b = p.get('b');
       if (!a || !b) throw new Error('missing a/b');
@@ -398,7 +444,7 @@ app.openEndpoint = async (ep) => {
     state.route = 'realtime';
     state.realtimeTab = full.protocol === 'graphql' ? 'operations' : 'sessions';
     state.realtimeSessions = []; state.realtimeSelectedSession = null;
-    state.realtimeScripts = []; state.realtimeSchema = null; state.realtimeSchemaValidation = null; state.realtimeFixtures = [];
+    clearRealtimeConfig();
     state.realtimeError = ''; state.realtimeTest = null; state.realtimeTestResult = null;
     await loadRealtimeData();
     syncHash(); render();
@@ -416,11 +462,17 @@ app.openEndpoint = async (ep) => {
 app.reloadActiveEp = async () => { if (state.activeEp) state.activeEp = await api.get('/endpoints/' + state.activeEp.id); };
 app.refreshEndpointsView = async () => { await loadEndpoints(); await loadCounts(); render(); };
 
+let feedSequence = 0;
 async function reloadFeed() {
-  if (!state.activeEp) return;
+  const ep = state.activeEp;
+  if (!ep) return;
+  if (state.feedEndpointId !== ep.id) { state.feed = []; state.feedEndpointId = ep.id; }
+  const sequence = ++feedSequence;
   const f = state.feedFilter;
   const qs = `?search=${encodeURIComponent(f.search || '')}&method=${encodeURIComponent(f.method || 'ALL')}`;
-  state.feed = await api.get('/endpoints/' + state.activeEp.id + '/requests' + qs);
+  const feed = await api.get('/endpoints/' + ep.id + '/requests' + qs);
+  // A slower answer for an older filter or another endpoint is dropped.
+  if (sequence === feedSequence && state.activeEp && state.activeEp.id === ep.id) state.feed = feed;
 }
 app.reloadFeed = reloadFeed;
 
@@ -446,15 +498,19 @@ app.openEpEditor = (ep) => app.set({
     id: ep.id, type: ep.type, protocol: ep.protocol || 'http', name: ep.name, slug: ep.slug,
     method: ep.method || 'POST', path: ep.path || '/',
     projectName: ep.project ? ep.project.name : '',
-    forwardTarget: ep.forward_target || ep.forwardTarget || '', error: {},
+    forwardTarget: ep.forwardTarget || '', error: {},
   },
 });
 app.cancelEpEditor = () => app.set({ epEditor: null, dropdown: null, projQuery: '' });
 app.saveEpEditor = async () => {
   const e = state.epEditor; if (!e) return;
   const patch = { name: e.name };
+  if (e.protocol === 'http' && e.type === 'inspector') {
+    const invalid = forwardTargetError(e.forwardTarget);
+    if (invalid) { e.error = { forwardTarget: invalid }; render(); return; }
+  }
   if (e.protocol !== 'http') patch.slug = e.slug;
-  else if (e.type === 'inspector') { patch.slug = e.slug; patch.forwardTarget = e.forwardTarget || null; }
+  else if (e.type === 'inspector') { patch.slug = e.slug; patch.forwardTarget = e.forwardTarget.trim() || null; }
   else { patch.method = e.method; patch.path = e.path; }
   if (e.projectName && e.projectName.trim()) patch.projectName = e.projectName.trim();
   else patch.projectId = null;
@@ -504,13 +560,18 @@ app.confirmDeleteProj = async () => {
 // ---------------- requests / inspector ----------------
 app.selectPreview = (id) => app.set({ previewReqId: id });
 app.openRequest = async (id, epId) => {
+  const requestOrigin = state.route === 'dashboard' ? 'dashboard' : 'feed';
   if (epId && (!state.activeEp || state.activeEp.id !== epId)) state.activeEp = await api.get('/endpoints/' + epId);
   state.activeReq = await api.get('/requests/' + id);
-  setRoute('request', { detailTab: 'body', replayOpen: false, replayResult: null, replayTarget: '' });
+  setRoute('request', { detailTab: 'body', replayOpen: false, replayResult: null, replayTarget: '', requestOrigin });
 };
-app.backToInspector = () => setRoute('inspector', { activeReq: null });
+app.backFromRequest = () => (state.requestOrigin === 'dashboard' ? app.navDashboard() : app.returnToEndpoint());
 app.setDetailTab = (t) => { state.detailTab = t; syncHash(); render(); };
-app.toggleReplay = () => app.set({ replayOpen: !state.replayOpen });
+app.toggleReplay = () => {
+  const ep = state.activeEp;
+  if (!state.replayOpen && !state.replayTarget && ep) state.replayTarget = ep.forwardTarget || (ep.urls && ep.urls.local) || '';
+  app.set({ replayOpen: !state.replayOpen });
+};
 app.setReplayTarget = (v) => { state.replayTarget = v; };
 app.doReplay = async () => {
   const r = state.activeReq; if (!r) return;
@@ -536,7 +597,7 @@ app.startDiff = async () => {
   state.diff = await api.get(`/requests/diff?a=${state.selected[0]}&b=${state.selected[1]}`);
   setRoute('diff');
 };
-app.backFromDiff = () => setRoute('inspector');
+app.backFromDiff = () => app.returnToEndpoint();
 app.clearFeed = async () => { await api.del('/endpoints/' + state.activeEp.id + '/requests'); state.feed = []; state.previewReqId = null; await loadCounts(); render(); };
 
 // ---------------- mock config ----------------
@@ -819,7 +880,8 @@ app.newRealtime = (protocol = 'websocket') => {
 app.setMockProtocolFilter = (protocol) => app.set({ mockProtocolFilter: protocol });
 app.setRealtimeForm = (key, value) => {
   state.form.realtime[key] = value;
-  if (key === 'protocol' && value === 'graphql' && !state.form.realtime.sdl) state.form.realtime.sdl = 'type Query { health: String }';
+  if (key !== 'protocol') return; // the screen updates its own URL preview
+  if (value === 'graphql' && !state.form.realtime.sdl) state.form.realtime.sdl = 'type Query { health: String }';
   render();
 };
 app.createRealtime = async () => {
@@ -870,6 +932,7 @@ app.addRealtimeScript = async (endpointId) => {
 app.saveRealtimeScript = async (script) => {
   try {
     await api.patch('/realtime-scripts/' + script.id, scriptForApi(script));
+    markSaved(script);
     await loadRealtimeData(); render(); toast('Script saved');
   } catch (error) { realtimeFailure(error); }
 };
@@ -896,6 +959,7 @@ app.addRealtimeStep = async (scriptId) => {
 app.saveRealtimeStep = async (step) => {
   try {
     await api.patch('/realtime-steps/' + step.id, stepForApi(step, state.activeEp));
+    markSaved(step);
     await loadRealtimeData(); render(); toast('Step saved');
   } catch (error) { realtimeFailure(error); }
 };
@@ -909,7 +973,9 @@ app.moveRealtimeStep = async (id, direction) => {
 };
 app.saveGraphqlSchema = async () => {
   try {
-    state.realtimeSchema = await api.put('/endpoints/' + state.activeEp.id + '/graphql/schema', { sdl: state.realtimeSchema.sdl });
+    const endpointId = state.activeEp.id;
+    const saved = await api.put('/endpoints/' + endpointId + '/graphql/schema', { sdl: state.realtimeSchema.sdl });
+    state.realtimeSchema = { ...saved, endpointId, savedSdl: saved.sdl };
     state.realtimeSchemaValidation = { source: state.realtimeSchema.sdl, valid: true };
     state.realtimeError = ''; render(); toast('SDL saved');
   } catch (error) {
@@ -935,6 +1001,7 @@ app.addGraphqlFixture = async (endpointId, operationType = 'query') => {
 app.saveGraphqlFixture = async (fixture) => {
   try {
     await api.patch('/graphql-fixtures/' + fixture.id, fixtureForApi(fixture));
+    markSaved(fixture);
     await loadRealtimeData(); render(); toast('Fixture saved');
   } catch (error) { realtimeFailure(error); }
 };
@@ -997,7 +1064,11 @@ app.navSettings = async () => {
   if (state.activeEp) { try { state.settingsRequests = await api.get('/endpoints/' + state.activeEp.id + '/requests?limit=25'); } catch { /* ignore */ } }
   setRoute('settings', { settingsTab: 'auth', secretReveal: false });
 };
-app.backFromSettings = () => setRoute(isRealtimeEndpoint(state.activeEp) ? 'realtime' : state.activeEp && state.activeEp.type === 'mock' ? 'mock' : 'inspector');
+app.backFromSettings = () => {
+  if (isRealtimeEndpoint(state.activeEp)) setRoute('realtime');
+  else if (state.activeEp && state.activeEp.type === 'mock') setRoute('mock');
+  else app.returnToEndpoint();
+};
 app.setSettingsTab = (t) => { state.settingsTab = t; syncHash(); render(); };
 app.toggleSecret = () => app.set({ secretReveal: !state.secretReveal });
 let cfgTimer = null;
@@ -1009,6 +1080,32 @@ app.patchConfig = (section, patch, immediate = false) => {
   else { clearTimeout(cfgTimer); cfgTimer = setTimeout(save, 350); }
 };
 app.patchConfigTop = async (patch) => { Object.assign(state.activeEp.config, patch); await api.patch('/endpoints/' + state.activeEp.id, patch); render(); };
+function forwardTargetError(value) {
+  const target = String(value || '').trim();
+  if (!target) return '';
+  try { if (['http:', 'https:'].includes(new URL(target).protocol)) return ''; } catch { /* reported below */ }
+  return 'Enter a full URL, for example http://localhost:3000/webhook';
+}
+// The target is saved as a whole when the field is left or Enter is pressed.
+// Nothing renders here: rebuilding the page on blur would swallow the click
+// that moved the focus, so the screen gets the outcome through `report`.
+app.setForwardDraft = (value) => { state.forwardDraft = { endpointId: state.activeEp.id, value, error: '' }; };
+app.commitForwardTarget = async (report) => {
+  const ep = state.activeEp, draft = state.forwardDraft;
+  if (!ep || !draft || draft.endpointId !== ep.id) return;
+  const value = draft.value.trim();
+  if (value === (ep.forwardTarget || '')) { state.forwardDraft = null; report('', ''); return; }
+  const finish = (error, status) => { draft.error = error; report(error, status); };
+  const invalid = forwardTargetError(value);
+  if (invalid) { finish(invalid, ''); return; }
+  report('', 'Saving…');
+  try {
+    const saved = await api.patch('/endpoints/' + ep.id, { forwardTarget: value || null });
+    ep.forwardTarget = saved.forwardTarget;
+    if (state.forwardDraft === draft) state.forwardDraft = null;
+    finish('', 'Saved');
+  } catch (error) { finish((error.fields && error.fields.forwardTarget) || error.message || 'Could not save the target', ''); }
+};
 app.applyHmacProvider = async (provider) => {
   const presets = { stripe: { algo: 'sha256', header: 'Stripe-Signature', encoding: 'hex' }, github: { algo: 'sha256', header: 'X-Hub-Signature-256', encoding: 'hex' }, shopify: { algo: 'sha256', header: 'X-Shopify-Hmac-Sha256', encoding: 'base64' }, twilio: { algo: 'sha1', header: 'X-Twilio-Signature', encoding: 'base64' }, slack: { algo: 'sha256', header: 'X-Slack-Signature', encoding: 'hex' }, custom: {} };
   app.patchConfig('hmac', { provider, ...(presets[provider] || {}) }, true);
@@ -1069,7 +1166,7 @@ app.copy = async (text, key) => {
   await clip(text);
   state.copied = key;
   render();
-  setTimeout(() => { state.copied = null; render(); }, 1400);
+  setTimeout(() => { state.copied = null; liveRender(); }, 1400);
 };
 app.toast = toast;
 
@@ -1100,7 +1197,7 @@ function sidebar() {
     style: `display:flex;align-items:center;gap:10px;width:100%;background:#100e0b;border-radius:var(--radius-sm);padding:${collapsed ? '8px' : '8px 10px'};justify-content:${collapsed ? 'center' : 'flex-start'};cursor:pointer;transition:background .12s`,
     onclick: app.toggleWsMenu,
   },
-    h('span', { style: `width:30px;height:30px;border-radius:var(--radius-sm);background:${activeWs.color};display:flex;align-items:center;justify-content:center;flex-shrink:0` }, raw(wsIconSvg(activeWs.icon, { w: 16 }))),
+    h('span', { style: `width:30px;height:30px;border-radius:var(--radius-sm);background:${wsColor(activeWs.color)};display:flex;align-items:center;justify-content:center;flex-shrink:0` }, raw(wsIconSvg(activeWs.icon, { w: 16 }))),
     !collapsed ? h('span', { style: 'flex:1;min-width:0;text-align:left' },
       h('span', { style: 'display:block;font-size:14px;font-weight:600;color:#f2ede3;letter-spacing:-0.01em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap' }, activeWs.name),
       h('span', { style: 'display:block;font-size:10.5px;color:#6a655c;margin-top:1px;letter-spacing:0.02em' }, 'Workspace')) : null,
@@ -1146,7 +1243,7 @@ function wsMenuPanel(collapsed = false) {
   const items = state.workspaces.map((w) => {
     const row = h('div', { style: 'display:flex;align-items:center;gap:4px;padding:5px 6px 5px 8px;border-radius:var(--radius-sm)' },
       h('button', { style: 'flex:1;min-width:0;display:flex;align-items:center;gap:9px;background:transparent;text-align:left;cursor:pointer', onclick: () => app.selectWorkspace(w.id) },
-        h('span', { style: `width:26px;height:26px;border-radius:var(--radius-sm);background:${w.color};display:flex;align-items:center;justify-content:center;flex-shrink:0` }, raw(wsIconSvg(w.icon, { w: 14 }))),
+        h('span', { style: `width:26px;height:26px;border-radius:var(--radius-sm);background:${wsColor(w.color)};display:flex;align-items:center;justify-content:center;flex-shrink:0` }, raw(wsIconSvg(w.icon, { w: 14 }))),
         h('span', { style: 'flex:1;min-width:0;font-size:13px;font-weight:500;color:#e8e2d7;overflow:hidden;text-overflow:ellipsis;white-space:nowrap' }, w.name),
         w.id === state.activeWorkspace ? raw(icons.check({ w: 15, stroke: '#238636', sw: 2.3, style: 'flex-shrink:0' })) : null),
       h('button', { title: 'Rename & customize', style: 'width:26px;height:26px;display:flex;align-items:center;justify-content:center;border-radius:var(--radius-xs);background:transparent;color:#6a655c;cursor:pointer;flex-shrink:0', onclick: () => app.openWsEdit(w) }, raw(icons.edit({ w: 14, sw: 1.9 }))),
@@ -1212,67 +1309,88 @@ function mainBody() {
   }
 }
 
-// render() rebuilds the whole tree from scratch on every state change (no
-// framework, no diffing). That means a freshly-created <main> always starts
-// at scrollTop 0, so any click that merely opens a dropdown or flips a toggle
-// would otherwise snap the page back to the top. We treat the render as "the
-// same view" (and restore scroll) when none of these route-level
-// discriminators changed; a genuine navigation still starts scrolled to top.
+// render() rebuilds the whole tree on every state change (no framework, no
+// diffing). The new tree is complete before the old one goes away, so a screen
+// that throws shows an error card instead of a blank page. Within the same
+// view, focus, caret and scroll carry over; navigation starts at the top.
 let lastViewKey = null;
 
-// Several screens (settings, mock config, request/diff, forms, tailscale)
-// wrap their content in their own `height:100%;overflow-y:auto` div, which is
-// the element that actually scrolls — <main> itself never overflows since
-// that single child already fills it. Others (dashboard/webhooks/mocks lists)
-// have no such wrapper, so <main> is the real scroll owner. Detect which one
-// applies by checking <main>'s first child, which is always the screen's own
-// top-level node.
-function scrollScopeEl(root) {
-  const main = root.querySelector('main');
-  if (!main) return null;
-  const first = main.firstElementChild;
-  if (first && /overflow-y:\s*auto/.test(first.getAttribute('style') || '')) return first;
-  return main;
+function errorCard(error) {
+  return h('div', { style: 'height:100%;display:flex;align-items:center;justify-content:center;padding:40px' },
+    h('div', { role: 'alert', style: 'max-width:520px;background:#191712;border-radius:var(--radius-md);padding:24px 26px' },
+      h('div', { style: 'font-size:15px;font-weight:600;color:#f2ede3;margin-bottom:6px' }, 'This screen could not be displayed'),
+      h('div', { style: 'font-size:13px;color:#a49c91;line-height:1.5;margin-bottom:14px' }, 'Your data is safe. Captured requests are still being recorded.'),
+      h('pre', { style: "margin:0 0 16px;background:#141210;border-radius:var(--radius-sm);padding:12px 14px;font-family:'IBM Plex Mono',monospace;font-size:12px;color:#e08b7f;white-space:pre-wrap;overflow-wrap:anywhere" }, String((error && error.message) || error).slice(0, 500)),
+      h('button', { style: 'background:#edecec;color:#1a0e07;border-radius:var(--radius-xs);padding:9px 14px;font-size:12.5px;font-weight:600', onclick: () => setRoute('dashboard', { activeEp: null, activeReq: null }) }, 'Go to dashboard')));
+}
+function guarded(build, fallback) {
+  try { return build(); }
+  catch (error) { console.error('[sidedoor] render failed:', error); return fallback(error); }
 }
 
-function render() {
+function buildTree(navigationChanged) {
+  if (state.loading) return [h('div', { style: 'height:100vh;display:flex;align-items:center;justify-content:center;color:#6a655c;font-size:14px' }, 'Loading Sidedoor…')];
+  const empty = () => h('div', {});
+  const modals = [
+    ['wsEditor', workspaceEditor], ['wsConfirmDelete', workspaceDeleteConfirm], ['epEditor', endpointEditor],
+    ['epConfirmDelete', endpointDeleteConfirm], ['projEditor', projectEditor], ['projConfirmDelete', projectDeleteConfirm],
+  ];
+  return [
+    h('div', { class: 'sd-app-shell', style: rootGridStyle() },
+      guarded(sidebar, empty),
+      h('div', { style: 'display:flex;flex-direction:column;min-width:0;height:100vh;overflow:hidden' },
+        guarded(() => header(navigationChanged), empty),
+        h('main', { class: navigationChanged ? 'sd-route-enter' : '', 'data-sd-navigation': navigationChanged ? 'enter' : 'stable', style: 'flex:1;min-height:0;overflow:auto' }, guarded(mainBody, errorCard)))),
+    ...modals.filter(([key]) => state[key]).map(([, modal]) => guarded(() => modal(app), empty)),
+  ];
+}
+
+let lastRenderMs = 0;
+function render(live = false) {
   const root = document.getElementById('app');
   if (!root) return;
+  const startedAt = performance.now();
+  livePending = false;
   closeFloatingPanels();
   const viewKey = navigationViewKey(state);
-  const sameView = lastViewKey === viewKey;
-  const navigationChanged = isNavigationChange(lastViewKey, viewKey);
-  const prevMain = sameView ? scrollScopeEl(root) : null;
-  const mainScroll = prevMain ? prevMain.scrollTop : 0;
-  const prevFeed = sameView ? document.getElementById('feed-scroll') : null;
-  const feedScroll = prevFeed ? prevFeed.scrollTop : 0;
-
-  clear(root);
-  if (state.loading) {
-    root.appendChild(h('div', { style: 'height:100vh;display:flex;align-items:center;justify-content:center;color:#6a655c;font-size:14px' }, 'Loading Sidedoor…'));
-    lastViewKey = viewKey;
-    return;
-  }
-  root.appendChild(h('div', { class: 'sd-app-shell', style: rootGridStyle() },
-    sidebar(),
-    h('div', { style: 'display:flex;flex-direction:column;min-width:0;height:100vh;overflow:hidden' },
-      header(navigationChanged),
-      h('main', { class: navigationChanged ? 'sd-route-enter' : '', 'data-sd-navigation': navigationChanged ? 'enter' : 'stable', style: 'flex:1;min-height:0;overflow:auto' }, mainBody()))));
-  if (state.wsEditor) root.appendChild(workspaceEditor(app));
-  if (state.wsConfirmDelete) root.appendChild(workspaceDeleteConfirm(app));
-  if (state.epEditor) root.appendChild(endpointEditor(app));
-  if (state.epConfirmDelete) root.appendChild(endpointDeleteConfirm(app));
-  if (state.projEditor) root.appendChild(projectEditor(app));
-  if (state.projConfirmDelete) root.appendChild(projectDeleteConfirm(app));
-
-  if (sameView) {
-    const newMain = scrollScopeEl(root);
-    if (newMain) newMain.scrollTop = mainScroll;
-    const newFeed = document.getElementById('feed-scroll');
-    if (newFeed) newFeed.scrollTop = feedScroll;
-  }
+  const saved = lastViewKey === viewKey ? captureViewState(root) : null;
+  const tree = buildTree(isNavigationChange(lastViewKey, viewKey));
+  // Entrance animations announce something the user opened. Traffic only
+  // refreshes it, so replaying them would make an open dialog flicker.
+  root.toggleAttribute('data-live', live === true);
+  root.replaceChildren(...tree);
+  if (saved) restoreViewState(root, saved);
   lastViewKey = viewKey;
+  lastRenderMs = performance.now() - startedAt;
 }
+
+// Renders caused by traffic instead of the user. They are batched (ten a second
+// at most, fewer when a render is expensive) and wait while the user has a menu open, text selected, a button pressed or an IME active.
+let livePending = false;
+let pointerDown = false;
+let composing = false;
+function userIsBusy() {
+  if (pointerDown || composing || hasFloatingPanel()) return true;
+  const selection = window.getSelection();
+  return !!selection && !selection.isCollapsed && document.getElementById('app').contains(selection.anchorNode)
+    && !/^(INPUT|TEXTAREA)$/.test((document.activeElement && document.activeElement.tagName) || '');
+}
+function liveRender() {
+  if (livePending) return;
+  livePending = true;
+  const attempt = () => {
+    if (!livePending) return; // a user-driven render already showed this state
+    if (userIsBusy()) { setTimeout(attempt, 200); return; }
+    requestAnimationFrame(() => { if (livePending) { if (userIsBusy()) attempt(); else render(true); } });
+  };
+  setTimeout(attempt, Math.max(100, Math.min(1000, lastRenderMs * 2)));
+}
+for (const [type, down] of [['pointerdown', true], ['pointerup', false], ['pointercancel', false]]) {
+  // The click that follows pointerup must still find its target.
+  document.addEventListener(type, () => { if (down) pointerDown = true; else setTimeout(() => { pointerDown = false; }, 0); }, true);
+}
+document.addEventListener('compositionstart', () => { composing = true; }, true);
+document.addEventListener('compositionend', () => { composing = false; }, true);
 
 app.rerender = render;
 boot();

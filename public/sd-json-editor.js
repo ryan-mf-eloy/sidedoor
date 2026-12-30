@@ -6,7 +6,7 @@ import { codeStatus, formatCode, highlightCode } from './code-format.js';
  * Emits a bubbling `input` event (React onInput reads e.target.value from the
  * inner <textarea>). Reflects an external `value` (attribute or property) only
  * when it actually differs from what's typed, so React re-renders never disturb
- * the caret. Formats valid JSON on blur and via the Format button.
+ * the caret. Content is only reformatted through the Format button.
  *
  * It keeps the legacy element name so JSON forms remain compatible while a
  * language attribute enables XML, GraphQL, HTTP and template editors.
@@ -57,7 +57,7 @@ import { codeStatus, formatCode, highlightCode } from './code-format.js';
       throw err('Unterminated string', start);
     }
     function num() {
-      var m = /^-?\d+(?:\.\d+)?(?:[eE][+\-]?\d+)?/.exec(s.slice(i));
+      var m = /^-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/.exec(s.slice(i));
       if (!m) throw err('Invalid number');
       i += m[0].length;
     }
@@ -213,10 +213,8 @@ import { codeStatus, formatCode, highlightCode } from './code-format.js';
     ta.addEventListener('input', function () { self._externalValidation = null; self._render(); });
     ta.addEventListener('scroll', function () { hl.scrollTop = ta.scrollTop; errl.scrollTop = ta.scrollTop; });
     ta.addEventListener('focus', function () { wrap.style.boxShadow = 'inset 0 0 0 1px rgba(245,240,230,0.07), 0 0 0 2px rgba(237,236,236,0.6)'; });
-    ta.addEventListener('blur', function () {
-      wrap.style.boxShadow = 'inset 0 0 0 1px rgba(245,240,230,0.07)';
-      self._format();   // tidy valid structured code when leaving the field
-    });
+    // Leaving the field never rewrites it: formatting is an explicit action.
+    ta.addEventListener('blur', function () { wrap.style.boxShadow = 'inset 0 0 0 1px rgba(245,240,230,0.07)'; });
     fmt.addEventListener('mouseenter', function () { if (!fmt.disabled) fmt.style.color = '#e8e2d7'; });
     fmt.addEventListener('mouseleave', function () { if (!fmt.disabled) fmt.style.color = C.muted; });
     fmt.addEventListener('mousedown', function (e) { e.preventDefault(); }); // keep textarea focus

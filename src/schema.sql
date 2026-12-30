@@ -194,6 +194,7 @@ CREATE TABLE IF NOT EXISTS event_runs (
   finished_at     INTEGER
 );
 CREATE INDEX IF NOT EXISTS idx_event_runs_endpoint ON event_runs(endpoint_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_event_runs_request ON event_runs(request_id);
 CREATE INDEX IF NOT EXISTS idx_event_runs_scenario ON event_runs(scenario_id, created_at DESC);
 
 CREATE TABLE IF NOT EXISTS event_jobs (
@@ -246,6 +247,7 @@ CREATE TABLE IF NOT EXISTS match_rules (
   position         INTEGER NOT NULL DEFAULT 0,
   enabled          INTEGER NOT NULL DEFAULT 1
 );
+CREATE INDEX IF NOT EXISTS idx_match_rules_scenario ON match_rules(then_scenario_id);
 CREATE INDEX IF NOT EXISTS idx_match_rules_ep ON match_rules(endpoint_id, position);
 
 CREATE TABLE IF NOT EXISTS requests (

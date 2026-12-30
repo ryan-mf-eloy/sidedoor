@@ -2,6 +2,9 @@
 // the endpoint by its first path segment (globally-unique slug), read the body,
 // and hand off to the webhook or mock pipeline.
 import { tryParse } from '../lib/json.js';
+import { verifyAuth } from '../lib/auth.js';
+import { HOP_HEADER, MAX_HOPS, hopCount } from '../lib/target.js';
+import { BodyBudget, readBody } from './body.js';
 import { handleWebhook } from './webhook.js';
 import { handleMock } from './mock.js';
 import { handleGraphqlHttp } from './graphql.js';
@@ -14,23 +17,12 @@ function clientIp(req) {
   return ip;
 }
 
-function readBody(req, cap) {
-  return new Promise((resolve) => {
-    let size = 0;
-    const chunks = [];
-    let tooLarge = false;
-    req.on('data', (c) => {
-      if (tooLarge) return;
-      size += c.length;
-      if (size > cap) { tooLarge = true; return; }
-      chunks.push(c);
-    });
-    req.on('end', () => resolve({ raw: tooLarge ? '' : Buffer.concat(chunks).toString('utf8'), size, tooLarge }));
-    req.on('error', () => resolve({ raw: '', size, tooLarge }));
-  });
-}
+// Requests that will be refused anyway keep a body only when it is small enough
+// to be useful for debugging; larger ones are never buffered.
+const UNAUTHENTICATED_BODY_LIMIT = 64 * 1024;
 
 export function createIngestHandler(ctx) {
+  const budget = ctx.bodyBudget || (ctx.bodyBudget = new BodyBudget(ctx.config.maxInflightBytes));
   return async (req, res) => {
     const respond = (status, headers, body) => {
       if (res.writableEnded) return;
@@ -63,10 +55,19 @@ export function createIngestHandler(ctx) {
       return respond(404, { 'Content-Type': 'application/json' }, JSON.stringify({ error: 'no endpoint for /' + slug }));
     }
 
-    const { raw, size, tooLarge } = await readBody(req, ctx.config.maxBodyBytes);
-    if (tooLarge) {
-      return respond(413, { 'Content-Type': 'application/json' }, JSON.stringify({ error: 'payload too large' }));
+    const jsonHeaders = { 'Content-Type': 'application/json' };
+    if (hopCount(req.headers) > MAX_HOPS) {
+      return respond(508, jsonHeaders, JSON.stringify({ error: 'forwarding loop detected', header: HOP_HEADER }));
     }
+
+    const query = Object.fromEntries(url.searchParams.entries());
+    const authenticated = verifyAuth(ep.config.auth, { headers: req.headers, query }).ok;
+    const cap = authenticated ? ctx.config.maxBodyBytes : Math.min(ctx.config.maxBodyBytes, UNAUTHENTICATED_BODY_LIMIT);
+    const { bytes, size, state } = await readBody(req, cap, budget);
+    if (state === 'aborted') return; // the client left mid-upload: there is no request to record
+    if (state === 'overloaded') return respond(503, { ...jsonHeaders, 'Retry-After': '1' }, JSON.stringify({ error: 'too many uploads in progress' }));
+    if (state === 'too_large' && authenticated) return respond(413, jsonHeaders, JSON.stringify({ error: 'payload too large' }));
+    const raw = bytes.toString('utf8');
 
     const bodyObj = tryParse(raw).value;
     const rc = {
@@ -74,7 +75,7 @@ export function createIngestHandler(ctx) {
       path: url.pathname,
       subpath: '/' + segments.slice(1).join('/'),
       headers: req.headers,
-      query: Object.fromEntries(url.searchParams.entries()),
+      query,
       rawBody: raw,
       bodyObj: bodyObj !== undefined && typeof bodyObj === 'object' ? bodyObj : (bodyObj !== undefined ? bodyObj : undefined),
       ip: clientIp(req),
