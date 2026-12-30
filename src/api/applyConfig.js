@@ -1,15 +1,15 @@
 // Applies a configuration file through the ordinary API handlers, so everything
 // in it is validated exactly like the same change made on screen.
 import { ApiError } from './router.js';
-import { UNSET, clearUnset, diffConfig, fillVariables, markApplied } from '../lib/configFile.js';
+import { UNSET, clearUnset, diffConfig, fillVariables, markApplied, testChanges } from '../lib/configFile.js';
 
 export async function applyConfig(call, store, doc, { workspaceId, prune = false, env = process.env } = {}) {
   const plan = diffConfig(store, workspaceId, doc, { prune, env });
   const missing = new Set();
   const wanted = new Map(doc.endpoints.map((ep) => [ep.slug, ep]));
-  const problems = [];
+  const problems = [...plan.problems];
   const done = [];
-  for (const { slug } of [...plan.create, ...plan.update]) {
+  for (const { slug } of [...plan.create, ...plan.update].filter((item) => !item.kind)) {
     const entry = fillVariables(wanted.get(slug), env, missing);
     try { await atomically(store, () => applyEndpoint(call, store, entry, workspaceId)); done.push(entry); }
     catch (error) {
@@ -17,9 +17,12 @@ export async function applyConfig(call, store, doc, { workspaceId, prune = false
       problems.push({ slug, error: error.message, fields: error.fields });
     }
   }
+  // Tests come last: they speak about the endpoints above.
+  const tests = testChanges(store, workspaceId, doc, { prune: prune && !problems.length, env, missing });
+  store.tx(() => { for (const item of [...tests.create, ...tests.update, ...tests.remove]) item.apply(); });
   // Nothing is deleted on the strength of a file that has mistakes.
   if (problems.length) plan.remove = [];
-  for (const { slug } of plan.remove) await call('DELETE', `/endpoints/${store.getEndpointBySlug(slug).id}`);
+  for (const { slug } of plan.remove.filter((item) => !item.kind)) await call('DELETE', `/endpoints/${store.getEndpointBySlug(slug).id}`);
   markApplied(store, workspaceId, done);
   return { ...plan, problems, missingVariables: [...missing] };
 }

@@ -264,3 +264,30 @@ test('static SPA served at /', async (t) => {
   // index.html may not exist yet during early build; accept 200 or 404 but not 500
   assert.notEqual(res.status, 500);
 });
+
+test('a call says what was sent afterwards, where it came from, and can be compared with another', async (t) => {
+  const app = await bootTestApp();
+  t.after(() => app.close());
+  const ok = async (method, path, body) => { const { status, json } = await api(app, method, path, body); assert.equal(status, 200, JSON.stringify(json)); return json; };
+  const hook = await ok('POST', '/endpoints', { type: 'inspector', name: 'Hook', slug: 'told', forwardTarget: 'localhost:9/x' });
+  assert.equal(hook.forwardTarget, 'http://localhost:9/x', 'the scheme is added');
+  assert.match((await api(app, 'POST', '/endpoints', { type: 'inspector', name: 'Again', slug: 'told' })).json.fields.slug, /already used.*Try told-2/);
+  const mock = await ok('POST', '/endpoints', { type: 'mock', name: 'Pay', slug: 'pay', method: 'POST', path: '/', scenarios: [{ name: 'A', status: 201, body: '{"n":{{request.body.n}}}' }] });
+  const event = await ok('POST', `/scenarios/${mock.scenarios[0].id}/events`, { name: 'paid', request: { method: 'POST', url: `${app.ingestUrl}/told`, payload: '{}' } });
+  const first = await ok('POST', '/events/send', { endpointId: mock.id, method: 'POST', path: '/', body: '{"n":1}' });
+  const settled = async (id) => { for (let i = 0; i < 80; i++) { const found = await ok('GET', `/requests/${id}`); if (found.callbacks && ['completed', 'completed_with_failures', 'failed'].includes(found.callbacks.status)) return found; await new Promise((resolve) => { setTimeout(resolve, 50); }); } return assert.fail('the callback never ended'); };
+  const request = await settled(first.requestId);
+  assert.deepEqual([request.origin, request.callbacks.total, request.callbacks.responseStatus, request.callbacks.target], ['test', 1, 502, `${app.ingestUrl}/told`]);
+  assert.equal((await ok('POST', `/event-runs/${request.callbacks.runId}/again`)).status, 'scheduled');
+  await ok('PATCH', `/scenario-events/${event.id}`, { enabled: false });
+  assert.equal((await api(app, 'POST', `/event-runs/${request.callbacks.runId}/again`)).status, 409);
+  await fetch(`${app.ingestUrl}/pay`, { method: 'POST', body: '{"n":2}', headers: { 'content-type': 'application/json' } });
+  await ok('POST', `/requests/${first.requestId}/replay`, {});
+  const { items: requests } = await ok('GET', `/endpoints/${mock.id}/requests/page`);
+  assert.deepEqual(requests.map((item) => [item.origin, item.replayOf]), [['replay', first.requestId], [null, null], ['test', null]]);
+  // Whatever order they were chosen in: older first, with their answers.
+  const diff = await ok('GET', `/requests/diff?a=${requests[1].id}&b=${requests[2].id}`);
+  assert.equal(diff.a.id, requests[2].id);
+  assert.deepEqual(diff.response.rows.filter((row) => row.type !== 'same' && row.text.includes('"n"')).map((row) => row.type).sort(), ['add', 'del']);
+  assert.deepEqual(Object.keys((await ok('GET', '/funnel')).installed), ['cloudflare', 'ngrok']);
+});

@@ -19,8 +19,9 @@ export function createRecorder(ctx, ep, base, respond) {
     }
   };
   const insert = (fields) => store(() => ctx.store.tx(() => {
-    const row = ctx.store.insertRequest({ ...base, ...fields });
-    if (base.tag) ctx.tags.set(base.tag, row.id);
+    const mark = base.tag ? ctx.tags.get(base.tag) : null;
+    const row = ctx.store.insertRequest({ ...base, ...(mark ? { replayOf: mark.from } : {}), ...fields });
+    if (mark) mark.id = row.id;
     ctx.store.bumpActivity(ep.id, base.receivedAt);
     return row;
   }));

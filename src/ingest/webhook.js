@@ -9,6 +9,7 @@ import { sendRequest } from '../lib/proxy.js';
 import { clampStatus } from './status.js';
 import { captureBase, createRecorder, eventLabelFor } from './capture.js';
 import { checkAccess, checkSchema } from './policy.js';
+import { forcedFailure } from './forced.js';
 
 const JSON_H = { 'Content-Type': 'application/json' };
 const json = (value) => JSON.stringify(value);
@@ -90,7 +91,8 @@ async function customAnswer(ctx, ep, rc, record, common, view) {
   if (settings.handshake === 'slack' && rc.bodyObj && rc.bodyObj.type === 'url_verification') {
     return void send(200, { 'Content-Type': 'text/plain' }, typeof rc.bodyObj.challenge === 'string' ? rc.bodyObj.challenge : '', { note: 'handshake: slack' });
   }
-  if (ctx.store.takeFailure(ep.id)) return void send(500, JSON_H, json({ error: 'simulated failure' }), { note: 'simulated failure' });
+  const failing = forcedFailure(ctx, ep.id) || (ctx.store.takeFailure(ep.id) ? 500 : 0);
+  if (failing) return void send(failing, JSON_H, json({ error: 'simulated failure' }), { note: 'simulated failure' });
   if (settings.delay) { if (!record.begin(common)) return; await new Promise((resolve) => { setTimeout(resolve, Math.min(settings.delay, 60_000)); }); }
   const type = settings.contentType || 'application/json';
   const headers = { 'Content-Type': type, ...settings.headers };

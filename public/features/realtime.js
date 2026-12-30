@@ -5,7 +5,7 @@ import { bytes, clock, number, plural, relative, stamp, t } from '../core/i18n.j
 import { edit, form, isDirty, mutate, openDialog, removeWithUndo, set, state, submit, update, visible } from '../core/store.js';
 import { go, loadRealtime, openSession } from '../core/data.js';
 import { actionDraft, fixtureDraft, fixtureForApi, numeric, scriptDraft, scriptForApi, stepDraft, stepForApi } from '../core/drafts.js';
-import { badge, button, code, codeEditor, confirm, dialogView, empty, field, input, miniToggle, note, saveBar, select, textarea, toggle } from '../components/base.js';
+import { badge, button, check, code, codeEditor, confirm, dialogView, empty, field, input, miniToggle, note, saveBar, select, textarea, toggle } from '../components/base.js';
 import { moveButtons } from './mock.js';
 
 // ---------------- sessions ----------------
@@ -164,7 +164,7 @@ export function openConversationTest(endpoint) {
     return dialogView({ id, size: 'wide', title: t('Test {name}', { name: endpoint.name }), body: [
       h('div', { class: 'field' }, h('span', { class: 'label' }, graph ? t('Operation') : t('Messages the client sends, as a JSON list')), codeEditor(value.text, (v) => edit(entry, (f) => { f.text = v; }), { language: graph ? 'graphql' : 'json', rows: 6, label: graph ? t('Operation') : t('Messages') })),
       graph && h('div', { class: 'field' }, h('span', { class: 'label' }, t('Variables')), codeEditor(value.variables, (v) => edit(entry, (f) => { f.variables = v; }), { rows: 3, label: t('Variables') })),
-      h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: value.skipDelays, onchange: (event) => edit(entry, (f) => { f.skipDelays = event.target.checked; }) }), h('span', {}, t('Do not wait for the configured delays'))),
+      check(t('Do not wait for the configured delays'), value.skipDelays, (on) => edit(entry, (f) => { f.skipDelays = on; })),
       entry.failed && h('div', { class: 'error', role: 'alert' }, entry.failed),
       entry.result && (entry.result.messages ? h('div', { role: 'status' }, transcript(entry.result, endpoint)) : code(JSON.stringify(entry.result, null, 2), { id: 'test-result' }))],
     footer: (close) => [entry.result && button(t('Open in Traffic'), () => { close(); state.busy.transport = 'sessions'; go('endpoint', { id: endpoint.id, tab: 'traffic' }); }), button(t('Close'), close), button(entry.saving ? t('Running…') : t('Run'), run, { kind: 'primary', icon: 'play', disabled: entry.saving })] });

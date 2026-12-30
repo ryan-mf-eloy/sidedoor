@@ -16,7 +16,11 @@ export function parseDocument(text) {
   try { return JSON.parse(source); } catch { /* perhaps YAML */ }
   try {
     const value = YAML.parse(source, { maxAliasCount: 200 });
-    if (value && typeof value === 'object') return value;
+    if (value && typeof value === 'object') {
+      // An anchor that holds itself is a circle, which nothing after this expects.
+      try { JSON.stringify(value); } catch { throw new Error('a part of the document refers to itself'); }
+      return value;
+    }
   } catch (error) { throw new ImportError(`Not valid JSON or YAML: ${error.message.split('\n')[0]}`); }
   throw new ImportError('Not valid JSON or YAML');
 }
@@ -73,6 +77,26 @@ export function exampleFor(input, resolve, depth = 0, path = [], budget = { left
   if (type === 'integer' || type === 'number') return schema.minimum ?? (type === 'integer' ? 1 : 1.5);
   if (type === 'boolean') return true;
   return type === 'string' || !type ? textFor(schema) : null;
+}
+
+// Every operation with its parameters, for the tests made from a description.
+export function openApiOperations(doc) {
+  const resolve = resolver(doc);
+  const operations = [];
+  for (const [path, rawItem] of Object.entries(doc.paths || {})) {
+    const item = resolve(rawItem) || {};
+    for (const method of METHODS) {
+      const operation = item[method];
+      if (!operation || operations.length >= MAX_ROUTES) continue;
+      const parameters = new Map();
+      for (const raw of [...(item.parameters || []), ...(operation.parameters || [])]) { const p = resolve(raw); if (p && p.name) parameters.set(`${p.in} ${p.name}`, p); }
+      operations.push({ method: method.toUpperCase(), path, operation, parameters: [...parameters.values()] });
+    }
+  }
+  let base = doc.servers && doc.servers[0] && doc.servers[0].url || (doc.host ? `${(doc.schemes || ['https'])[0]}://${doc.host}${doc.basePath || ''}` : '');
+  const variables = doc.servers && doc.servers[0] && doc.servers[0].variables || {};
+  base = base.replace(/\{([^}]+)\}/g, (_all, name) => (variables[name] || {}).default ?? name).replace(/\/$/, '');
+  return { operations, resolve, base: /^https?:/.test(base) ? base : '' };
 }
 
 function fromOpenApi(doc) {
@@ -177,12 +201,16 @@ export function parseCurl(text) {
   if (parts.shift() !== 'curl') throw new ImportError('Not a curl command');
   const out = { method: null, url: null, headers: {}, body: null };
   const data = [];
+  let get = false;
   for (let i = 0; i < parts.length; i++) {
     const [flag, inline] = /^--[\w-]+=/.test(parts[i]) ? [parts[i].slice(0, parts[i].indexOf('=')), parts[i].slice(parts[i].indexOf('=') + 1)] : [parts[i], null];
     const next = () => inline ?? parts[++i] ?? '';
     if (flag === '-X' || flag === '--request') out.method = next().toUpperCase();
     else if (flag === '-H' || flag === '--header') { const h = next(); const at = h.indexOf(':'); if (at > 0) out.headers[h.slice(0, at).trim()] = h.slice(at + 1).trim(); }
-    else if (['-d', '--data', '--data-raw', '--data-binary', '--data-ascii'].includes(flag)) data.push(next());
+    else if (['-d', '--data', '--data-raw', '--data-binary', '--data-ascii'].includes(flag)) { const value = next(); if (value.startsWith('@') && flag !== '--data-raw') out.file = true; else data.push(value); }
+    else if (flag === '-G' || flag === '--get') get = true;
+    else if (flag === '-I' || flag === '--head') out.method ||= 'HEAD';
+    else if (flag === '-F' || flag === '--form' || flag === '--form-string') { const v = next(); const at = v.indexOf('='); const value = v.slice(at + 1); if (at > 0) (out.form ||= {})[v.slice(0, at)] = flag !== '--form-string' && value.startsWith('@') ? { filename: value.slice(1).split(';')[0].split('/').at(-1), content: '' } : value; }
     else if (flag === '--data-urlencode') { const v = next(); const at = v.indexOf('='); data.push(at < 0 ? encodeURIComponent(v) : `${v.slice(0, at)}=${encodeURIComponent(v.slice(at + 1))}`); }
     else if (flag === '--json') { data.push(next()); out.headers['Content-Type'] ||= 'application/json'; }
     else if (flag === '-u' || flag === '--user') out.headers.Authorization = `Basic ${Buffer.from(next()).toString('base64')}`;
@@ -194,8 +222,9 @@ export function parseCurl(text) {
   }
   if (!out.url) throw new ImportError('The curl command has no address');
   if (!/^https?:\/\//.test(out.url)) out.url = `http://${out.url}`;
+  if (get && data.length) { out.url += `${out.url.includes('?') ? '&' : '?'}${data.join('&')}`; data.length = 0; out.method ||= 'GET'; }
   if (data.length) { out.body = data.join('&'); if (!Object.keys(out.headers).some((h) => h.toLowerCase() === 'content-type')) out.headers['Content-Type'] = 'application/x-www-form-urlencoded'; }
-  out.method ||= data.length ? 'POST' : 'GET';
+  out.method ||= data.length || out.form || out.file ? 'POST' : 'GET';
   try { new URL(out.url); } catch { throw new ImportError('The curl command has no valid address'); }
   return out;
 }

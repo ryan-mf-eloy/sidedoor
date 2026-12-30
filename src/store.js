@@ -46,18 +46,21 @@ const SUMMARY_COLUMNS = `id, endpoint_id, seq, method, path, status, ip, size, r
 function hydrateMatchRule(r) {
   return { id: r.id, when: r.when_field, key: r.key, op: r.op, value: r.value, then: r.then_scenario_id, position: r.position, enabled: !!r.enabled, routeId: r.route_id, conditions: r.conditions ? safeParse(r.conditions, null) : null };
 }
+// Sent from here to try something out, or again; null for what came by itself.
+const originOf = (value) => ({ replayOf: value && value !== 'test' ? value : null, origin: !value ? null : value === 'test' ? 'test' : 'replay' });
 function hydrateSummary(r) {
   return {
     id: r.id, endpointId: r.endpoint_id, seq: r.seq, method: r.method, path: r.path, status: r.status, ip: r.ip, size: r.size,
     receivedAt: r.received_at, event: r.event_label, scenarioId: r.scenario_id, contentType: r.content_type,
     responseStatus: r.response_status, signature: r.signature, outcome: r.outcome, note: r.note, durationMs: r.duration_ms,
-    replayOf: r.replay_of, ruleId: r.rule_id, forwardedTo: r.forwarded_to, pinned: !!r.pinned, annotation: r.annotation || '', rawQuery: r.query_raw || '', bodyPreview: r.body_preview,
+    ...originOf(r.replay_of), ruleId: r.rule_id, forwardedTo: r.forwarded_to, pinned: !!r.pinned, annotation: r.annotation || '', rawQuery: r.query_raw || '', bodyPreview: r.body_preview, resentStatus: r.resent_status ?? null,
   };
 }
 
 const MAX_STATE_KEYS = 2000;
 const MAX_STATE_BYTES = 1024 * 1024;
 const MAX_STATE_VALUE = 128 * 1024;
+const MAX_TEST_RUNS = 500; // per workspace
 
 export class Store {
   constructor(db) {
@@ -603,6 +606,22 @@ export class Store {
     return this.db.prepare(`SELECT * FROM event_runs ${where} ORDER BY created_at DESC LIMIT ?`).all(...values, safeLimit)
       .map((row) => this.hydrateEventRun(row));
   }
+  // What was sent after one request, in short.
+  callbacksOf(requestId) {
+    const row = this.db.prepare('SELECT id FROM event_runs WHERE request_id=? ORDER BY created_at DESC, rowid DESC LIMIT 1').get(requestId);
+    if (!row) return null;
+    const run = this.getEventRun(row.id, { details: true });
+    const bad = run.jobs.find((job) => job.lastError || job.status === 'failed') || run.jobs[0] || {};
+    const last = (bad.attempts || []).at(-1) || {};
+    return { runId: run.id, answer: last.responseStatus >= 400 ? String(last.responseBody || '').slice(0, 300) : null, status: run.status, total: run.jobs.length, target: last.requestUrl || null, responseStatus: last.responseStatus ?? null, error: bad.lastError || last.error || null };
+  }
+  // The same callbacks once more, as they are set up now.
+  againEventRun(id) {
+    const row = this.db.prepare('SELECT * FROM event_runs WHERE id=?').get(id);
+    if (!row) return null;
+    const events = this.listScenarioEvents(row.scenario_id).filter((event) => event.enabled);
+    return events.length ? this.createEventRun({ endpointId: row.endpoint_id, scenarioId: row.scenario_id, requestId: row.request_id, source: 'test', events, context: safeParse(row.context, {}) || {} }) : null;
+  }
   nextEventJobAt(now = 0) {
     const row = this.db.prepare(
       `SELECT MIN(j.scheduled_at) AS at FROM event_jobs j
@@ -1133,7 +1152,7 @@ export class Store {
       rawHeaders: safeParse(r.headers_raw, null), rawQuery: r.query_raw || '',
       // Present when the readable body is not what was sent (binary or compressed).
       bodyBase64: r.body_raw ? Buffer.from(r.body_raw).toString('base64') : null,
-      durationMs: r.duration_ms, replayOf: r.replay_of, ruleId: r.rule_id, routeId: r.route_id, forwardedTo: r.forwarded_to, pinned: !!r.pinned, annotation: r.annotation || '',
+      durationMs: r.duration_ms, ...originOf(r.replay_of), ruleId: r.rule_id, routeId: r.route_id, forwardedTo: r.forwarded_to, pinned: !!r.pinned, annotation: r.annotation || '',
     };
   }
   getRequest(id) { return this.hydrateRequest(this.db.prepare('SELECT * FROM requests WHERE id=?').get(id)); }
@@ -1172,7 +1191,7 @@ export class Store {
     if (before != null) { cond.push('seq<?'); args.push(Number(before)); }
     if (after != null) { cond.push('seq>?'); args.push(Number(after)); }
     const size = Math.min(Math.max(1, Math.trunc(Number(limit)) || 50), 200);
-    const rows = this.db.prepare(`SELECT ${SUMMARY_COLUMNS} FROM requests WHERE ${cond.join(' AND ')} ORDER BY seq ${after != null ? 'ASC' : 'DESC'} LIMIT ?`).all(...args, size + 1);
+    const rows = this.db.prepare(`SELECT ${SUMMARY_COLUMNS}, (SELECT p.status FROM request_replays p WHERE p.request_id=requests.id ORDER BY p.at DESC LIMIT 1) AS resent_status FROM requests WHERE ${cond.join(' AND ')} ORDER BY seq ${after != null ? 'ASC' : 'DESC'} LIMIT ?`).all(...args, size + 1);
     const hasMore = rows.length > size;
     const items = rows.slice(0, size).map(hydrateSummary);
     return { items, total, hasMore, nextCursor: hasMore ? items.at(-1).seq : null };
@@ -1300,7 +1319,9 @@ export class Store {
         drop("DELETE FROM realtime_sessions WHERE id IN (SELECT id FROM realtime_sessions WHERE state<>'connected' AND connected_at<? LIMIT ?)", edge);
         drop("DELETE FROM event_runs WHERE id IN (SELECT id FROM event_runs WHERE status NOT IN ('scheduled','running') AND created_at<? LIMIT ?)", edge);
         drop('DELETE FROM funnel_history WHERE id IN (SELECT id FROM funnel_history WHERE at<? LIMIT ?)', edge);
+        drop('DELETE FROM test_runs WHERE id IN (SELECT id FROM test_runs WHERE finished_at IS NOT NULL AND started_at<? LIMIT ?)', edge);
       }
+      drop('DELETE FROM test_runs WHERE id IN (SELECT id FROM (SELECT id, finished_at, ROW_NUMBER() OVER (PARTITION BY workspace_id ORDER BY started_at DESC) AS n FROM test_runs) WHERE n>? AND finished_at IS NOT NULL LIMIT ?)', MAX_TEST_RUNS);
       if (removed < batch && global.maxMegabytes > 0 && this.storageStats().usedBytes > global.maxMegabytes * 1048576) {
         drop('DELETE FROM requests WHERE id IN (SELECT id FROM requests WHERE pinned=0 ORDER BY received_at LIMIT ?)');
         this.db.exec('UPDATE endpoints SET request_count=(SELECT COUNT(*) FROM requests WHERE endpoint_id=endpoints.id)');

@@ -1,4 +1,7 @@
 // Icon markup is static and written here; nothing captured ever reaches it.
+import { h } from '../core/vdom.js';
+import { state } from '../core/store.js';
+
 const svg = (inner, o = {}) => `<svg width="${o.w || 17}" height="${o.h || o.w || 17}" viewBox="0 0 24 24" fill="none" stroke="${o.stroke || 'currentColor'}" stroke-width="${o.sw || 1.7}" stroke-linecap="round" stroke-linejoin="round" style="${o.style || ''}">${inner}</svg>`;
 
 const WS_ICON_PATHS = {
@@ -51,6 +54,13 @@ Object.assign(icons, {
   stop: (o = {}) => svg('<rect x="5" y="5" width="14" height="14" rx="2"/>', o),
   up: (o = {}) => svg('<path d="m6 15 6-6 6 6"/>', { sw: 2, ...o }),
   down: (o = {}) => svg('<path d="m6 9 6 6 6-6"/>', { sw: 2, ...o }),
+  flask: (o = {}) => svg('<path d="M14 2v6a2 2 0 0 0 .25.96l5.5 10.08A2 2 0 0 1 18 22H6a2 2 0 0 1-1.75-2.96l5.5-10.08A2 2 0 0 0 10 8V2M8.5 2h7M6.8 15h10.4"/>', o),
+  clock: (o = {}) => svg('<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/>', o),
+  send: (o = {}) => svg('<path d="M21 3 10 14M21 3l-7 18-4-7-7-4Z"/>', o),
+  inbox: (o = {}) => svg('<path d="M3 13h5l1.5 3h5L16 13h5M5.5 5h13L21 13v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-5Z"/>', o),
+  chat: (o = {}) => svg('<path d="M4 5h11v8H8l-4 3ZM19 9h1v11l-4-3h-6"/>', o),
+  help: (o = {}) => svg('<circle cx="12" cy="12" r="9"/><path d="M9.4 9.4a2.7 2.7 0 1 1 3.9 2.4c-.8.4-1.3 1-1.3 1.9M12 16.8v.1"/>', o),
+  minus: (o = {}) => svg('<path d="M6 12h12"/>', { sw: 2, ...o }),
   command: (o = {}) => svg('<path d="M9 6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3Z"/>', o),
 });
 
@@ -62,3 +72,16 @@ export function workspaceIcon(key, o = {}) {
 }
 // Colors reach a style attribute, so only plain hex is accepted.
 export const workspaceColor = (value) => (/^#[0-9a-f]{6}$/i.test(String(value)) ? value : WORKSPACE_COLORS[0]);
+
+// Official logos, without a background of their own. The ones that are a single
+// colour take the colour of the text, so they stay visible in both themes. The
+// name next to a logo is its text.
+const ONE_COLOUR = /\/(openai|cline|cursor|devin|zed|goose|mcp)\.svg$/;
+const logoMark = (src, size) => (ONE_COLOUR.test(src)
+  ? h('span', { class: 'logo mono', 'aria-hidden': 'true', style: `width:${size}px;height:${size}px;-webkit-mask-image:url(${src});mask-image:url(${src})` })
+  : h('img', { class: 'logo', src, alt: '', width: size, height: size }));
+export function clientLogo(clientId, size = 32) {
+  const client = state.agentOptions && state.agentOptions.clients.find((item) => item.id === clientId);
+  return logoMark((client && client.logo) || '/logos/mcp.svg', size);
+}
+export const icon = (name, options = {}) => (name === 'mcp' ? logoMark('/logos/mcp.svg', options.w || 16) : h('span', { html: icons[name]({ w: 16, ...options }), style: 'display:inline-flex', 'aria-hidden': 'true' }));

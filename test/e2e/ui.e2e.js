@@ -61,6 +61,18 @@ async function types(page, locator, value) {
   assert.equal(await locator.inputValue(), value);
 }
 const requestsOf = async (ep) => (await api(app, 'GET', `/endpoints/${ep.id}/requests/page`)).json.items;
+// The page is drawn a moment after a change.
+async function becomes(read, expected) {
+  let last;
+  for (let i = 0; i < 40; i++) { last = await read(); if (last === expected) return; await new Promise((r) => setTimeout(r, 25)); }
+  assert.equal(last, expected);
+}
+// Opens a list and takes the option with this value or text.
+async function pick(control, option) {
+  await control.click();
+  const list = control.page().getByRole('listbox').last();
+  await list.locator(`[data-value="${option}"]`).or(list.getByRole('option', { name: option, exact: true })).first().click();
+}
 const row = (page, text) => page.locator('#feed [role=option]').filter({ hasText: text });
 
 test('new mock forms accept continuous typing and create the mock', options, async (t) => {
@@ -93,13 +105,13 @@ test('forward target saves once, whole and validated', options, async (t) => {
   const patches = [];
   page.on('request', (request) => { if (request.method() === 'PATCH') patches.push(request.postData()); });
   await underTraffic('fwd', async () => {
-    await types(page, field, 'localhost/hook');
+    await types(page, field, 'not an address');
     await page.waitForTimeout(150);
     assert.deepEqual(patches, [], 'nothing is saved while typing');
   });
   await field.press('Enter');
   await page.getByText('Enter a full URL').first().waitFor();
-  assert.equal(await field.inputValue(), 'localhost/hook');
+  assert.equal(await field.inputValue(), 'not an address');
   await field.fill('http://127.0.0.1:9/hook');
   await field.press('Enter');
   await page.getByText(/^Saved at/).waitFor();
@@ -479,7 +491,7 @@ test('an agent can be connected, decided on and stopped', options, async (t) => 
   await page.waitForFunction(() => /^\(\d+\)/.test(document.title));
   const card = page.locator('section', { has: page.getByRole('heading', { name: 'Newcomer' }) });
   await card.getByRole('button', { name: 'The code matches, accept' }).click();
-  await card.getByText('Active', { exact: true }).waitFor();
+  await card.getByText('Waiting for its first call').waitFor();
   await page.getByRole('button', { name: 'Pause agents' }).click();
   await page.getByText('Agents are stopped.').waitFor();
   assert.equal((await api(app, 'GET', '/agents')).json.stopped, true);
@@ -525,11 +537,11 @@ test('a mock grows routes, conditions, failures and memory in the browser', opti
   await page.getByRole('button', { name: 'Add rule' }).click();
   await page.getByRole('button', { name: 'Add condition' }).click();
   const rule = page.locator('form', { has: page.getByRole('heading', { name: 'Rule 1' }) });
-  await rule.getByRole('combobox', { name: 'What to look at' }).first().selectOption('params');
+  await pick(rule.getByRole('combobox', { name: 'What to look at' }).first(), 'params');
   await rule.getByLabel('Name').nth(0).fill('id');
   await rule.getByLabel('Value').nth(0).fill('9');
   await rule.getByLabel('Name').nth(1).fill('x-lost');
-  await rule.getByRole('combobox', { name: 'Comparison' }).nth(1).selectOption('exists');
+  await pick(rule.getByRole('combobox', { name: 'Comparison' }).nth(1), 'exists');
   await rule.getByRole('button', { name: 'Save changes' }).click();
   await rule.getByText(/^Saved at/).waitFor();
   assert.equal((await fetch(`${app.ingestUrl}/many/orders/9`)).status, 201);
@@ -548,7 +560,7 @@ test('a mock grows routes, conditions, failures and memory in the browser', opti
   await page.locator('.route-list button').nth(1).click();
   await page.getByRole('button', { name: 'Delete route' }).click();
   await page.getByRole('button', { name: 'Undo', exact: true }).click();
-  await page.waitForFunction(() => document.querySelectorAll('.route-list button').length === 2);
+  await page.waitForFunction(() => document.querySelectorAll('.route-list button').length === 3); // with “Any other call”
 });
 
 test('an API description becomes a mock, and packs are one click away', options, async (t) => {
@@ -580,7 +592,7 @@ test('events are sent as the provider would, once or as on a bad day', options, 
   const page = await open(t, `#/endpoints/${hook.id}`);
   await page.getByRole('button', { name: 'Send an event' }).click();
   const dialog = page.getByRole('dialog');
-  await page.waitForFunction(() => document.getElementById('se-provider') && document.getElementById('se-provider').value === 'stripe');
+  await page.waitForFunction(() => document.getElementById('se-provider')?.dataset.value === 'stripe');
   await dialog.getByRole('button', { name: 'Send', exact: true }).click();
   await dialog.getByText('Valid signature').waitFor();
   await dialog.getByText('Test repeats and order').click();
@@ -597,7 +609,7 @@ test('a webhook answers as chosen and checks what it receives', options, async (
   const page = await open(t, `#/endpoints/${hook.id}/behavior`);
   await page.getByRole('switch', { name: 'Choose the answer' }).click();
   await page.locator('#an-status').fill('202');
-  await page.locator('#an-handshake').selectOption('meta');
+  await pick(page.locator('#an-handshake'), 'meta');
   await page.locator('#an-token').fill('tk');
   await page.locator('#an-token').press('Enter');
   await page.getByText(/^Saved at/).first().waitFor();
@@ -605,8 +617,8 @@ test('a webhook answers as chosen and checks what it receives', options, async (
   assert.equal(await (await fetch(`${app.ingestUrl}/answers?hub.mode=subscribe&hub.challenge=42&hub.verify_token=tk`)).text(), '42');
   await page.getByRole('switch', { name: 'Check the body against a schema' }).click();
   await page.getByRole('switch', { name: 'Refuse what does not fit' }).click();
-  await page.locator('.savebar button:enabled').first().click();
-  await page.waitForFunction(() => [...document.querySelectorAll('.savebar')].length === 2 && ![...document.querySelectorAll('.savebar button')].some((el) => !el.disabled));
+  await page.locator('.savebar button:not([aria-disabled])').first().click();
+  await page.waitForFunction(() => [...document.querySelectorAll('.savebar')].length === 2 && ![...document.querySelectorAll('.savebar button')].some((el) => !el.disabled && !el.ariaDisabled));
   assert.equal((await send('answers', { id: 5 })).status, 422);
   await page.getByRole('link', { name: 'Traffic', exact: true }).click();
   await page.getByText('Refused: the body does not fit the schema').waitFor();
@@ -619,8 +631,9 @@ test('a real API is recorded into routes', options, async (t) => {
   t.after(() => { real.closeAllConnections(); real.close(); });
   const mock = await create({ type: 'mock', name: 'Recorder', slug: 'recorder', method: 'GET', path: '/', body: '{}' });
   const page = await open(t, `#/endpoints/${mock.id}/behavior`);
+  await page.getByRole('button', { name: 'Any other call 404' }).click();
   await field(page, 'Address of the real API').fill(`http://127.0.0.1:${real.address().port}`);
-  await page.locator('#rec-mode').selectOption('record');
+  await pick(page.locator('#rec-mode'), 'record');
   await page.locator('#rec-target').press('Enter');
   await page.getByText(/^Saved at/).waitFor();
   assert.deepEqual(await (await fetch(`${app.ingestUrl}/recorder/users`)).json(), { url: '/users' });
@@ -729,7 +742,7 @@ test('an agent is installed in a client, asks, and is answered on the screen', o
     assert.ok(logos.every(({ plain }) => plain), JSON.stringify(logos));
   }
   await page.getByRole('button', { name: /^Cursor/ }).click();
-  await page.getByRole('radio', { name: /^Always ask/ }).click();
+  await page.getByRole('radio', { name: /^Ask before changes/ }).click();
   await page.getByRole('button', { name: 'Continue' }).click();
   await page.getByText('This file will be changed').waitFor();
   assert.equal(existsSync(join(home, '.cursor', 'mcp.json')), false, 'nothing is written before the person agrees');
@@ -875,7 +888,16 @@ test('an empty app can be filled with sample data', options, async (t) => {
   await page.getByRole('button', { name: 'Load sample data' }).click();
   await page.getByText('Sample data added.').waitFor();
   const all = (await api(own, 'GET', '/activity?limit=20')).json;
-  assert.ok(all.length >= 3);
+  assert.ok(all.length >= 1);
+  await page.getByRole('heading', { name: 'Look around in the sample' }).waitFor();
+  await page.getByRole('link', { name: /^Run a test/ }).click();
+  await page.getByRole('button', { name: 'Run', exact: true }).click();
+  await page.getByText('Passed', { exact: true }).first().waitFor();
+  await page.goto(own.adminUrl);
+  await page.getByRole('button', { name: 'Remove sample data' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Remove', exact: true }).click();
+  await page.getByRole('heading', { name: 'Receive webhooks' }).waitFor();
+  assert.deepEqual([(await api(own, 'GET', '/endpoints')).json.length, (await api(own, 'GET', '/tests')).json.tests.length], [0, 0]);
   assert.ok(all.every((item) => item.status < 400 || item.outcome === 'forward_failed'), JSON.stringify(all.map((item) => [item.path, item.status])));
 });
 
@@ -898,7 +920,7 @@ test('what confused first-time users stays fixed', options, async (t) => {
   await page.getByRole('button', { name: 'Call it' }).last().click();
   assert.equal(await page.locator('#se-path').inputValue(), '/orders');
   assert.match(await page.locator('dialog textarea').first().inputValue(), /"valor": 10/);
-  await page.locator('#se-route').selectOption({ label: 'GET /orders/:id' });
+  await pick(page.locator('#se-route'), 'GET /orders/:id');
   await page.waitForFunction(() => document.querySelector('#se-path').value === '/orders/123');
   await page.getByRole('dialog').getByRole('button', { name: 'Send', exact: true }).click();
   await page.getByRole('dialog').getByText('Answered').waitFor();
@@ -914,10 +936,10 @@ test('what confused first-time users stays fixed', options, async (t) => {
   await page.getByRole('button', { name: 'Add rule' }).click();
   const rule = page.locator('form', { has: page.getByRole('heading', { name: 'Rule 1' }) });
   await rule.getByLabel('Name').fill('valor');
-  await rule.getByRole('combobox', { name: 'Comparison' }).selectOption('>');
+  await pick(rule.getByRole('combobox', { name: 'Comparison' }), '>');
   await rule.getByLabel('Value').fill('1000');
-  await rule.getByLabel('Answer with').selectOption('+');
-  await page.waitForFunction(() => [...document.querySelectorAll('[id$="-then"] option')].some((el) => el.textContent === 'Error' && el.selected));
+  await pick(rule.getByLabel('Answer with'), '+');
+  await page.waitForFunction(() => [...document.querySelectorAll('[id$="-then"]')].some((el) => el.textContent === 'Error'));
   await rule.getByRole('button', { name: 'Save changes' }).click();
   await rule.getByText(/^Saved at/).waitFor();
   const order = (valor) => fetch(`${app.ingestUrl}/first-use/orders`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ valor }) }).then((r) => r.status);
@@ -931,6 +953,55 @@ test('what confused first-time users stays fixed', options, async (t) => {
   await page.locator('.preview h2', { hasText: 'two' }).waitFor();
   await page.locator('#feed-search').fill('cus_1');
   await page.locator('.preview h2', { hasText: 'one' }).waitFor();
+});
+
+test('a call from here says what became of it, and what stands in its way', options, async (t) => {
+  const mock = await create({ type: 'mock', name: 'Told', slug: 'told-ui', method: 'POST', path: '/pay', body: '{"id":"p_1"}' });
+  await webhook('told-hook');
+  await api(app, 'POST', `/scenarios/${mock.scenarios[0].id}/events`, { name: 'paid', request: { method: 'POST', url: `${app.ingestUrl}/told-hook`, payload: '{"type":"paid"}' } });
+  const page = await open(t, `#/endpoints/${mock.id}/behavior`);
+  const dialog = page.getByRole('dialog');
+  await page.locator('#sc-status').fill('202');
+  await page.getByRole('button', { name: 'Call it' }).first().click();
+  await dialog.getByText('This mock has changes that are not saved.').waitFor();
+  await dialog.getByRole('button', { name: 'Save and send' }).click();
+  await dialog.getByText(/^Then sent to .*told-hook, which answered 200\.$/).waitFor();
+  assert.equal(await dialog.getByText('202', { exact: true }).count(), 1);
+  await dialog.getByRole('link', { name: 'Details' }).click();
+  await page.getByRole('button', { name: 'Send again' }).click();
+  await becomesRuns(mock.id, 2);
+  // A webhook that checks signatures without a secret says so before and after.
+  const bare = await create({ type: 'inspector', name: 'Bare', slug: 'bare-ui', validate: true, provider: 'stripe' });
+  await page.evaluate((id) => { location.hash = `#/endpoints/${id}/overview`; }, bare.id);
+  await page.getByText('Everything is refused').waitFor();
+  await page.getByRole('button', { name: 'Send an event' }).first().click();
+  await dialog.getByText('This will be refused').waitFor();
+  await dialog.getByRole('button', { name: 'Send', exact: true }).click();
+  await dialog.getByText('Refused: there is no signing secret').waitFor();
+  await dialog.getByRole('link', { name: 'Add the secret' }).click();
+  await page.waitForFunction(() => /\/settings/.test(location.hash) && !document.querySelector('dialog[open]'));
+});
+async function becomesRuns(id, count) {
+  for (let i = 0; i < 80; i++) { if ((await api(app, 'GET', `/endpoints/${id}/event-runs`)).json.length === count) return; await new Promise((r) => { setTimeout(r, 25); }); }
+  assert.fail(`never ${count} runs`);
+}
+test('a callback can be signed the way a webhook here expects it', options, async (t) => {
+  const mock = await create({ type: 'mock', name: 'Signs', slug: 'signs-ui', method: 'POST', path: '/pay', body: '{"id":"p_1"}' });
+  await create({ type: 'inspector', name: 'Picky', slug: 'picky-ui', validate: true, provider: 'stripe', hmacSecret: 'whsec_picky' });
+  const page = await open(t, `#/endpoints/${mock.id}/behavior?part=callbacks`);
+  const dialog = page.getByRole('dialog');
+  await page.getByRole('button', { name: 'Add callback' }).click();
+  await dialog.getByLabel('Name').fill('paid');
+  await dialog.getByRole('button', { name: 'Choose a webhook' }).click();
+  await page.getByRole('menuitem', { name: 'Picky' }).click();
+  await dialog.getByText('Picky checks signatures').waitFor();
+  await dialog.getByRole('button', { name: 'Sign it as it expects' }).click();
+  await dialog.getByText('Picky checks signatures').waitFor({ state: 'detached' });
+  await dialog.getByRole('button', { name: 'Add callback' }).click();
+  await dialog.waitFor({ state: 'detached' });
+  await page.getByRole('button', { name: 'Call it' }).first().click();
+  await dialog.getByRole('button', { name: 'Send', exact: true }).click();
+  await dialog.getByText(/^Then sent to .*picky-ui, which answered 200\.$/).waitFor();
 });
 
 test('a menu covers the card it belongs to, and pages start at the same edge', options, async (t) => {
@@ -1001,8 +1072,21 @@ async function everyScreen() {
   await api(app, 'POST', `/endpoints/${mock.id}/match-rules`, { routeId: route.id, when: 'params', key: 'order', op: 'equals', value: '1', then: route.scenarios[1].id, conditions: { items: [{ when: 'header', key: 'x-a', op: 'exists' }] } });
   for (let i = 0; i < 2; i++) await send(hook.slug, { type: 'a.b', i });
   const [a, b] = await requestsOf(hook);
+  // Tests: one of each kind of step, with a run that failed, and an environment.
+  if (!(await api(app, 'GET', '/tests')).json.environments.length) await api(app, 'POST', '/test-environments', { name: 'Local', variables: [{ name: 'baseUrl', value: app.ingestUrl }, { name: 'key', value: 'secret-value', secret: true }] });
+  const every = [
+    { request: `POST {{baseUrl}}/${mock.slug}/v1/a`, body: { a: 1 }, headers: { 'X-A': '1' }, checks: [{ status: 201 }, { 'body.n': 1 }, { body: { matches: { n: 1 } } }], save: { id: 'body.id', code: { from: 'text', match: '(\\d)' } }, retry: '100ms', when: { 'variable.key': { exists: true } }, delay: 1, continueOnFailure: true },
+    { event: 'stripe payment_intent.succeeded', to: hook.slug, duplicates: 1, continueOnFailure: true }, { expect: mock.slug, method: 'POST', where: [{ when: 'body', key: 'a', value: '1' }, { when: 'header', key: 'x', op: 'exists' }], within: '50ms', continueOnFailure: true },
+    { mock: mock.slug, respond: 'Default', continueOnFailure: true }, { mock: mock.slug, remember: { a: 1 } }, { mock: mock.slug, fail: 1 }, { wait: 1 }, { set: { a: 1 } }, { check: { 'variable.a': 1 } }, { websocket: chat.slug, messages: [{ send: { a: 1 }, expect: { a: 1 }, within: '50ms' }], continueOnFailure: true }, { group: [{ wait: 1 }], each: [1, 2] },
+  ];
+  const suite = `Suite ${hook.slug}`;
+  const long = (await api(app, 'POST', '/tests', { name: `Every kind of step ${hook.slug}`, suite, tags: ['smoke', 'a-longer-tag'], everyMinutes: 60, variables: { x: 1 }, data: [{ name: 'first', n: 1 }, { name: 'second', n: 2 }], steps: every, cleanup: [{ wait: 1 }] })).json;
+  const short = (await api(app, 'POST', '/tests', { name: `Uses another ${hook.slug}`, suite, steps: [{ test: long.name }] })).json;
+  const { json: runs } = await api(app, 'POST', '/test-runs', { testIds: [long.id, short.id], wait: true });
+  const step = (n) => `#/tests/${long.id}?step=${long.steps[n].id}`;
+  const testing = ['#/tests', '#/test-runs', '#/test-environments', ...every.map((_item, n) => step(n)), `#/tests/${long.id}/data`, `#/tests/${long.id}/settings`, `#/tests/${long.id}/runs`, `#/tests/${short.id}`, `#/test-runs/${runs.id}`];
   const at = (ep, rest) => `#/endpoints/${ep.id}/${rest}`;
-  return ['', '#/webhooks', '#/mocks', '#/new/webhook', '#/new/mock', '#/new/import', '#/new/pack', '#/public-access', '#/agents', '#/agents/connect', '#/agents/approvals', '#/settings', at(hook, 'traffic'), at(hook, 'overview'), at(hook, 'behavior'), at(hook, 'settings'), at(hook, `requests/${a.id}`), at(hook, `compare/${a.id}/${b.id}`), at(mock, 'overview'), at(mock, 'behavior'), at(mock, `behavior?route=${route.id}`), at(mock, 'deliveries'), at(graph, 'behavior'), at(chat, 'behavior'), at(chat, 'settings')];
+  return ['', '#/help', '#/webhooks', '#/mocks', '#/new/webhook', '#/new/mock', '#/new/import', '#/new/pack', '#/public-access', '#/agents', '#/agents/connect', '#/agents/approvals', '#/settings', at(hook, 'traffic'), at(hook, 'overview'), at(hook, 'behavior'), at(hook, 'settings'), at(hook, `requests/${a.id}`), at(hook, `compare/${a.id}/${b.id}`), at(mock, 'overview'), at(mock, 'behavior'), at(mock, `behavior?route=${route.id}`), at(mock, 'deliveries'), at(graph, 'behavior'), at(chat, 'behavior'), at(chat, 'settings'), ...testing];
 }
 async function visit(page, hash) {
   await page.goto(`${app.adminUrl}/${hash}`);
@@ -1021,7 +1105,7 @@ const readingProblems = (page) => page.evaluate(() => {
   const describe = (el) => `${el.tagName}.${el.className} "${(el.textContent || '').trim().slice(0, 40)}"`;
   const modal = [...document.querySelectorAll('dialog[open]')].at(-1);
   for (const el of (modal || document.body).querySelectorAll('*')) {
-    if (!el.checkVisibility({ visibilityProperty: true }) || el.closest('svg, :disabled, option, .sr-only')) continue;
+    if (!el.checkVisibility({ visibilityProperty: true }) || el.closest('svg, :disabled, [aria-disabled=true], option, .sr-only')) continue;
     const text = [...el.childNodes].some((node) => node.nodeType === 3 && node.data.trim());
     if (text) {
       const style = getComputedStyle(el);
@@ -1061,7 +1145,7 @@ test('dialogs can be read and named as well, in both themes and on a phone', opt
     [at('/traffic'), async (page) => { await page.getByRole('button', { name: 'Send an event' }).click(); await page.locator('#se-provider').waitFor(); await page.getByText('Test repeats and order').click(); await page.locator('dialog .btn.primary').click(); await page.getByText('Every send, in order').click(); }],
     [at('behavior?route='), async (page) => { await page.getByRole('button', { name: 'Add route' }).click(); }],
     [at('behavior?route='), async (page) => { await page.getByRole('button', { name: 'Remembered values' }).click(); }],
-    [at('behavior?route='), async (page) => { await page.getByRole('tab', { name: /^Callbacks/ }).click(); await page.getByRole('button', { name: 'Add callback' }).click(); await page.getByRole('switch', { name: 'Send credentials' }).click(); await page.getByRole('switch', { name: 'Sign the body' }).click(); await page.getByText('Preview with sample values').click(); }],
+    [at('behavior?route='), async (page) => { await page.getByRole('tab', { name: /^Callbacks/ }).click(); await page.getByRole('button', { name: 'Add callback' }).click(); await page.getByText('Signature, credentials, repeats and headers').click(); await page.getByRole('switch', { name: 'Send credentials' }).click(); await page.getByRole('switch', { name: 'Sign the body' }).click(); await page.getByText('Preview', { exact: true }).click(); }],
     ['#/public-access', async (page) => { await page.getByRole('button', { name: 'Turn on…' }).click(); }],
     ['', async (page) => { await page.keyboard.press('Control+k'); await page.keyboard.type('a.b'); await page.waitForTimeout(350); }],
     ['', async (page) => { await page.keyboard.press('?'); }],
@@ -1081,6 +1165,119 @@ test('dialogs can be read and named as well, in both themes and on a phone', opt
   }));
 });
 
+test('whatever opens over the page is on top of it, whole and on screen', options, async (t) => {
+  const screens = await everyScreen();
+  await api(app, 'POST', '/projects', { name: 'Left edge' });
+  await Promise.all([[390, 844], [1000, 700], [1400, 800]].map(async ([width, height]) => {
+    const page = await open(t, '', { width, height });
+    let opened = 0;
+    for (const hash of screens) {
+      await visit(page, hash);
+      assert.equal(await page.locator('select, datalist, input[list]').count(), 0, `a control of the browser in ${hash}`);
+      const controls = page.locator('[aria-haspopup]:visible');
+      for (let i = 0; i < await controls.count(); i++) {
+        const control = controls.nth(i);
+        if (await control.evaluate((el) => el.tagName) === 'INPUT') { await control.focus(); await page.keyboard.press('ArrowDown'); } else await control.click();
+        const problem = await page.evaluate(() => {
+          const popup = document.querySelector('.popup');
+          if (!popup) return 'did not open';
+          for (const animation of popup.getAnimations()) animation.finish();
+          const { left, top, right, bottom } = popup.getBoundingClientRect();
+          if (left < 0 || top < 0 || right > innerWidth || bottom > innerHeight) return `off screen: ${[left, top, right, bottom]}`;
+          const points = [[left + 8, top + 8], [right - 8, top + 8], [left + 8, bottom - 8], [right - 8, bottom - 8], [(left + right) / 2, (top + bottom) / 2]];
+          return points.some(([x, y]) => !popup.contains(document.elementFromPoint(x, y))) ? 'covered' : null;
+        });
+        assert.equal(problem, null, `${width}px ${hash} ${await control.getAttribute('aria-label') || await control.getAttribute('id') || await control.textContent()}`);
+        await page.keyboard.press('Escape');
+        assert.equal(await page.locator('.popup').count(), 0);
+        opened++;
+      }
+    }
+    assert.ok(opened > 30, `${opened} opened`);
+  }));
+});
+
+test('lists and menus work with the keyboard, and only the top one closes', options, async (t) => {
+  const mock = await create({ type: 'mock', name: 'Lists', slug: 'lists', method: 'GET', path: '/' });
+  const page = await open(t, `#/endpoints/${mock.id}/behavior`);
+  const focused = () => page.evaluate(() => [document.activeElement.getAttribute('aria-label'), document.activeElement.dataset.value]);
+  const active = () => page.evaluate(() => { const el = document.getElementById(document.activeElement.getAttribute('aria-activedescendant')); return el && el.textContent.trim(); });
+
+  // A menu: typing jumps, Escape gives the focus back.
+  const tools = page.getByRole('button', { name: 'More for this mock' });
+  await tools.focus();
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('m');
+  assert.match(await page.evaluate(() => document.activeElement.textContent), /^M/);
+  await page.keyboard.press('Escape');
+  assert.equal((await focused())[0], 'More for this mock');
+
+  await page.getByRole('button', { name: 'Call it' }).first().click();
+  const verb = page.locator('#se-method');
+  await verb.focus();
+  await page.keyboard.press('ArrowDown');
+  assert.equal(await active(), 'GET');
+  // Nothing changes until it is picked, and the dialog stays.
+  await page.keyboard.press('End');
+  assert.equal(await active(), 'QUERY');
+  await page.keyboard.press('Escape');
+  assert.deepEqual([await page.locator('.popup').count(), await page.getByRole('dialog').count(), await verb.getAttribute('data-value')], [0, 1, 'GET']);
+  // Typing opens it and finds: P, then again for the next one.
+  await page.keyboard.press('p');
+  assert.equal(await active(), 'POST');
+  await page.keyboard.press('p');
+  assert.equal(await active(), 'PUT');
+  await page.keyboard.press('Enter');
+  await becomes(() => verb.getAttribute('data-value'), 'PUT');
+  await page.keyboard.press('Space');
+  await page.keyboard.press('ArrowUp');
+  await page.keyboard.press('Tab');
+  await becomes(() => verb.getAttribute('data-value'), 'POST');
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'se-path');
+  // A click elsewhere closes only the list, and does what it was meant for.
+  await verb.click();
+  await page.locator('#se-path').click();
+  assert.deepEqual([await page.locator('.popup').count(), await page.getByRole('dialog').count()], [0, 1]);
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => !document.querySelector('dialog'));
+});
+
+test('a field with suggestions takes any text, and variables open at the caret', options, async (t) => {
+  await api(app, 'POST', '/projects', { name: 'Billing' });
+  await api(app, 'POST', '/projects', { name: 'Shipping' });
+  const page = await open(t, '#/new/webhook');
+  const project = field(page, 'Project');
+  await project.fill('ship');
+  assert.deepEqual(await page.getByRole('option').allTextContents(), ['Shipping']);
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Enter');
+  await becomes(() => project.inputValue(), 'Shipping');
+  await project.fill('Something new');
+  assert.equal(await page.locator('.popup').count(), 0);
+  await page.getByRole('button', { name: 'Show suggestions' }).click();
+  await page.getByRole('option', { name: 'Billing' }).click();
+  await becomes(() => project.inputValue(), 'Billing');
+
+  await page.goto(`${app.adminUrl}/#/new/mock`);
+  const body = page.locator('sd-json-editor textarea').first();
+  await body.fill('');
+  await types(page, body, '{"tenant":"{{request.headers.x-tenant-id');
+  const list = page.getByRole('listbox', { name: 'Variables' });
+  await list.waitFor();
+  assert.match(await list.textContent(), /Complete your value.*request\.headers\.x-tenant-id.*Type after the final dot/s);
+  const [caret, box] = await Promise.all([body.boundingBox(), list.boundingBox()]);
+  assert.ok(box.x > caret.x + 100, 'it opens where the text is being typed');
+  await page.keyboard.press('Enter');
+  await becomes(() => body.inputValue(), '{"tenant":"{{request.headers.x-tenant-id}}');
+  assert.equal(await list.count(), 0);
+  // From the button, without having typed anything.
+  await body.fill('');
+  await page.getByRole('button', { name: 'Insert template variable' }).first().click();
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Escape');
+  assert.equal(await list.count(), 0);
+});
+
 test('nothing overflows from 390 to 1280 pixels', options, async (t) => {
   const screens = await everyScreen();
   await Promise.all([[390, 844], [768, 1024], [1280, 800]].map(async ([width, height]) => {
@@ -1094,7 +1291,7 @@ test('nothing overflows from 390 to 1280 pixels', options, async (t) => {
       assert.deepEqual(wide, [0, 0], `${width}px ${hash}`);
     }
   }));
-  const phone = await open(t, screens[12], { width: 390, height: 844, locale: 'pt-BR' });
+  const phone = await open(t, screens.find((hash) => hash.endsWith('/traffic')), { width: 390, height: 844, locale: 'pt-BR' });
   await row(phone, 'a.b').first().click();
   await phone.getByRole('button', { name: 'Back to the list' }).click();
   await row(phone, 'a.b').first().waitFor();

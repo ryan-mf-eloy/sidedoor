@@ -20,6 +20,7 @@
 | `sidegate export [file]` | Write the endpoints as a configuration file, or print it |
 | `sidegate import <file>` | Create a mock from OpenAPI, Swagger, Postman, HAR or curl |
 | `sidegate send <provider> [event] --to <slug or address>` | Send a provider event; without arguments, list them |
+| `sidegate test [name…]` | Run [tests](tests.md#in-a-file-and-in-ci) of the running Sidegate, or of a file |
 | `sidegate mcp install --client <id>` | Add Sidegate to an agent |
 | `sidegate mcp uninstall --client <id>` | Remove it again |
 | `sidegate mcp clients` | List the supported agents |
@@ -29,8 +30,8 @@
 
 | Option | Used with | Purpose |
 | --- | --- | --- |
-| `--port <n>` | `start` | Port of the interface and API (4600) |
-| `--ingest-port <n>` | `start` | Port of webhooks and mocks (4601) |
+| `--port <n>` | `start`, `test` | Port of the interface and API (4600) |
+| `--ingest-port <n>` | `start`, `test --file` | Port of webhooks and mocks (4601) |
 | `--db <path>` | `start`, `seed`, `backup` | Database file, or `:memory:` |
 | `--config <file>` | `start` | Apply this file before reporting ready |
 | `--open` | `start` | Open the interface in the browser |
@@ -38,9 +39,19 @@
 | `--prune` | `apply` | Delete endpoints the file does not have |
 | `--name <name>` | `import` | Name of the new mock |
 | `--no-autostart` | `mcp` | Do not start Sidegate for the agent |
+| `--file <file>` | `test` | Run the tests of this file in a Sidegate of its own, in memory |
+| `--suite <name>`, `--tag <name>` | `test` | Only these tests; may be repeated |
+| `--env <name>` | `test` | Environment to use |
+| `--var <name=value>` | `test` | Set a variable; may be repeated |
+| `--start <command>` | `test` | Start your app before the tests and stop it afterwards |
+| `--wait-for <url>`, `--wait-seconds <n>` | `test` | Begin when this address answers; give up after 60 seconds or *n* |
+| `--reporter <name>`, `--out <file>` | `test` | `pretty`, `junit`, `json` or `html`, printed or written to a file |
+| `--bail` | `test` | Stop after the first test that fails |
+| `--verbose` | `test` | Show the steps of tests that passed too |
 
 `apply`, `export`, `import` and `send` talk to a Sidegate that is already running. A
-failure ends with code 1.
+failure ends with code 1. `test` ends with 1 when a test failed and with 2 when they could
+not be run.
 
 From a copy of the repository, `npm start`, `npm run seed` and `npm run reset` do the
 same as `start`, `seed` and `seed --reset`; `npm run dev` restarts on changes.
@@ -140,6 +151,7 @@ endpoints:
 | Mock | `routes`, `record` |
 | Route | `name`, `methods`, `path`, `pathMode` (`exact`, `prefix`), `mode` (`single`, `sequence`), `selection`, `validation`, `enabled`, `scenarios`, `rules` |
 | Scenario | `name`, `status`, `active`, `delay`, `contentType`, `headers`, `body`, `behavior`, `callbacks` |
+| Tests | `environments` and `tests`, beside `endpoints`. See [the guide](tests.md#all-the-words) |
 | Realtime | `realtime`, `scripts`; `sdl` and `fixtures` for GraphQL. See [the guide](realtime.md) |
 
 The easiest way to learn a part is to set it on screen and export it.
@@ -167,6 +179,7 @@ curl http://127.0.0.1:4600/__sd/api/v1/endpoints \
 | Requests | `/endpoints/:id/requests`, `/requests/:id`, `/requests/:id/replay`, `/requests/diff`, `/search` |
 | Checks for tests | `/endpoints/:id/requests/verify`, `/endpoints/:id/requests/wait` |
 | Events | `/events/catalog`, `/events/send`, `/events/simulate` |
+| Tests | `/tests`, `/test-environments`, `/test-runs`, `/test-results/:id`, `/test-runs/:id/report` |
 | Documents | `/import`, `/packs`, `/config`, `/config/diff`, `/config/apply` |
 | System | `/storage`, `/funnel`, `/agents`, `/approvals` |
 
@@ -215,6 +228,8 @@ in place of the database.
 | <kbd>Enter</kbd> | Open the selected request |
 | <kbd>X</kbd> | Choose a request to compare |
 | <kbd>P</kbd> | Pause or resume the list |
+| <kbd>Ctrl</kbd> <kbd>Enter</kbd> | Run the open test |
+| <kbd>Ctrl</kbd> <kbd>S</kbd> | Save the open test |
 | <kbd>?</kbd> | Show this list |
 | <kbd>Esc</kbd> | Close |
 

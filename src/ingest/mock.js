@@ -10,6 +10,7 @@ import { captureBase, createRecorder } from './capture.js';
 import { checkAccess, checkSchema } from './policy.js';
 import { passToReal } from './record.js';
 import { viewOf } from './shown.js';
+import { forcedFailure, forcedScenario } from './forced.js';
 
 const JSON_H = { 'Content-Type': 'application/json' };
 const MAX_DELAY = 60_000;
@@ -53,8 +54,12 @@ function atRandom(route) {
   let at = randomInt(Math.ceil(total * 1000)) / 1000;
   return route.scenarios.find((_s, i) => (at -= weights[i]) < 0) || route.scenarios.at(-1);
 }
-function pickScenario(store, ep, route, mctx, shown) {
+function pickScenario(ctx, ep, route, mctx, shown) {
+  const { store } = ctx;
   if (!route.scenarios.length) return { scenario: null };
+  const forced = forcedScenario(ctx, ep.id, route.id);
+  const chosen = forced && route.scenarios.find((s) => s.id === forced);
+  if (chosen) return { scenario: chosen };
   const hit = resolveScenarioRule(route.matchRules, mctx);
   const ruled = hit && route.scenarios.find((s) => s.id === hit.scenarioId);
   if (ruled) return { scenario: ruled, ruleId: hit.ruleId };
@@ -161,9 +166,10 @@ export async function handleMock(ctx, ep, rc, respond) {
   const state = store.getState(ep.id);
   const mctx = { ...view.rules, params, state };
   const shown = { ...view.templates, params, state };
-  if (store.takeFailure(ep.id)) return void refuse(500, { error: 'simulated failure' }, { record: { outcome: 'mock', signature, eventLabel: 'Simulated failure', routeId: route.id } });
+  const failing = forcedFailure(ctx, ep.id) || (store.takeFailure(ep.id) ? 500 : 0);
+  if (failing) return void refuse(failing, { error: 'simulated failure' }, { record: { outcome: 'mock', signature, eventLabel: 'Simulated failure', routeId: route.id } });
   mctx.render = (template) => render(template, responseContext(shown));
-  const { scenario, ruleId } = pickScenario(store, ep, route, mctx, shown);
+  const { scenario, ruleId } = pickScenario(ctx, ep, route, mctx, shown);
   if (!scenario) return void refuse(200, {}, { record: { outcome: 'mock', eventLabel: 'No scenario', routeId: route.id } });
 
   const { behavior } = scenario;

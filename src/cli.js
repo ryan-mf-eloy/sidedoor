@@ -14,6 +14,7 @@ Commands:
   export [file]    Write the endpoints as a configuration file
   import <file>    Create a mock from OpenAPI, Postman, HAR or curl
   send <provider> [event] --to <slug or address>   Send a provider event
+  test [name…]     Run tests: of the running app, or of a file with --file
   mcp              Connect an AI agent over stdin/stdout (started by the agent)
   mcp install --client <id>    Add Sidegate to an agent, for example claude-code
   mcp uninstall --client <id>  Remove it again
@@ -32,6 +33,21 @@ Options:
   --dry-run          Show the change without making it
   --prune            With apply: delete endpoints the file does not have
   --no-autostart     Do not start Sidegate from mcp
+
+Options of test:
+  --file <file>      Run the tests of this file in a Sidegate of their own
+  --suite <name>     Only this suite (may be repeated)
+  --tag <name>       Only tests with this tag (may be repeated)
+  --env <name>       Environment to use
+  --var <name=value> Set a variable (may be repeated)
+  --start <command>  Start your app before the tests and stop it afterwards
+  --wait-for <url>   Begin when this address answers
+  --wait-seconds <n> How long to wait for it (60)
+  --reporter <name>  pretty, junit, json or html
+  --out <file>       Write the report to a file
+  --bail             Stop after the first test that fails
+  --verbose          Show the steps of tests that passed too
+
   -v, --version      Show the version
   -h, --help         Show this help
 `;
@@ -76,10 +92,16 @@ export async function main(argv) {
       args: argv, allowPositionals: true,
       options: {
         port: { type: 'string' }, 'ingest-port': { type: 'string' }, db: { type: 'string' }, open: { type: 'boolean' },
-        reset: { type: 'boolean' }, client: { type: 'string' }, config: { type: 'string' }, prune: { type: 'boolean' }, to: { type: 'string' }, name: { type: 'string' }, 'dry-run': { type: 'boolean' }, 'no-autostart': { type: 'boolean' }, version: { type: 'boolean', short: 'v' }, help: { type: 'boolean', short: 'h' },
+        reset: { type: 'boolean' }, client: { type: 'string' }, config: { type: 'string' }, prune: { type: 'boolean' }, to: { type: 'string' }, name: { type: 'string' },
+        file: { type: 'string' }, suite: { type: 'string', multiple: true }, tag: { type: 'string', multiple: true }, env: { type: 'string' }, var: { type: 'string', multiple: true }, start: { type: 'string' }, 'wait-for': { type: 'string' }, 'wait-seconds': { type: 'string' }, reporter: { type: 'string' }, out: { type: 'string' }, bail: { type: 'boolean' }, verbose: { type: 'boolean' },
+        'dry-run': { type: 'boolean' }, 'no-autostart': { type: 'boolean' }, version: { type: 'boolean', short: 'v' }, help: { type: 'boolean', short: 'h' },
       },
     });
-  } catch (error) { fail(`${error.message}\n\n${HELP}`); }
+  } catch (error) {
+    // For tests, 1 means that one failed.
+    if (argv[0] === 'test') { process.stderr.write(`${error.message}\nSee: sidegate --help\n`); process.exit(2); }
+    fail(`${error.message}\n\n${HELP}`);
+  }
   const { values, positionals } = parsed;
   if (values.version) return print(version());
   if (values.help) return print(HELP);
@@ -105,6 +127,7 @@ export async function main(argv) {
     return print(file || 'An in-memory database cannot be backed up');
   }
   if (['apply', 'export', 'import', 'send'].includes(command)) { const { run } = await import('./commands.js'); return run(command, positionals.slice(1), values, { print, fail }); }
+  if (command === 'test') { const { testCommand } = await import('./tests/cli.js'); return testCommand(positionals.slice(1), values, { print, fail }); }
   if (command === 'mcp') { const { mcpCommand } = await import('./mcp/cli.js'); return mcpCommand(positionals[1], values, { print, fail }); }
   fail(`Unknown command: ${command}\n\n${HELP}`);
 }

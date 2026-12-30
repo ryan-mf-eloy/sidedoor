@@ -8,6 +8,7 @@ import { parseDocument, ImportError } from './importers.js';
 import { defaultAuth, defaultHmac, defaultRate, defaultForwardOptions } from '../store.js';
 import { defaultRealtimeConfig } from './realtime.js';
 import { defaultScenarioEvent } from './eventConfig.js';
+import { exportTests, planTestChanges } from '../tests/config.js';
 
 export const FORMAT = 1;
 const SECRETS = { auth: ['token', 'pass'], signature: ['secret', 'previousSecret'] };
@@ -73,7 +74,8 @@ export function exportConfig(store, workspaceId, only = null) {
     }
     return compact(out);
   });
-  return { sidegate: FORMAT, endpoints: escapeReferences(endpoints) };
+  const { environments, tests } = only ? {} : exportTests(store, workspaceId, (...names) => variableFor(...names).replace(/_{2,}/g, '_').replace(/_\}$/, '}'));
+  return { sidegate: FORMAT, endpoints: escapeReferences(endpoints), ...(environments ? { environments: escapeReferences(environments) } : {}), ...(tests ? { tests: escapeReferences(tests) } : {}) };
 }
 
 // "${NAME}" in a body is text, not a reference: it is written as "$${NAME}".
@@ -91,7 +93,11 @@ export function readConfig(text) {
   const format = doc && (doc.sidegate ?? doc.sidedoor);   // files written under the old name
   if (format == null) throw new ImportError('Not a Sidegate file: it must start with "sidegate: 1"');
   if (format !== FORMAT) throw new ImportError(`This file uses format ${format}; this version reads format ${FORMAT}`);
-  if (!Array.isArray(doc.endpoints)) throw new ImportError('"endpoints" must be a list');
+  for (const key of ['endpoints', 'environments', 'tests']) if (doc[key] != null && !Array.isArray(doc[key])) throw new ImportError(`"${key}" must be a list`);
+  if (!doc.endpoints && !doc.environments && !doc.tests) throw new ImportError('The file has no "endpoints" and no "tests"');
+  // Tests alone may be kept in a file of their own.
+  doc.hasEndpoints = !!doc.endpoints;
+  doc.endpoints ||= [];
   const seen = new Set();
   for (const [i, ep] of doc.endpoints.entries()) {
     if (!ep || typeof ep !== 'object') throw new ImportError(`endpoints[${i}] is not an object`);
@@ -113,14 +119,15 @@ export function clearUnset(value) {
   if (Array.isArray(value)) return value.map(clearUnset);
   return value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).map(([k, v]) => [k, clearUnset(v)])) : value;
 }
-export function fillVariables(value, env, missing) {
+// gap(name): what stands for a missing one, also in the middle of a text.
+export function fillVariables(value, env, missing, gap = null) {
   if (typeof value === 'string') {
     const only = /^\$\{([A-Z0-9_]+)\}$/.exec(value);
-    if (only && env[only[1]] === undefined) { missing.add(only[1]); return UNSET; }
-    return value.replace(/\$\$(?=\{[A-Z0-9_]+\})|\$\{([A-Z0-9_]+)\}/g, (whole, name) => { if (name === undefined) return '$'; if (env[name] === undefined) { missing.add(name); return ''; } return env[name]; });
+    if (only && env[only[1]] === undefined) { missing.add(only[1]); return gap ? gap(only[1]) : UNSET; }
+    return value.replace(/\$\$(?=\{[A-Z0-9_]+\})|\$\{([A-Z0-9_]+)\}/g, (whole, name) => { if (name === undefined) return '$'; if (env[name] === undefined) { missing.add(name); return gap ? gap(name) : ''; } return env[name]; });
   }
-  if (Array.isArray(value)) return value.map((v) => fillVariables(v, env, missing));
-  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, fillVariables(v, env, missing)]));
+  if (Array.isArray(value)) return value.map((v) => fillVariables(v, env, missing, gap));
+  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, fillVariables(v, env, missing, gap)]));
   return value;
 }
 
@@ -146,10 +153,17 @@ export function diffConfig(store, workspaceId, doc, { prune = false, env = {} } 
     }
     current.delete(ep.slug);
   }
+  if (prune && doc.hasEndpoints !== false) out.remove = [...current.values()].map((ep) => ({ slug: ep.slug, name: ep.name }));
+  const tests = testChanges(store, workspaceId, doc, { prune, env, missing });
+  for (const key of ['create', 'update', 'unchanged', 'remove']) out[key].push(...tests[key].map(({ apply: _apply, ...item }) => item));
+  out.problems = tests.problems;
   out.missingVariables = [...missing];
-  if (prune) out.remove = [...current.values()].map((ep) => ({ slug: ep.slug, name: ep.name }));
   return out;
 }
+// Marks that JSON leaves as they are, with the name of what is missing.
+const GAP = /\ue000\w+\ue000/;
+const clearGaps = (value) => (typeof value === 'string' ? value.replace(new RegExp(GAP, 'g'), '') : Array.isArray(value) ? value.map(clearGaps) : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).map(([k, v]) => [k, clearGaps(v)])) : value);
+export const testChanges = (store, workspaceId, doc, { prune = false, env = {}, missing = new Set() } = {}) => planTestChanges(store, workspaceId, doc, { fill: (value) => fillVariables(value, env, missing, (name) => `\ue000${name}\ue000`), gap: GAP, clear: clearGaps }, { prune });
 const fingerprint = (value) => createHash('sha256').update(JSON.stringify(sortKeys(value))).digest('hex');
 export function markApplied(store, workspaceId, entries) {
   const current = new Map(exportConfig(store, workspaceId).endpoints.map((ep) => [ep.slug, ep]));

@@ -56,7 +56,10 @@ You can also do all of this in the app: **AI agents → Connect an agent**.
 > Test my handler at `http://localhost:3000/webhooks/stripe` with repeated and forged
 > events.
 
-There are 38 tools, and ready-made prompts for the most common of these tasks.
+> Write end-to-end tests for the checkout, run them, and tell me whether the tests or the
+> app are wrong.
+
+There are 45 tools, and ready-made prompts for the most common of these tasks.
 
 ### ChatGPT and claude.ai on the web
 
@@ -67,7 +70,7 @@ Sidegate never serves MCP on its public port.
 
 ## Permissions
 
-When you connect an agent on screen it starts as *Read only*; one that asks for access
+When you connect an agent on screen you choose what it may do; one that asks for access
 by itself suggests *Build*, and you choose before accepting. Access lasts 30 days unless
 you change that.
 
@@ -76,7 +79,9 @@ you change that.
 | Read only | yes | asks | no | no | no | no | no | no |
 | Build | yes | yes | yes | yes | asks | asks | asks | no |
 | Full | yes | yes | yes | yes | yes | yes | yes | asks |
-| Always ask | yes | yes | asks | asks | asks | asks | asks | asks |
+| Ask before changes | yes | yes | asks | asks | asks | asks | asks | asks |
+
+![An agent asks to forward a webhook to another address](screenshots/approval.webp)
 
 You can change each permission and limit an agent to some workspaces. Whatever
 the preset:
@@ -91,6 +96,12 @@ the preset:
 - Webhooks are written by strangers and may contain text meant to steer an agent.
   They are marked as untrusted, and an agent that has read some asks again before
   sending data out, touching secrets or deleting.
+- Running [tests](tests.md) counts as *Test* while they stay on this computer. One that goes
+  elsewhere counts as *Send elsewhere*, and one that uses a stored secret as *Secrets*.
+  Saving such a test asks the same, and only you can put a test on a schedule.
+- What was agreed when a test or an environment was saved is also its limit later, whoever
+  runs it. Changing an environment of yours, or choosing another one for your tests, always
+  asks, with the new values shown.
 - Secrets are masked, including copies of them inside bodies. An agent can have a
   secret generated, but not see it. A secret you never configured, and that has
   no recognisable name, cannot be detected.

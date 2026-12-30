@@ -23,7 +23,7 @@ function translate(error) {
 }
 
 // actor: { kind: 'ui' | 'api' | 'agent', id?, name?, client? }
-export async function callRoute(ctx, method, path, { query = {}, body = {}, actor = { kind: 'api' }, req, res } = {}) {
+export async function callRoute(ctx, method, path, { query = {}, body = {}, actor = { kind: 'api' }, limits, req, res } = {}) {
   const { handler, params, spec } = matchRoute(ctx.router, method, path);
   if (spec.body) {
     const checked = validate(spec.body, body == null ? {} : body);
@@ -32,7 +32,7 @@ export async function callRoute(ctx, method, path, { query = {}, body = {}, acto
   }
   const owner = spec.owner ? ownerOf(ctx.store, spec.owner, params.id) : { endpointId: null, workspaceId: null };
   let result;
-  try { result = await handler({ ctx, params, query, body, req, res, actor }); }
+  try { result = await handler({ ctx, params, query, body, req, res, actor, limits }); }
   catch (error) { throw translate(error); }
   if (spec.entity) {
     const id = params.id && spec.action !== 'created' ? params.id : result && result.id || null;

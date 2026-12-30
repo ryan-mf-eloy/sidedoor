@@ -12,6 +12,7 @@ import { dataDir, loadConfig, localBase } from './config.js';
 import { openDb } from './db.js';
 import { acquireLock } from './lib/instanceLock.js';
 import { startRetention } from './retention.js';
+import { Tests } from './tests/service.js';
 import { Store } from './store.js';
 import { Events } from './events.js';
 import { EventDispatcher } from './event-dispatcher.js';
@@ -118,13 +119,14 @@ export function createApp(overrides = {}) {
   const store = new Store(db);
   const events = new Events();
   const rateLimiter = new RateLimiter();
-  const ctx = { config, db, store, events, rateLimiter, instanceId: randomUUID(), tags: new Map() };
+  const ctx = { config, db, store, events, rateLimiter, instanceId: randomUUID(), tags: new Map(), forced: new Map() };
   // Same interface as the Tailscale class, plus other tunnels.
   ctx.tailscale = new Exposure({ store, config, events, tailscale: overrides.tailscale || new Tailscale({ store, config, events }), binaries: overrides.tunnelBinaries });
   ctx.tailscale.ingest = () => ctx.ingestPort;
   ctx.dispatcher = overrides.dispatcher || new EventDispatcher({ store, events, ctx, fetchImpl: overrides.eventFetch || globalThis.fetch });
   ctx.realtime = overrides.realtime || new RealtimeHub(ctx);
 
+  ctx.tests = new Tests(ctx);
   ctx.agents = new Agents({ db, events });
   ctx.mcp = new McpEndpoint(ctx);
   const apiRouter = createApiRouter();
@@ -172,6 +174,7 @@ export function createApp(overrides = {}) {
     stopRetention = startRetention(store);
     if (overrides.announce) writeRuntime(ctx);
     if (ctx.dispatcher && ctx.dispatcher.start) ctx.dispatcher.start();
+    ctx.tests.start();
     return app;
   }
 
@@ -187,6 +190,7 @@ export function createApp(overrides = {}) {
     if (pollTimer) clearInterval(pollTimer);
     stopRetention();
     if (overrides.announce) forgetRuntime(ctx);
+    await ctx.tests.close();
     await ctx.mcp.close();
     await ctx.tailscale.close();
     // Starts first: closing Socket.IO also waits for every open connection.
@@ -220,8 +224,10 @@ export async function boot(overrides) {
   app.startFunnelPoll();
   const { adminHost, adminPort } = app.config;
   const shownHost = adminHost === '0.0.0.0' ? 'localhost' : adminHost;
+  const tunnel = app.store.getFunnel();
+  const reached = tunnel.active && tunnel.base_url ? `, and ${tunnel.base_url}` : ['0.0.0.0', '::'].includes(app.config.ingestHost) ? '  (this computer and your network)' : '  (this computer only)';
   // eslint-disable-next-line no-console
-  console.log(`\n  Sidegate\n  ▸ Admin UI   http://${shownHost}:${adminPort}\n  ▸ Ingest     ${localBase(app.config)}  (funnel-exposed)\n  ▸ Database   ${app.config.dbPath}\n${app.tokenFile ? `  ▸ Sign-in    token stored in ${app.tokenFile}\n` : ''}`);
+  console.log(`\n  Sidegate\n  ▸ Interface  http://${shownHost}:${adminPort}\n  ▸ Webhooks and mocks  ${localBase(app.config)}${reached}\n  ▸ Database   ${app.config.dbPath}\n${app.tokenFile ? `  ▸ Sign-in    token stored in ${app.tokenFile}\n` : ''}`);
   let stopping = false;
   const shutdown = async (code) => {
     if (stopping) process.exit(code || 130); // second signal: leave now

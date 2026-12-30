@@ -46,6 +46,8 @@ export class Agents {
       callsToday: this.db.prepare('SELECT COUNT(*) AS n FROM agent_audit WHERE agent_id=? AND at>=?').get(row.id, since.getTime()).n,
     };
   }
+  // Is there anyone but the person who may change things here?
+  any() { return !!this.db.prepare("SELECT 1 FROM agents WHERE status='active' LIMIT 1").get(); }
   list() { return this.db.prepare("SELECT * FROM agents WHERE status<>'revoked' ORDER BY created_at DESC").all().map((r) => this.hydrate(r)); }
   get(agentId) { return this.hydrate(this.db.prepare('SELECT * FROM agents WHERE id=?').get(agentId)); }
 
@@ -65,8 +67,12 @@ export class Agents {
     const now = Date.now();
     this.db.prepare("DELETE FROM agents WHERE status='pending' AND expires_at<?").run(now);
     if (this.db.prepare("SELECT COUNT(*) AS n FROM agents WHERE status='pending'").get().n >= 5) return null;
-    return this.create({ name, client, preset: 'build', pending: true });
+    // Prepared on screen a moment ago, but installed without its token: what was
+    // decided there is suggested here, and the person still has to accept.
+    const ready = client && client !== 'generic' ? this.waiting(client) : null;
+    return this.create({ name, client, preset: ready ? ready.preset : 'build', ...(ready ? { scopes: safeParse(ready.scopes, {}), workspaces: ready.workspaces ? safeParse(ready.workspaces, null) : null } : {}), pending: true });
   }
+  waiting(client, besides = '') { return this.db.prepare("SELECT * FROM agents WHERE status='active' AND client=? AND id<>? AND last_used_at IS NULL ORDER BY created_at DESC LIMIT 1").get(client, besides) || null; }
   update(agentId, patch) {
     const row = this.db.prepare('SELECT * FROM agents WHERE id=?').get(agentId);
     if (!row || row.status === 'revoked') return null;
@@ -80,6 +86,8 @@ export class Agents {
       approve ? 'active' : row.status, approve ? null : row.pairing_code,
       days === undefined ? row.expires_at : days ? Date.now() + days * DAY : null, patch.clearPayloadFlag ? 0 : row.read_payload, agentId,
     );
+    // It is the one that was prepared, so that one is not needed any more.
+    if (approve && row.client !== 'generic') { const ready = this.waiting(row.client, agentId); if (ready && ready.created_at <= row.created_at) this.revoke(ready.id); }
     this.announce('agent', 'updated', agentId);
     return this.get(agentId);
   }

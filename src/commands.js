@@ -52,7 +52,7 @@ export async function run(command, args, values, { print, fail }) {
       const text = read(first || fail('Say which file: sidegate import <file>'), fail);
       if (values['dry-run']) { const plan = await appRequest(base, 'POST', '/import/preview', { text }); return plan.routes.forEach((r) => print(`${r.methods.join('|').padEnd(7)} ${r.path}`)); }
       const made = await appRequest(base, 'POST', '/import', { text, ...(values.name ? { name: values.name } : {}) });
-      print(`${made.name}: ${made.imported} routes at ${made.urls.local}`);
+      print(`${made.name}: ${made.imported} route${made.imported === 1 ? '' : 's'} at ${made.urls.local}`);
       return made.skipped.forEach((s) => print(`! skipped ${s.route}: ${s.reason}`));
     }
     if (command === 'send') {

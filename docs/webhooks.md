@@ -19,7 +19,11 @@ arrived, and can pass it on to your app.
 
 ## Receive the first request
 
-1. Open **Webhooks → New webhook**, type a name and create it.
+1. Open **Webhooks → New webhook**, type a name and create it. What will happen to a call
+   is shown beside the form while you fill it in.
+
+   ![Creating a webhook, with what will happen to a call beside the form](screenshots/new-webhook.webp)
+
 2. Send something to its address:
 
    ```bash
@@ -30,6 +34,10 @@ arrived, and can pass it on to your app.
 
 3. The request appears in **Traffic** at once.
 
+**Overview** shows the way of a call through the webhook. Each part leads to where it is changed.
+
+![The way of a call through a webhook, in six parts](screenshots/overview.webp)
+
 A request is stored before it is answered. If it cannot be stored, the sender gets
 `503`, so that a real provider tries again. Addresses that do not exist answer `404`.
 To be reached by a provider on the internet, see [Public access](public-access.md).
@@ -37,7 +45,8 @@ To be reached by a provider on the internet, see [Public access](public-access.m
 ## Check signatures
 
 Turn on **Verify signatures**, choose the provider and paste its signing secret.
-Requests with a wrong or missing signature get `401` and stay in the list, marked.
+Requests with a wrong or missing signature get `401` and stay in the list, marked. The
+secret can be added later; until then every request is refused, and the webhook says so.
 
 | Provider | Header | Algorithm |
 | --- | --- | --- |
@@ -70,6 +79,8 @@ minute or hour, by address, by header or in total. An empty credential never mat
 Set **Forward to**, for example `http://localhost:3000/webhooks/stripe`. Your app gets
 the same method, headers, bytes, path and query, and its answer goes back to the
 sender. If it is not running, the sender gets `502` and Sidegate says what to do.
+
+![Forwarding to an app, with a rule that answers directly](screenshots/forwarding.webp)
 
 ## Decide per request
 
@@ -111,12 +122,15 @@ and Slack (`url_verification`).
 
 **Replay** sends a stored request again to your app or another address, after
 changing the body or headers if you like. Credentials do not go to a new address
-unless you say so. Choose *Sign again* when the signature has a time limit: the old one
-would have expired.
+unless you say so. *Sign again* is on when the secret is known, because the old signature
+may have expired. What you send again or try out from here is marked in the list.
+
+![Sending a request again with another body and a new signature](screenshots/replay.webp)
 
 ## Compare
 
-Select two requests, with the checkbox or <kbd>X</kbd>, and choose **Compare**.
+Select two requests, with the checkbox or <kbd>X</kbd>, and choose **Compare**. The older
+one comes first, and you can compare the body, the headers, the query or the answers.
 
 ![Two events side by side, with the differences marked](screenshots/compare.webp)
 

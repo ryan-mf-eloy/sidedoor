@@ -1,58 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { codeStatus, formatCode, highlightCode, validateCode } from '../public/code-format.js';
-import { attachTemplateAssist, floatingPlacement, textareaCaretRect } from '../public/components/template-picker.js';
-import { templateSuggestions } from '../src/lib/templateCatalog.js';
-
-class FakeNode {
-  constructor(tagName, ownerDocument, text = '') {
-    this.tagName = tagName;
-    this.ownerDocument = ownerDocument;
-    this.nodeType = tagName === '#text' ? 3 : 1;
-    this.data = text;
-    this.children = [];
-    this.attributes = {};
-    this.style = {};
-    this.listeners = new Map();
-    this._rect = { top: 0, bottom: 40, left: 0, width: 180 };
-  }
-
-  appendChild(child) { this.children.push(child); child.parentNode = this; return child; }
-  removeChild(child) { this.children.splice(this.children.indexOf(child), 1); child.parentNode = null; }
-  remove() { if (this.parentNode) this.parentNode.removeChild(this); }
-  get firstChild() { return this.children[0] || null; }
-  get scrollHeight() { return Math.max(36, this.children.length * 42 + 10); }
-  setAttribute(name, value) { this.attributes[name] = String(value); }
-  getAttribute(name) { return this.attributes[name] || null; }
-  addEventListener(name, listener) { this.listeners.set(name, listener); }
-  emit(name) { const listener = this.listeners.get(name); if (listener) listener({ key: name === 'keydown' ? 'Escape' : undefined, stopPropagation() {} }); }
-  getBoundingClientRect() { return this._rect; }
-  set innerHTML(value) {
-    this._innerHTML = String(value);
-    if (this.tagName === 'template') this.content = { firstChild: new FakeNode('raw', this.ownerDocument) };
-  }
-  get innerHTML() { return this._innerHTML || ''; }
-  set textContent(value) { this.children = [new FakeNode('#text', this.ownerDocument, String(value))]; }
-  get textContent() { return this.nodeType === 3 ? this.data : this.children.map((child) => child.textContent).join(''); }
-}
-
-function fakeDocument() {
-  const listeners = new Map();
-  const document = {
-    documentElement: { clientWidth: 1200, clientHeight: 800 },
-    createElement(tagName) { return new FakeNode(tagName, document); },
-    createTextNode(text) { return new FakeNode('#text', document, String(text)); },
-    getElementById() { return null; },
-    defaultView: {
-      innerWidth: 1200,
-      innerHeight: 800,
-      addEventListener(name, listener) { listeners.set(name, listener); },
-      removeEventListener(name) { listeners.delete(name); },
-    },
-  };
-  document.body = new FakeNode('body', document);
-  return document;
-}
+import { placePopup } from '../public/core/popup.js';
 
 test('formats, validates and safely highlights JSON, XML and GraphQL', () => {
   const json = formatCode('{"b":2,"a":true}', 'json');
@@ -76,75 +25,20 @@ test('formats, validates and safely highlights JSON, XML and GraphQL', () => {
   assert.equal(codeStatus('{"ok":true}', 'json').text, 'Valid JSON');
 });
 
-test('chooses a viewport-safe direction for floating panels', () => {
-  const down = floatingPlacement({ top: 100, bottom: 140, left: 30, width: 240 }, { width: 1200, height: 800 }, 180);
-  assert.equal(down.direction, 'down');
-  assert.equal(down.top, 146);
-
-  const up = floatingPlacement({ top: 700, bottom: 740, left: 30, width: 240 }, { width: 1200, height: 800 }, 180);
-  assert.equal(up.direction, 'up');
-  assert.equal(up.top, 514);
-  assert.ok(up.maxHeight >= 180);
-
-  const inline = floatingPlacement({ top: 150, bottom: 170, left: 300, width: 2 }, { width: 1200, height: 800 }, 220, { preferredWidth: 340, minWidth: 270 });
-  assert.equal(inline.width, 340);
-  assert.equal(inline.left, 300);
-  assert.equal(inline.top, 176);
-});
-
-test('template picker surfaces and prioritizes a custom dynamic value', () => {
-  const previousDocument = globalThis.document;
-  const document = fakeDocument();
-  globalThis.document = document;
-  try {
-    const control = document.createElement('textarea');
-    control.value = '{{request.headers.x-tenant-id';
-    control.selectionStart = control.value.length;
-    control.selectionEnd = control.value.length;
-    control._rect = { top: 180, bottom: 220, left: 30, width: 320 };
-    document.body.appendChild(control);
-    assert.deepEqual(textareaCaretRect(control), { left: 30, top: 180, width: 2, height: 40, right: 32, bottom: 220 });
-    attachTemplateAssist(control, templateSuggestions('event'));
-    control.emit('input');
-
-    const panel = document.body.children.find((node) => node.getAttribute('role') === 'listbox');
-    assert.ok(panel);
-    assert.equal(panel.getAttribute('data-sd-template-inline'), 'true');
-    assert.equal(panel.style.width, '340px');
-    assert.equal(panel.style.left, '30px');
-    assert.equal(panel.style.top, '226px');
-    assert.match(panel.textContent, /Complete your value/);
-    assert.match(panel.textContent, /\{\{request\.headers\.x-tenant-id\}\}/);
-    assert.match(panel.textContent, /Type after the final dot/);
-    assert.match(panel.textContent, /Enter to use it/);
-  } finally {
-    if (previousDocument === undefined) delete globalThis.document;
-    else globalThis.document = previousDocument;
-  }
-});
-
-test('template picker keeps one-line inputs anchored to the field', () => {
-  const previousDocument = globalThis.document;
-  const document = fakeDocument();
-  globalThis.document = document;
-  try {
-    const control = document.createElement('input');
-    control.value = '{{request.headers.x-tenant-id';
-    control.selectionStart = control.value.length;
-    control.selectionEnd = control.value.length;
-    control._rect = { top: 180, bottom: 220, left: 30, width: 320 };
-    document.body.appendChild(control);
-    attachTemplateAssist(control, templateSuggestions('event'));
-    control.emit('input');
-
-    const panel = document.body.children.find((node) => node.getAttribute('role') === 'listbox');
-    assert.ok(panel);
-    assert.equal(panel.getAttribute('data-sd-template-inline'), 'false');
-    assert.equal(panel.style.width, '320px');
-  } finally {
-    if (previousDocument === undefined) delete globalThis.document;
-    else globalThis.document = previousDocument;
-  }
+test('a popup stays on screen, and in its part of the page', () => {
+  const screen = { width: 1200, height: 800 };
+  const size = { width: 240, height: 180 };
+  const at = (left, top, options, box = size) => placePopup({ left, top, right: left + 40, bottom: top + 40 }, box, screen, options);
+  assert.deepEqual(at(30, 100), { direction: 'down', maxHeight: 320, top: 146, left: 30 });
+  assert.deepEqual(at(30, 700), { direction: 'up', maxHeight: 320, top: 514, left: 30 });
+  // Aligned with the other edge when it would leave the screen.
+  assert.equal(at(1150, 100).left, 950);
+  assert.equal(at(600, 100, { align: 'end' }).left, 400);
+  // A menu at the left edge of the content does not open over the navigation.
+  assert.equal(at(260, 100, { align: 'end', region: { left: 236, right: 1200 } }).left, 260);
+  // Too big for either side, it takes the larger one and scrolls.
+  assert.deepEqual(at(30, 500, { maxHeight: 900 }, { width: 240, height: 2000 }), { direction: 'up', maxHeight: 486, top: 8, left: 30 });
+  assert.equal(at(1190, 100, {}, { width: 1190, height: 100 }).left, 8);
 });
 
 test('formatting moves whitespace only and never rewrites tokens', () => {

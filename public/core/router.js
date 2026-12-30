@@ -13,6 +13,12 @@ const SCREENS = [
   ['agents', 'agents/:tab'],
   ['agent-item', 'agents/:tab/:item'],
   ['settings', 'settings'],
+  ['help', 'help'],
+  ['tests', 'tests'],
+  ['test-runs', 'test-runs'],
+  ['test-environments', 'test-environments'],
+  ['test', 'tests/:test/:part'],
+  ['test-run', 'test-runs/:run'],
 ].map(([name, pattern]) => ({ name, pattern, parts: pattern.split('/') }));
 
 const LEGACY = { inspector: 'traffic', mock: 'behavior', realtime: 'traffic', settings: 'settings', request: 'traffic' };
@@ -30,7 +36,7 @@ export function parseHash(hash) {
     return { name: 'endpoint', params: { id: query.ep, tab: LEGACY[parts[0]] === 'settings' && query.tab === 'rules' ? 'behavior' : LEGACY[parts[0]] }, query: query.tab ? { section: query.tab } : {}, workspace };
   }
   if (parts[0] === 'agents' && parts.length === 1) parts.push('list');
-  if (parts[0] === 'endpoints' && parts.length === 2) parts.push('');
+  if ((parts[0] === 'endpoints' || parts[0] === 'tests') && parts.length === 2) parts.push('');
   // The most specific pattern first: "requests/<id>" is not a tab.
   for (const screen of [...SCREENS].sort((a, b) => b.parts.length - a.parts.length)) {
     if (screen.parts.length !== parts.length) continue;

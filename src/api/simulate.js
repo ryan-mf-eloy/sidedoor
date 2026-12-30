@@ -7,7 +7,7 @@ const DEADLINE_MS = 55_000;
 const MAX_SENDS = 1000;
 const sleep = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
 
-export async function simulateDeliveries(ctx, { copies = 1, duplicates = 0, shuffle = false, concurrency = 1, retries = 0, retryDelayMs = 500, badSignatures = 0, ...event }) {
+export async function simulateDeliveries(ctx, { copies = 1, duplicates = 0, shuffle = false, concurrency = 1, retries = 0, retryDelayMs = 500, badSignatures = 0, signal, keep = false, ...event }) {
   const until = Date.now() + DEADLINE_MS;
   const attempts = [];
   // Each event has its own content, the same in every copy, known beforehand so
@@ -22,6 +22,7 @@ export async function simulateDeliveries(ctx, { copies = 1, duplicates = 0, shuf
   const unsent = [];
   const deliver = async (item) => {
     for (let attempt = 1; attempt <= retries + 1; attempt++) {
+      if (signal && signal.aborted) return;
       if (Date.now() >= until) { if (attempt === 1) unsent.push(item); return; }
       const sent = await sendProviderEvent(ctx, { ...event, tamper: item.tamper, body: bodies[item.event], literal: true });
       const accepted = sent.ok && sent.status >= 200 && sent.status < 300;
@@ -39,6 +40,6 @@ export async function simulateDeliveries(ctx, { copies = 1, duplicates = 0, shuf
   return {
     events: copies, delivered: delivered.size, sends: attempts.length, retried: attempts.filter((a) => a.attempt > 1).length,
     badSignaturesAccepted: attempts.filter((a) => a.badSignature && a.status >= 200 && a.status < 300).length,
-    medianMs: times[Math.floor(times.length / 2)] ?? null, slowestMs: times.at(-1) ?? null, notSent: dropped + unsent.length, attempts: attempts.slice(0, 500),
+    ...(keep ? { sent: bodies.slice(1, 21) } : {}), medianMs: times[Math.floor(times.length / 2)] ?? null, slowestMs: times.at(-1) ?? null, notSent: dropped + unsent.length, attempts: attempts.slice(0, 500),
   };
 }

@@ -165,3 +165,45 @@ test('only the rows on screen are drawn, whatever the length of the list', () =>
   assert.deepEqual(visibleLines(layout([], { row: 36, header: 30 }), 0, 900), { shown: [], before: 0, after: 0 });
 });
 
+
+test('a test survives the editor: what is loaded and saved unchanged stays the same', async () => {
+  const { copyOf, findStep, moveStep, pathsOf, resultsById, rowsFromCsv, stepTitle, testDraft, testForApi, valueOf, variablesBefore, freshStep, STEP_TYPES } = await import('../public/core/test-drafts.js');
+  const { normalize } = await import('../src/tests/definition.js');
+  const { value: stored } = normalize({
+    name: 'All', suite: 'S', tags: ['a'], variables: { n: 1, text: '007', list: [1, { a: 2 }] }, data: [{ name: 'x', big: '12345678901234567890' }], timeout: '5s', retries: 1, every: '1h',
+    steps: [
+      { request: 'POST http://x.test/a', name: 'Send', body: { a: { b: 1 } }, headers: { X: '1' }, query: { q: 'v' }, auth: { type: 'bearer', token: '{{t}}' }, timeout: '5s', times: 3, concurrency: 2, checks: [{ status: 201 }, { 'body.id': { exists: true } }, { body: { matches: { a: 1 } } }, { 'body.z': '007' }], save: { id: 'body.id', code: { from: 'text', match: 'x(.)' } }, retry: { within: '2s', every: '100ms' }, continueOnFailure: true, delay: '10ms' },
+      { request: 'POST http://x.test/q', graphql: { query: '{ a }', variables: { v: 1 } } }, { event: 'stripe charge.refunded', to: 'events', secret: 's', duplicates: 2, sign: false }, { event: 'custom', to: 'events', body: { a: 1 } },
+      { expect: 'p', method: 'POST', where: { 'body.id': 1 }, exactly: 0, within: '1s', onlyNew: true }, { expect: 'p', atLeast: 2, atMost: 4 }, { expect: 'p' }, { mock: 'p', route: 'POST /c', respond: 'D' }, { mock: 'p', fail: 2 }, { mock: 'p', remember: { a: 1 } }, { mock: 'p', reset: true },
+      { wait: '3s' }, { set: { b: 2 } }, { check: { 'variable.b': 2 } }, { websocket: 'c', messages: [{ send: { a: 1 } }, { expect: 'hi', within: '1s' }] }, { test: 'Log in', values: { user: 'x' } }, { group: [{ wait: 1 }, { group: [{ wait: 2 }], times: 2 }], each: 'a, b', as: 'n', parallel: true, when: { 'variable.a': { not_empty: true } } },
+    ],
+    cleanup: [{ request: 'DELETE http://x.test/a' }],
+  });
+  const again = normalize(testForApi(testDraft(stored)));
+  assert.equal(again.problems, null);
+  // The same in the words of a file: defaults that are only written out do not count.
+  const { shortTest } = await import('../src/tests/definition.js');
+  assert.deepEqual(shortTest(again.value), shortTest(stored));
+  assert.deepEqual(testDraft(again.value), testDraft(stored));
+  for (const type of Object.keys(STEP_TYPES)) assert.ok(stepTitle(freshStep(type)), type);
+  assert.deepEqual(['201', '007', 'true', '1.50', '-3', '[1]', '{{a}}', '12345678901234567890', ''].map(valueOf), [201, '007', true, '1.50', -3, [1], '{{a}}', '12345678901234567890', '']);
+
+  const draft = testDraft(stored);
+  const [first] = draft.steps;
+  assert.ok(moveStep(draft, first.id, 1));
+  assert.equal(moveStep(draft, draft.steps[0].id, -1), false);
+  assert.equal(findStep(draft, first.id).path, 'steps.1');
+  const group = draft.steps.at(-1);
+  assert.notEqual(copyOf(group).steps[0].id, group.steps[0].id);
+  const names = variablesBefore(draft, group.steps[0].id, [{ name: 'key', secret: true }]).map((item) => item.name);
+  for (const name of ['sidegate', 'key', 'n', 'big', 'id', 'code', 'b', 'n', 'index']) assert.ok(names.includes(name), name);
+  assert.ok(!variablesBefore(draft, draft.steps[0].id).some((item) => item.name === 'code'), 'not known yet');
+
+  assert.deepEqual(rowsFromCsv('name,amount,note\n"a, b",10,"say ""hi"""\r\nc,007,\n'), [{ name: 'a, b', amount: 10, note: 'say "hi"' }, { name: 'c', amount: '007', note: '' }]);
+  assert.deepEqual(rowsFromCsv('a\tb c\n1\t2'), [{ a: 1, b_c: 2 }]);
+  assert.equal(rowsFromCsv('[{"a":1}]'), null);
+  assert.deepEqual(pathsOf('{"a":{"b":[{"c":1}]},"odd key":1}'), ['a', 'a.b', 'a.b[0]', 'a.b[0].c', '["odd key"]']);
+  const found = resultsById({ steps: [{ id: 'g', status: 'failed', children: [{ type: 'round', children: [{ id: 's', status: 'failed', message: 'first' }] }, { type: 'round', children: [{ id: 's', status: 'passed' }] }] }], cleanup: [] });
+  assert.equal(found.get('s').message, 'first');
+  assert.throws(() => testForApi({ ...draft, dataText: '{"a":1}' }), (error) => !!error.fields.data);
+});

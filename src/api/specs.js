@@ -6,6 +6,7 @@ import { AUTH_METHODS } from '../lib/auth.js';
 import { HMAC_ALGOS, HMAC_ENCODINGS, HMAC_PROVIDERS } from '../lib/hmac.js';
 import { RULE_FIELDS, RULE_OPS } from '../lib/match.js';
 import { LEVELS, PRESET_IDS } from '../mcp/policy.js';
+import { TEST_ROUTES } from './testSpecs.js';
 
 export const HTTP_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS', 'QUERY'];
 const PROTOCOLS = ['http', 'websocket', 'socketio', 'graphql'];
@@ -185,6 +186,7 @@ export const ROUTES = {
   'POST /scenarios/:id/event-runs/test': write('run', 'created', 'Send the callbacks of a scenario now', obj({ request: jsonObject(), response: jsonObject() }), { owner: 'scenario' }),
   'GET /endpoints/:id/event-runs': read('List callback runs', { owner: 'endpoint' }),
   'GET /event-runs/:id': read('One callback run with its attempts', { owner: 'run' }),
+  'POST /event-runs/:id/again': write('run', 'created', 'Send the callbacks of a run once more', none, { owner: 'run' }),
   'POST /event-runs/:id/cancel': write('run', 'updated', 'Cancel what is left of a run', none, { owner: 'run' }),
 
   'POST /endpoints/:id/match-rules': write('match-rule', 'created', 'Add a matching rule', obj(matchRuleFields, ['then']), { owner: 'endpoint' }),
@@ -211,6 +213,8 @@ export const ROUTES = {
   'GET /requests/:id/export': read('Download one request', { owner: 'request' }),
   'GET /endpoints/:id/requests/export': read('Download the history of an endpoint', { owner: 'endpoint' }),
   'GET /activity': read('Latest requests across endpoints'),
+
+  ...TEST_ROUTES,
 
   'GET /agents': read('Connected agents'),
   'GET /agents/options': read('Permission presets and supported clients'),

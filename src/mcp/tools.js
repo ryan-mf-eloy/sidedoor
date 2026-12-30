@@ -5,9 +5,11 @@ import { bool, int, list, nullable, obj, oneOf, str, text, toJsonSchema } from '
 import { HTTP_METHODS, authSchema, hmacSchema, rateSchema, matchRuleFields, routeFields, scenarioFields } from '../api/specs.js';
 import { ApiError } from '../api/router.js';
 import { RULE_FIELDS, RULE_OPS } from '../lib/match.js';
-import { isLoopbackHost, slugOf } from '../lib/target.js';
 import { waitForRequest } from '../lib/verify.js';
+import { slugOf } from '../lib/target.js';
 import { SENSITIVE, maskNamed } from './redact.js';
+import { crosses, destinationsOf, originOf, ownAddress, reaches, scenariosOf } from '../api/reach.js';
+import { forAgent, testTools } from './testTools.js';
 
 const id = (what) => str({ minLength: 1, maxLength: 80, description: `Id of the ${what}` });
 const endpointId = id('endpoint, from list_endpoints');
@@ -46,44 +48,6 @@ const requestView = (r, offset = 0) => ({
     response: { status: r.responseStatus, headers: maskNamed(r.responseHeaders), body: bodyPart(r.responseBody, offset) },
   },
 });
-const originOf = (url) => { try { return new URL(url).origin; } catch { return null; } };
-const isLocal = (url) => { try { return isLoopbackHost(new URL(url).hostname); } catch { return false; } };
-
-const scenariosOf = (ep) => [ep, ...(ep.routes || [])].flatMap((route) => route.scenarios || []);
-
-// Whether an address is our own traffic port, and which endpoint it leads to.
-// A template in the endpoint's place could lead anywhere, so it leads to none.
-function ownAddress(url, api) {
-  let parsed;
-  try { parsed = new URL(url.replace(/\{\{[^{}]*\}\}/g, '\u0001')); } catch { return null; }
-  if (!isLoopbackHost(parsed.hostname) || (Number(parsed.port) || 80) !== Number(api.ctx.ingestPort)) return null;
-  const slug = slugOf(parsed.pathname);
-  return { endpoint: /%01/.test(slug) ? null : api.ctx.store.getEndpointBySlug(slug) };
-}
-
-// Where a request to this endpoint may end up besides Sidegate itself, followed
-// through other endpoints of ours that pass it on.
-function destinationsOf(ep, api, seen = new Set()) {
-  if (seen.has(ep.id)) return [];
-  seen.add(ep.id);
-  const out = [];
-  const forward = ep.forwardTarget || ep.forward_target;
-  if (forward) out.push(forward);
-  if (ep.record && ep.record.mode !== 'off') out.push(ep.record.target);
-  for (const scenario of scenariosOf(ep)) for (const event of scenario.events || []) if (event.enabled) out.push(event.request.url);
-  return [...new Set(out.flatMap((url) => reaches(url, api, seen)))];
-}
-function reaches(url, api, seen) {
-  if (!isLocal(url)) return [originOf(url) || url.slice(0, 200)];
-  const own = ownAddress(url, api);
-  if (!own) return [];
-  if (!own.endpoint) return ['an unknown endpoint of Sidegate'];
-  if (!api.inside(own.endpoint.workspace_id)) return ['an endpoint in another workspace'];
-  return destinationsOf(api.ctx.store.getEndpoint(own.endpoint.id), api, seen);
-}
-// Places that are no address: another workspace or an unknown endpoint. A person
-// decides on these each time, whatever the agent may do otherwise.
-const crosses = (out) => out.some((place) => !/^https?:/.test(place));
 // What callbacks and forwards would send. Part of an approval, so that changing
 // it afterwards needs a new one.
 const outgoing = (ep) => [ep.forwardTarget, ep.config && ep.config.rules, ep.record, scenariosOf(ep).map((sc) => [sc.body, sc.behavior, sc.events])];
@@ -474,7 +438,7 @@ export const TOOLS = [
     name: 'export_config', scopes: ['read'], annotations: READ, title: 'Configuration as a file',
     description: 'All webhooks and mocks of a workspace as a document to keep in Git. Credentials appear as ${VARIABLES}. Applying a file is done by a person: sidegate apply sidegate.yaml.',
     routes: ['GET /config'], input: obj({ workspaceId: str() }),
-    run: ({ workspaceId }, api) => api.call('GET', '/config', { query: { workspace: api.workspace(workspaceId), format: 'json' } }),
+    async run({ workspaceId }, api) { const doc = await api.call('GET', '/config', { query: { workspace: api.workspace(workspaceId), format: 'json' } }); return doc.tests ? { ...doc, tests: doc.tests.map(forAgent) } : doc; },
   },
   {
     name: 'configure_async_events', scopes: ['build'], annotations: OUTSIDE, title: 'Callbacks of a mock',
@@ -594,12 +558,13 @@ export const TOOLS = [
   },
   {
     name: 'stop_activity', scopes: ['run'], annotations: WRITE, title: 'Cancel deliveries or disconnect',
-    description: 'Cancels what is left of a callback run, or closes a live realtime session.',
-    routes: ['POST /event-runs/:id/cancel', 'POST /realtime-sessions/:id/disconnect'], input: obj({ runId: str(), sessionId: str() }),
-    async run({ runId, sessionId }, api) {
+    description: 'Cancels what is left of a callback run, closes a live realtime session, or stops a run of tests.',
+    routes: ['POST /event-runs/:id/cancel', 'POST /realtime-sessions/:id/disconnect', 'POST /test-runs/:id/cancel'], input: obj({ runId: str(), sessionId: str(), testRunId: str() }),
+    async run({ runId, sessionId, testRunId }, api) {
+      if (testRunId) return { status: (await api.call('POST', `/test-runs/${testRunId}/cancel`)).status };
       if (runId) return { status: (await api.call('POST', `/event-runs/${runId}/cancel`)).status };
       if (sessionId) return { state: (await api.call('POST', `/realtime-sessions/${sessionId}/disconnect`)).state };
-      throw new ApiError(400, 'Give a runId or a sessionId');
+      throw new ApiError(400, 'Give a runId, a sessionId or a testRunId');
     },
   },
   {
@@ -619,6 +584,8 @@ export const TOOLS = [
       return { ...result, untrusted: { headers: maskNamed(headers), body: bodyPart(answer) } };
     },
   },
+
+  ...testTools,
 
   // ---- remove ----
   {

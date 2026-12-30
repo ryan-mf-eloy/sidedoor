@@ -1,6 +1,7 @@
 // Shared state and the pieces every feature uses to change it.
 import * as api from './api.js';
 import { t } from './i18n.js';
+import { closePopup } from './popup.js';
 
 export const state = {
   ready: false, signIn: null, bootError: null, connection: 'connecting',
@@ -12,7 +13,8 @@ export const state = {
   feed: emptyFeed(), request: null, requestTab: 'body', compare: null, selection: [], replay: null,
   runs: [], run: null, sessions: [], session: null, scripts: [], fixtures: [], schema: null,
   access: null, agents: null, agentOptions: null, approvals: [], audit: [], storage: null, wizard: null,
-  forms: {}, hidden: new Set(), dialogs: [], toasts: [], menu: null, copied: null, busy: {}, conflict: null, captureError: null, savedFilters: null, packs: null,
+  forms: {}, hidden: new Set(), dialogs: [], toasts: [], copied: null, busy: {}, conflict: null, captureError: null, savedFilters: null, packs: null,
+  tests: null, testSearch: '', testFilter: 'all', test: null, testView: null, testRuns: null, testRun: null, testResult: null,
 };
 
 export function emptyFeed() {
@@ -40,7 +42,8 @@ export function set(patch) { Object.assign(state, patch); update(); }
 let nextId = 1;
 export function toast(text, { kind = 'info', action = null, ms = 5000 } = {}) {
   const item = { id: nextId++, text, kind, action };
-  state.toasts = [...state.toasts.slice(-3), item];
+  // The same words again replace the ones that are still there.
+  state.toasts = [...state.toasts.filter((other) => other.text !== text || other.action).slice(-3), item];
   item.timer = setTimeout(() => dismissToast(item.id), kind === 'error' ? 12_000 : ms);
   update();
   return item.id;
@@ -72,7 +75,7 @@ export async function mutate(work, { done = null, busy = null, quiet = false } =
 
 // ---------------- dialogs ----------------
 // A dialog is { render(close), dirty?() }. They stack.
-export function openDialog(dialog) { state.dialogs = [...state.dialogs, { id: nextId++, ...dialog }]; state.menu = null; updateNow(); }
+export function openDialog(dialog) { state.dialogs = [...state.dialogs, { id: nextId++, ...dialog }]; closePopup(); updateNow(); }
 export function closeDialog(id) { state.dialogs = state.dialogs.filter((item) => item.id !== id); update(); }
 
 // ---------------- forms ----------------
@@ -94,7 +97,7 @@ export function form(key, source) {
 }
 export function isDirty(entry) { return !!entry && plain(entry.value) !== entry.base; }
 export function edit(entry, change) { change(entry.value); entry.errors = {}; entry.failed = null; update(); }
-export function discard(entry) { const source = entry.theirs || entry.base; Object.assign(entry, { value: JSON.parse(source), base: source, theirs: null, errors: {}, failed: null }); update(); }
+export function discard(entry) { const source = entry.theirs || entry.base; Object.assign(entry, { value: JSON.parse(source), base: source, theirs: null, errors: {}, failed: null }); if (entry.discarded) entry.discarded(); update(); }
 export function keepMine(entry) { entry.base = entry.theirs; entry.theirs = null; update(); }
 export function forgetForms(prefix) { for (const key of Object.keys(state.forms)) if (key.startsWith(prefix)) delete state.forms[key]; }
 export function anyDirty() { return Object.values(state.forms).some(isDirty); }

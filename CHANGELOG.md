@@ -6,8 +6,47 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-30
+
+### Added
+- [End-to-end tests](docs/tests.md). A test calls your API, sends signed events, waits for
+  what your app sends to a mock or webhook, steers mocks, talks over WebSocket, and checks
+  all of it. With saved values, environments with secrets, rows of data, loops, retries,
+  conditions, reused tests and a clean-up that always runs.
+- An editor that runs a test before it is saved and shows what happened to each step.
+  Click a value of an answer to check it or to use it later.
+- Tests from Postman, Insomnia, Hoppscotch, Bruno, OpenAPI, HAR, `.http` files and curl,
+  and from requests that were captured.
+- `sidegate test` for the command line and CI: it can start your app, wait for it, and
+  write JUnit, HTML or JSON. Tests and environments are part of `sidegate.yaml`.
+- Tests on a schedule, `test` and `runTests` in the library, and seven tools for agents.
+- Every endpoint shows what happens to a call, in order, and each part leads to where it is
+  changed. New endpoints show it while the form is filled in.
+- **How it works**: a page with what Sidegate does, the words used in it and the shortcuts.
+- A call to a mock says which response was used and why, and what became of its callbacks,
+  which can be sent again. Compare also shows the answers.
+- Sample data that shows a mock, a webhook and a test working together, and can be removed.
+- A README and guides with a picture of each feature.
+
 ### Changed
+- Screens with nothing in them yet say what they are for and what to do first. The menu keeps
+  its labels on laptops, public access is a list of steps, and the parts of a mock route are in
+  the order a call goes through them.
+- A result comes first and says what to do about it: a missing signing secret, an app that is
+  not running, unsaved changes, the step of a test that failed and why.
+- A callback to a webhook of Sidegate can be signed the way that webhook expects, with one
+  click. A request that failed and arrived when it was sent again says so.
+- Requests sent from Sidegate are marked in the list. Lists of a mock show the path.
+- Addresses may be written without `http://`.
+- Connecting an agent asks what it may do instead of starting with a choice.
+- Every selector is the program's own component instead of the browser's: lists,
+  suggestions while typing, tick boxes and number fields look and behave the same
+  everywhere, with keyboard and screen reader support.
 - The repository is now `ryan-mf-eloy/sidegate`. GitHub redirects the former address.
+
+### Fixed
+- Menus and lists open on top of everything and stay whole on screen. Some opened
+  under the navigation.
 
 ## [1.0.0] - 2026-12-30
 

@@ -99,10 +99,14 @@ export function eventForApi(draft) {
   const { headersText, ...request } = draft.request;
   return { ...draft, request: { ...request, headers: headersFromText(headersText, 'request.headers') } };
 }
-export function previewTemplate(value) {
+// real: the answer that is there already, { status, body }.
+export function previewTemplate(value, { response } = {}) {
+  const own = {};
+  const visit = (item, at) => { if (item && typeof item === 'object') for (const [key, inner] of Object.entries(item)) visit(inner, `${at}.${key}`); else own[at] = String(item); };
+  if (response) { own['response.status'] = String(response.status); own['response.body'] = response.body; try { visit(JSON.parse(response.body), 'response.body'); } catch { /* not JSON */ } }
   const samples = {
     'request.method': 'POST', 'request.path': '/orders/ord_1', 'request.subpath': '/orders/ord_1', 'request.query.ref': 'ref_1', 'request.headers.x-request-id': 'req_1',
-    'request.body.order.id': 'ord_1', 'request.body.id': 'ord_1', 'response.status': '202', 'response.body.id': 'res_1', 'response.body.state': 'accepted', randomUuid: '3f1c9a52-0000-4000-8000-000000000000',
+    'request.body.order.id': 'ord_1', 'request.body.id': 'ord_1', 'response.status': '202', 'response.body.id': 'res_1', 'response.body.state': 'accepted', randomUuid: '3f1c9a52-0000-4000-8000-000000000000', ...own,
   };
   return String(value || '').replace(/\{\{([^{}]+)\}\}/g, (_all, key) => (Object.hasOwn(samples, key.trim()) ? samples[key.trim()] : `<${key.trim()}>`));
 }

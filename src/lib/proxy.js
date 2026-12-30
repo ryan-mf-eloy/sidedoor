@@ -16,7 +16,7 @@ export function buildTargetUrl(target, { subpath = '', rawQuery = '' } = {}) {
   return url.toString();
 }
 
-export async function sendRequest({ target, method, rawHeaders = [], extraHeaders = {}, body, subpath, rawQuery, hop = 0, adminPort, timeoutMs = 10_000, maxResponseBytes = 5 * 1024 * 1024, dropCredentials = false }) {
+export async function sendRequest({ target, method, rawHeaders = [], extraHeaders = {}, body, subpath, rawQuery, hop = 0, adminPort, timeoutMs = 10_000, maxResponseBytes = 5 * 1024 * 1024, dropCredentials = false, signal }) {
   const started = Date.now();
   const failed = (reason) => ({ ok: false, status: 502, headers: {}, bytes: Buffer.alloc(0), text: '', error: reason, durationMs: Date.now() - started, target });
   const problem = targetProblem(target, { adminPort });
@@ -35,7 +35,7 @@ export async function sendRequest({ target, method, rawHeaders = [], extraHeader
   headers.set(HOP_HEADER, String(hop + 1));
   const sendsBody = method !== 'GET' && method !== 'HEAD' && body != null && body.length > 0;
   try {
-    const response = await fetch(url, { method, headers, body: sendsBody ? body : undefined, redirect: 'manual', signal: AbortSignal.timeout(timeoutMs) });
+    const response = await fetch(url, { method, headers, body: sendsBody ? body : undefined, redirect: 'manual', signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs) });
     const chunks = [];
     let size = 0;
     if (response.body) {
