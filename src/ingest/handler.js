@@ -5,7 +5,7 @@ import { multiMap, readableBody } from '../lib/body.js';
 import { isLoopbackHost } from '../lib/target.js';
 import { captureBase, eventLabelFor, requestSummary } from './capture.js';
 import { verifyAuth } from '../lib/auth.js';
-import { HOP_HEADER, MAX_HOPS, hopCount } from '../lib/target.js';
+import { HOP_HEADER, MAX_HOPS, TAG_HEADER, hopCount, slugOf } from '../lib/target.js';
 import { BodyBudget, readBody } from './body.js';
 import { handleWebhook } from './webhook.js';
 import { handleMock } from './mock.js';
@@ -37,6 +37,8 @@ export function createIngestHandler(ctx) {
       const own = new Set(Object.keys(h).map((name) => name.toLowerCase()));
       if (!own.has('access-control-allow-origin')) h['Access-Control-Allow-Origin'] = '*';
       if (!own.has('access-control-expose-headers')) h['Access-Control-Expose-Headers'] = 'Allow,Retry-After';
+      // Text beyond Latin-1 travels as UTF-8 bytes; Node refuses it otherwise.
+      for (const [name, value] of Object.entries(h)) if (typeof value === 'string' && /[^\x00-\xff]/.test(value)) h[name] = Buffer.from(value, 'utf8').toString('latin1');
       res.writeHead(status, h);
       res.end(body == null ? undefined : body);
     };
@@ -56,12 +58,19 @@ export function createIngestHandler(ctx) {
       });
     }
 
+    // Set by Sidedoor itself, to know which request came of a test it sent.
+    const tag = req.headers[TAG_HEADER];
+    if (tag && ctx.tags.has(tag)) {
+      delete req.headers[TAG_HEADER];
+      const at = req.rawHeaders.findIndex((name, i) => i % 2 === 0 && name.toLowerCase() === TAG_HEADER);
+      req.rawHeaders.splice(at, 2);
+    }
     const segments = url.pathname.split('/').filter(Boolean);
     if (segments.length === 0) {
       return respond(200, { 'Content-Type': 'application/json' }, JSON.stringify({ service: 'sidedoor-ingest', hint: 'POST to /<slug>' }));
     }
 
-    const slug = segments[0];
+    const slug = slugOf(url.pathname);
     const ep = ctx.store.getEndpointBySlug(slug);
     if (!ep) {
       return respond(404, { 'Content-Type': 'application/json' }, JSON.stringify({ error: 'no endpoint for /' + slug }));
@@ -92,6 +101,7 @@ export function createIngestHandler(ctx) {
     const funnel = ctx.store.getFunnel();
     const rc = {
       res,
+      tag: tag && ctx.tags.has(tag) ? tag : null,
       method: req.method,
       path: url.pathname,
       subpath: '/' + segments.slice(1).join('/'),

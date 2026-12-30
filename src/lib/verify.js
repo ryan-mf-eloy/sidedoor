@@ -23,16 +23,37 @@ export function mismatch(request, criteria = {}) {
   return out;
 }
 
+const closest = (list) => list.sort((a, b) => a.differences.length - b.differences.length || b.seq - a.seq).slice(0, 3);
+
+// All requests after a position, oldest first.
+export function* history(store, endpointId, after = 0) {
+  for (;;) {
+    const batch = store.listRequests({ endpointId, after, limit: 500 });
+    yield* batch;
+    if (batch.length < 500) return;
+    after = batch.at(-1).seq;
+  }
+}
+
 // count: { exactly } | { atLeast, atMost }; none given means at least one.
 export function verifyRequests(requests, criteria, count = {}) {
-  const matched = requests.filter((request) => matchesRequest(request, criteria));
+  // `requests` may be a long history read piece by piece, so only what is needed
+  // for the answer is kept.
+  const matched = [];
+  let near = [];
+  for (const request of requests) {
+    const differences = mismatch(request, criteria);
+    if (!differences.length) matched.push({ id: request.id });
+    else {
+      near.push({ id: request.id, seq: request.seq, differences });
+      if (near.length > 50) near = closest(near);
+    }
+  }
   const { exactly } = count;
   const atLeast = exactly ?? count.atLeast ?? (count.atMost == null ? 1 : 0);
   const atMost = exactly ?? count.atMost ?? Infinity;
   const passed = matched.length >= atLeast && matched.length <= atMost;
-  const nearest = passed ? [] : requests.filter((r) => !matched.includes(r))
-    .map((request) => ({ id: request.id, seq: request.seq, differences: mismatch(request, criteria) }))
-    .sort((a, b) => a.differences.length - b.differences.length || b.seq - a.seq).slice(0, 3);
+  const nearest = passed ? [] : closest(near);
   return { passed, matched: matched.length, expected: exactly != null ? `exactly ${exactly}` : atMost === Infinity ? `at least ${atLeast}` : `${atLeast} to ${atMost}`, requestIds: matched.slice(0, 50).map((r) => r.id), nearest };
 }
 
@@ -40,8 +61,7 @@ export function verifyRequests(requests, criteria, count = {}) {
 export function waitForRequest(ctx, { endpointId, criteria = {}, afterSeq, timeoutMs, signal }) {
   const look = (id) => { const request = ctx.store.getRequest(id); return request && request.outcome !== 'pending' && matchesRequest(request, criteria) ? request : null; };
   if (afterSeq != null) {
-    const earlier = ctx.store.listRequests({ endpointId, after: afterSeq, limit: 200 }).find((r) => r.outcome !== 'pending' && matchesRequest(r, criteria));
-    if (earlier) return Promise.resolve(earlier);
+    for (const r of history(ctx.store, endpointId, afterSeq)) if (r.outcome !== 'pending' && matchesRequest(r, criteria)) return Promise.resolve(r);
   }
   return new Promise((resolve) => {
     const finish = (value) => { clearTimeout(timer); stop(); if (signal) signal.removeEventListener('abort', cancel); resolve(value); };

@@ -1,6 +1,6 @@
 // How each MCP client is told about Sidedoor. Formats were checked against the
 // documentation of each client in December 2026; keep `checked` up to date.
-import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { homedir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
@@ -123,7 +123,7 @@ export function setEntry(text, path, entry) {
   const block = (value, level) => JSON.stringify(value, null, 2).replace(/\n/g, `\n${indent(level)}`);
   if (depth === path.length) return source.slice(0, node.from) + block(entry, depth) + source.slice(node.to);
   const added = `${JSON.stringify(path[depth])}: ${block(nest(path.slice(depth + 1), entry), depth + 1)}`;
-  if (!node.members.length) return `${source.slice(0, node.from)}{\n${indent(depth + 1)}${added}\n${indent(depth)}}${source.slice(node.to)}`;
+  if (!node.members.length) return `${source.slice(0, node.close).trimEnd()}\n${indent(depth + 1)}${added}\n${indent(depth)}${source.slice(node.close)}`;
   const last = node.members.at(-1).child.to;
   return `${source.slice(0, last)},\n${indent(depth + 1)}${added}${source.slice(last)}`;
 }
@@ -138,15 +138,20 @@ export function removeEntry(text, path) {
     const before = node.members[index - 1];
     const after = node.members[index + 1];
     const from = before ? before.child.to : member.keyFrom;
-    const to = before ? member.child.to : after ? after.keyFrom : member.child.to;
+    // Alone, its trailing comma goes too.
+    const alone = member.child.to + /^\s*,?/.exec(text.slice(member.child.to))[0].length;
+    const to = before ? member.child.to : after ? after.keyFrom : alone;
     return text.slice(0, from) + text.slice(to);
   }
   return text;
 }
 
-function writeSafely(file, content) {
-  mkdirSync(dirname(file), { recursive: true });
-  if (existsSync(file)) copyFileSync(file, `${file}.before-sidedoor`);
+// The backup is the file as it was before Sidedoor was first in it.
+function writeSafely(path, content, backup) {
+  mkdirSync(dirname(path), { recursive: true });
+  // Configuration kept elsewhere and linked here stays linked.
+  const file = existsSync(path) ? realpathSync(path) : path;
+  if (backup && existsSync(file)) copyFileSync(file, `${path}.before-sidedoor`);
   const temporary = `${file}.${process.pid}.tmp`;
   writeFileSync(temporary, content, { mode: 0o600 });
   renameSync(temporary, file);
@@ -176,10 +181,14 @@ export async function install(id, { dryRun = true, ctx, agentId } = {}) {
   // client's own configuration.
   if (ctx && agentId) { const rotated = ctx.agents.rotate(agentId); if (rotated) saveToken(id, rotated.token); }
   if (useCli) {
-    // Adding twice is an error for some clients, so replace.
-    if (client.remove) spawnSync(client.cli.binary, client.remove, { timeout: 30_000, shell: process.platform === 'win32', stdio: 'ignore' });
-    runCli(client, fullArgs(client));
-  } else if (result.after !== result.before) writeSafely(result.file, result.after);
+    // Adding twice is an error for some clients: only then, replace.
+    try { runCli(client, fullArgs(client)); }
+    catch (error) {
+      if (!client.remove) throw error;
+      try { runCli(client, client.remove); } catch { throw error; }
+      runCli(client, fullArgs(client));
+    }
+  } else if (result.after !== result.before) writeSafely(result.file, result.after, removeEntry(result.before.trim() ? result.before : '{}', client.at) === (result.before.trim() ? result.before : '{}'));
   return { ...result, applied: true };
 }
 
@@ -190,6 +199,6 @@ export async function uninstall(id) {
   if (!file || !existsSync(file)) return { client: id, applied: false };
   const before = readFileSync(file, 'utf8');
   const after = removeEntry(before, client.at);
-  if (after !== before) writeSafely(file, after);
+  if (after !== before) writeSafely(file, after, false);
   return { client: id, file, applied: after !== before };
 }

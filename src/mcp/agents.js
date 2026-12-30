@@ -70,6 +70,7 @@ export class Agents {
   update(agentId, patch) {
     const row = this.db.prepare('SELECT * FROM agents WHERE id=?').get(agentId);
     if (!row || row.status === 'revoked') return null;
+    if (patch.approve && row.status === 'pending' && row.expires_at < Date.now()) return null;
     const scopes = patch.preset || patch.scopes ? { ...(patch.preset ? scopesFor(patch.preset) : safeParse(row.scopes, {})), ...cleanScopes(patch.scopes) } : null;
     const approve = patch.approve && row.status === 'pending';
     const days = patch.expiresInDays !== undefined ? patch.expiresInDays : approve ? 30 : undefined;
@@ -108,7 +109,7 @@ export class Agents {
     this.announce('agent', 'updated', agent.id);
   }
   rememberDestination(agent, origin) {
-    if (!origin || agent.destinations.includes(origin)) return;
+    if (!origin || !/^https?:/.test(origin) || agent.destinations.includes(origin)) return;
     agent.destinations.push(origin);
     this.db.prepare('UPDATE agents SET destinations=? WHERE id=?').run(JSON.stringify(agent.destinations.slice(-50)), agent.id);
   }

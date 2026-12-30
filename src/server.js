@@ -110,7 +110,7 @@ export function createApp(overrides = {}) {
   const store = new Store(db);
   const events = new Events();
   const rateLimiter = new RateLimiter();
-  const ctx = { config, db, store, events, rateLimiter, instanceId: randomUUID() };
+  const ctx = { config, db, store, events, rateLimiter, instanceId: randomUUID(), tags: new Map() };
   // Same interface as the Tailscale class, plus other tunnels.
   ctx.tailscale = new Exposure({ store, config, events, tailscale: overrides.tailscale || new Tailscale({ store, config, events }), binaries: overrides.tunnelBinaries });
   ctx.tailscale.ingest = () => ctx.ingestPort;

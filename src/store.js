@@ -54,6 +54,10 @@ function hydrateSummary(r) {
   };
 }
 
+const MAX_STATE_KEYS = 2000;
+const MAX_STATE_BYTES = 1024 * 1024;
+const MAX_STATE_VALUE = 128 * 1024;
+
 export class Store {
   constructor(db) {
     this.db = db;
@@ -320,9 +324,19 @@ export class Store {
   getState(endpointId, scope = 'state') {
     return Object.fromEntries(this.db.prepare('SELECT key, value FROM mock_state WHERE endpoint_id=? AND scope=?').all(endpointId, scope).map((row) => [row.key, safeParse(row.value, null)]));
   }
+  // Returns false for a value that is too large to keep. A mock remembers a limited
+  // amount; the oldest values make room for new ones.
   setState(endpointId, key, value, scope = 'state') {
+    if (value !== undefined && scope === 'state') {
+      const size = Buffer.byteLength(JSON.stringify(value));
+      if (size > MAX_STATE_VALUE) return false;
+      const rows = this.db.prepare("SELECT key, LENGTH(CAST(value AS BLOB)) AS size FROM mock_state WHERE endpoint_id=? AND scope='state' AND key<>? ORDER BY updated_at DESC, rowid DESC").all(endpointId, key);
+      let total = size;
+      rows.forEach((row, i) => { total += row.size; if (total > MAX_STATE_BYTES || i + 1 >= MAX_STATE_KEYS) this.db.prepare("DELETE FROM mock_state WHERE endpoint_id=? AND scope='state' AND key=?").run(endpointId, row.key); });
+    }
     if (value === undefined) this.db.prepare('DELETE FROM mock_state WHERE endpoint_id=? AND scope=? AND key=?').run(endpointId, scope, key);
     else this.db.prepare('INSERT INTO mock_state(endpoint_id,scope,key,value,updated_at) VALUES(?,?,?,?,?) ON CONFLICT(endpoint_id,scope,key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at').run(endpointId, scope, key, JSON.stringify(value), Date.now());
+    return true;
   }
   // Returns how often this position was reached before, and counts this time.
   nextStep(endpointId, key) {
@@ -808,6 +822,7 @@ export class Store {
     }
     return this.listMatchRules(cur.endpoint_id).find((r) => r.id === id);
   }
+  orderMatchRules(ids) { ids.forEach((id, position) => this.db.prepare('UPDATE match_rules SET position=? WHERE id=?').run(position, id)); }
   deleteMatchRule(id) { this.db.prepare('DELETE FROM match_rules WHERE id=?').run(id); }
 
   // ---- realtime sessions and transcript history ----
@@ -1129,7 +1144,7 @@ export class Store {
     return rows.reverse().map((r) => this.hydrateRequest(r));
   }
   // Newest first, without bodies. `before` and `after` are seq cursors.
-  pageRequests({ endpointId, search, method, outcome, status, before, after, limit = 50 } = {}) {
+  pageRequests({ endpointId, search, headers = true, method, outcome, status, before, after, limit = 50 } = {}) {
     const cond = ['endpoint_id=?'], args = [endpointId];
     if (method && method !== 'ALL') { cond.push('method=?'); args.push(method); }
     if (outcome) { cond.push('outcome=?'); args.push(outcome); }
@@ -1137,8 +1152,8 @@ export class Store {
     else if (status) { cond.push('status=?'); args.push(Number(status)); }
     if (search && String(search).trim()) {
       const like = `%${String(search).trim().replace(/[\\%_]/g, '\\$&')}%`;
-      cond.push("(event_label LIKE ? ESCAPE '\\' OR path LIKE ? ESCAPE '\\' OR note LIKE ? ESCAPE '\\' OR body LIKE ? ESCAPE '\\' OR headers LIKE ? ESCAPE '\\')");
-      args.push(like, like, like, like, like);
+      cond.push("(event_label LIKE ? ESCAPE '\\' OR path LIKE ? ESCAPE '\\' OR note LIKE ? ESCAPE '\\' OR body LIKE ? ESCAPE '\\' OR (? AND headers LIKE ? ESCAPE '\\'))");
+      args.push(like, like, like, like, headers === false || headers === '0' ? 0 : 1, like);
     }
     const total = this.db.prepare(`SELECT COUNT(*) AS n FROM requests WHERE ${cond.join(' AND ')}`).get(...args).n;
     if (before != null) { cond.push('seq<?'); args.push(Number(before)); }
@@ -1164,12 +1179,12 @@ export class Store {
   setAnnotation(id, text) { this.db.prepare('UPDATE requests SET annotation=? WHERE id=?').run(text || null, id); return this.getRequest(id); }
   // Everything that mentions a text, newest first. Bodies are searched in the
   // latest requests only, so that the answer stays quick on a large history.
-  searchAll({ q, workspaceId, limit = 30, depth = 20_000 }) {
+  searchAll({ q, workspaceId, limit = 30, depth = 20_000, headers: inHeaders = true }) {
     const like = `%${String(q).trim().replace(/[\\%_]/g, '\\$&')}%`;
     const endpoints = this.db.prepare(`SELECT DISTINCT e.id, e.name, e.slug, e.type, e.protocol, e.workspace_id AS workspaceId, e.path FROM endpoints e LEFT JOIN mock_routes r ON r.endpoint_id=e.id
       WHERE (? IS NULL OR e.workspace_id=?) AND (e.name LIKE ? ESCAPE '\\' OR e.slug LIKE ? ESCAPE '\\' OR e.path LIKE ? ESCAPE '\\' OR r.path LIKE ? ESCAPE '\\' OR r.name LIKE ? ESCAPE '\\') ORDER BY e.name LIMIT 20`).all(workspaceId || null, workspaceId || null, like, like, like, like, like).map((row) => ({ ...row }));
     const rows = this.db.prepare(`SELECT * FROM (SELECT r.id, r.seq, r.endpoint_id AS endpointId, e.name AS endpointName, r.method, r.path, r.status, r.outcome, r.event_label AS event, r.received_at AS receivedAt, r.annotation, r.body, r.headers FROM requests r JOIN endpoints e ON e.id=r.endpoint_id
-      WHERE (? IS NULL OR e.workspace_id=?) ORDER BY r.received_at DESC LIMIT ?) WHERE event LIKE ? ESCAPE '\\' OR path LIKE ? ESCAPE '\\' OR annotation LIKE ? ESCAPE '\\' OR body LIKE ? ESCAPE '\\' OR headers LIKE ? ESCAPE '\\' LIMIT ?`).all(workspaceId || null, workspaceId || null, depth, like, like, like, like, like, limit);
+      WHERE (? IS NULL OR e.workspace_id=?) ORDER BY r.received_at DESC LIMIT ?) WHERE event LIKE ? ESCAPE '\\' OR path LIKE ? ESCAPE '\\' OR annotation LIKE ? ESCAPE '\\' OR body LIKE ? ESCAPE '\\' OR (? AND headers LIKE ? ESCAPE '\\') LIMIT ?`).all(workspaceId || null, workspaceId || null, depth, like, like, like, like, inHeaders ? 1 : 0, like, limit);
     const needle = String(q).trim().toLowerCase();
     return { endpoints, requests: rows.map(({ body, headers, ...row }) => { const at = body ? body.toLowerCase().indexOf(needle) : -1; return { ...row, excerpt: at < 0 ? null : body.slice(Math.max(0, at - 40), at + needle.length + 60) }; }), depth };
   }

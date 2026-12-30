@@ -4,12 +4,24 @@ import { Ajv2020 } from 'ajv/dist/2020.js';
 import addFormats from 'ajv-formats';
 import { regexProblem, regexTest } from './safeRegex.js';
 
+class SlowCheck extends Error {}
+let deadline = Infinity;
+const BUDGET_MS = 300;
+const stable = (value) => (Array.isArray(value) ? `[${value.map(stable).join(',')}]` : value && typeof value === 'object' ? `{${Object.keys(value).sort().map((k) => `${JSON.stringify(k)}:${stable(value[k])}`).join(',')}}` : JSON.stringify(value));
 const safeRegExp = Object.assign((pattern) => {
   const problem = regexProblem(pattern);
   if (problem) throw new Error(`Invalid pattern: ${problem}`);
-  return { test: (input) => regexTest(pattern, input) };
+  return { test: (input) => {
+    // Many slow patterns add up, so one check has a time limit of its own.
+    if (Date.now() > deadline) throw new SlowCheck();
+    return regexTest(pattern, input);
+  } };
 }, { code: 'safeRegExp' });
-const make = () => { const ajv = new Ajv2020({ strict: false, allErrors: true, validateFormats: true, code: { regExp: safeRegExp } }); addFormats.default(ajv, { mode: 'fast' }); return ajv; };
+const make = () => { const ajv = new Ajv2020({ strict: false,  validateFormats: true, code: { regExp: safeRegExp } }); addFormats.default(ajv, { mode: 'fast' });
+  // The built-in check compares every pair of items.
+  ajv.removeKeyword('uniqueItems');
+  ajv.addKeyword({ keyword: 'uniqueItems', type: 'array', schemaType: 'boolean', validate: (on, items) => !on || new Set(items.map(stable)).size === items.length, error: { message: 'must not have repeated items' } });
+  return ajv; };
 
 const cache = new Map();
 export function compile(schema) {
@@ -27,6 +39,9 @@ export function schemaProblem(schema) { try { compile(schema); return null; } ca
 // → [] when valid, otherwise readable problems.
 export function problemsWith(schema, value) {
   const validate = compile(schema);
-  if (validate(value)) return [];
-  return validate.errors.slice(0, 20).map((e) => `${e.instancePath || '/'} ${e.message}${e.params && e.params.additionalProperty ? ` (${e.params.additionalProperty})` : ''}`);
+  deadline = Date.now() + BUDGET_MS;
+  try { if (validate(value)) return []; }
+  catch (error) { if (error instanceof SlowCheck || error instanceof RangeError) return ['the check took too long']; throw error; }
+  finally { deadline = Infinity; }
+  return validate.errors.map((e) => `${e.instancePath || '/'} ${e.message}${e.params && e.params.additionalProperty ? ` (${e.params.additionalProperty})` : ''}`);
 }

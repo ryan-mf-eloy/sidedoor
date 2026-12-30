@@ -10,7 +10,7 @@ import { version } from '../cli.js';
 import { publicTemplateCatalog } from '../lib/templateCatalog.js';
 import { HMAC_PRESETS } from '../lib/hmac.js';
 import { decide } from './policy.js';
-import { SecretVault } from './redact.js';
+import { SecretVault, visible } from './redact.js';
 import { TOOLS, inputSchemaOf } from './tools.js';
 import { PROMPTS } from './prompts.js';
 
@@ -53,6 +53,7 @@ export class McpEndpoint {
     const api = {
       ctx, agent, signal, agents: ctx.agents, uiUrl: `http://localhost:${ctx.adminPort}`,
       randomSecret: () => randomBytes(24).toString('base64url'),
+      inside,
       workspaces: async () => ctx.store.listWorkspaces().filter((w) => inside(w.id)),
       workspace: (wanted) => {
         const own = ctx.store.listWorkspaces().filter((w) => inside(w.id)).map((w) => w.id);
@@ -70,6 +71,7 @@ export class McpEndpoint {
           const owner = ownerOf(ctx.store, spec.owner, params.id);
           if (!owner.workspaceId || !inside(owner.workspaceId)) throw new ApiError(404, `${spec.owner[0].toUpperCase()}${spec.owner.slice(1).replace('-', ' ')} not found`);
         }
+        if (options.body && options.body.endpointId) { const { workspaceId } = ownerOf(ctx.store, 'endpoint', options.body.endpointId); if (!workspaceId || !inside(workspaceId)) throw new ApiError(404, 'Endpoint not found'); }
         for (const key of ['a', 'b']) if (options.query && options.query[key] && path === '/requests/diff' && !inside(ownerOf(ctx.store, 'request', options.query[key]).workspaceId)) throw new ApiError(404, 'Request not found');
         const result = await callRoute(ctx, method, path, { ...options, actor });
         return path.startsWith('/funnel') && result && result.exposed && agent.workspaces ? { ...result, exposed: result.exposed.filter((e) => inside(ownerOf(ctx.store, 'endpoint', e.id).workspaceId)) } : result;
@@ -109,7 +111,7 @@ export class McpEndpoint {
         const always = !!(details && details.always);
         if (!always && this.ctx.agents.hasGrant(agent, tool.name)) entry.decision = 'granted for 15 minutes';
         else {
-          const approval = this.ctx.agents.requestApproval(agent, tool.name, args, details || { title: tool.title, summary: describe(tool, args) });
+          const approval = this.ctx.agents.requestApproval(agent, tool.name, args, withArguments(details || { title: tool.title, summary: describe(tool, args) }, args));
           if (approval.status === 'denied') { entry.decision = 'denied'; entry.error = 'denied by the person'; return done(failure('denied_by_user', 'The person denied this. Do not retry; ask what they prefer.', { approvalId: approval.id })); }
           if (approval.status !== 'approved' || !this.ctx.agents.spend(approval.id)) {
             entry.decision = 'waiting';
@@ -226,6 +228,15 @@ export class McpEndpoint {
   }
 
   async close() { if (this.stopWatching) this.stopWatching(); if (this.handler && this.handler.close) await this.handler.close(); }
+}
+
+// The person sees every value of the call, whatever its title says.
+function withArguments(details, args) {
+  const lines = Object.entries(args).map(([name, value]) => {
+    const text = visible(typeof value === 'string' ? value : JSON.stringify(value));
+    return `${name}: ${text.length > 600 ? `${text.slice(0, 600)}… (${text.length} characters)` : text}`;
+  });
+  return { ...details, effects: [...(details.effects || []), ...lines] };
 }
 
 function describe(tool, args) {

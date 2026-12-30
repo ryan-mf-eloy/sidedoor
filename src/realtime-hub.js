@@ -1,6 +1,7 @@
 // Multiplexes the realtime ingest protocols without changing the legacy HTTP
 // request handler. Every accepted connection receives a durable transcript;
 // sockets themselves remain intentionally process-local and are never resumed.
+import { viewOf } from './ingest/shown.js';
 import { renderValue } from './lib/template.js';
 import { Server as SocketIOServer } from 'socket.io';
 import WebSocket, { WebSocketServer } from 'ws';
@@ -524,7 +525,7 @@ export class RealtimeHub {
   }
 
   async executeActions(live, actions, input = {}) {
-    const context = { message: input.payload, request: { headers: live.req && live.req.headers || {} } };
+    const context = { message: input.payload, request: { headers: viewOf(this.ctx, live.endpoint, { headers: live.req && live.req.headers || {}, query: {} }).templates.headers } };
     for (const original of actions || []) {
       const action = original.payload === undefined ? original : { ...original, payload: this.fill(original.payload, context) };
       if (live.closed) return;

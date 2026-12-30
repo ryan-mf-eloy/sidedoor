@@ -34,7 +34,7 @@ import { ImportError, planImport } from '../lib/importers.js';
 import { diffConfig, exportConfig, readConfig, toYaml } from '../lib/configFile.js';
 import { EVENT_CATALOG, eventText } from '../lib/eventCatalog.js';
 import { addAgentRoutes } from './agentRoutes.js';
-import { verifyRequests, waitForRequest } from '../lib/verify.js';
+import { history, verifyRequests, waitForRequest } from '../lib/verify.js';
 import { SOCKET_IO_PATH } from '../realtime-hub.js';
 import { sendRequest } from '../lib/proxy.js';
 import { dropMasked, maskAsyncEvent, maskConfig } from '../lib/secrets.js';
@@ -764,7 +764,7 @@ export function createApiRouter() {
   });
   r.get('/search', ({ ctx, query }) => {
     if (!query.q || query.q.trim().length < 2) throw new ApiError(400, 'Type at least two characters', { q: 'Too short' });
-    return ctx.store.searchAll({ q: query.q.slice(0, 200), workspaceId: query.workspace, limit: Math.min(100, Math.max(1, Number(query.limit) || 30)) });
+    return ctx.store.searchAll({ headers: query.headers !== '0', q: query.q.slice(0, 200), workspaceId: query.workspace, limit: Math.min(100, Math.max(1, Number(query.limit) || 30)) });
   });
   r.get('/saved-filters', ({ ctx }) => ctx.store.getSavedFilters());
   r.put('/saved-filters', ({ ctx, body }) => ctx.store.setSavedFilters(body.filters));
@@ -917,8 +917,7 @@ export function createApiRouter() {
   r.post('/endpoints/:id/requests/verify', ({ ctx, params, body }) => {
     if (!ctx.store.getRawEndpoint(params.id)) throw new ApiError(404, 'Endpoint not found');
     const { criteria, afterSeq, ...count } = body;
-    const requests = ctx.store.listRequests({ endpointId: params.id, after: afterSeq || 0, limit: 5000 });
-    return verifyRequests(requests, criteria, count);
+    return verifyRequests(history(ctx.store, params.id, afterSeq || 0), criteria, count);
   });
   r.post('/endpoints/:id/requests/wait', async ({ ctx, params, body, res }) => {
     if (!ctx.store.getRawEndpoint(params.id)) throw new ApiError(404, 'Endpoint not found');

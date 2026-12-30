@@ -5,7 +5,7 @@ import { findApp } from './mcp/bridge.js';
 
 const read = (file, fail) => { try { return readFileSync(file === '-' ? 0 : file, 'utf8'); } catch (error) { return fail(`Cannot read ${file}: ${error.message}`); } };
 // Only variables the file names leave this process.
-export const variablesIn = (text) => Object.fromEntries([...text.matchAll(/\$\{([A-Z0-9_]+)\}/g)].map((m) => m[1]).filter((name) => process.env[name] !== undefined).map((name) => [name, process.env[name]]));
+export const variablesIn = (text) => Object.fromEntries([...text.matchAll(/(?<!\$)\$\{([A-Z0-9_]+)\}/g)].map((m) => m[1]).filter((name) => process.env[name] !== undefined).map((name) => [name, process.env[name]]));
 
 export async function appRequest(base, method, path, body) {
   const res = await fetch(`${base}/__sd/api${path}`, {
@@ -37,7 +37,7 @@ export async function run(command, args, values, { print, fail }) {
       if (values['dry-run']) return describePlan(await appRequest(base, 'POST', '/config/diff', { text, prune: !!values.prune, variables: variablesIn(text) }), print);
       const done = await appRequest(base, 'POST', '/config/apply', { text, prune: !!values.prune, variables: variablesIn(text) });
       describePlan(done, print);
-      for (const name of done.missingVariables) print(`! ${name} is not set, so that value is empty`);
+      for (const name of done.missingVariables) print(`! ${name} is not set: a secret already stored is kept, anything else is empty`);
       if (done.problems.length) fail(done.problems.map(describeProblem).join('\n'));
       return;
     }

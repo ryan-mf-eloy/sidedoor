@@ -58,8 +58,9 @@ export async function runBridge({ client = 'generic', name, url, token: givenTok
   const connect = () => (connecting ||= findApp({ url: url || process.env.SIDEDOOR_URL, autostart }).then((found) => { base = found; connecting = null; return found; }));
   connect();
 
-  async function ensureToken() {
-    if (token) return;
+  let pairing = null;
+  const ensureToken = () => (token ? null : (pairing ||= pair().finally(() => { pairing = null; })));
+  async function pair() {
     const res = await fetch(`${base}/__sd/api/pairing`, { method: 'POST', headers: { 'content-type': 'application/json', ...(process.env.SIDEDOOR_ADMIN_TOKEN ? { authorization: `Bearer ${process.env.SIDEDOOR_ADMIN_TOKEN}` } : {}) }, body: JSON.stringify({ name: name || label(client), client }) });
     const body = await res.json();
     if (!res.ok) throw new Error(body.error);
@@ -85,6 +86,8 @@ export async function runBridge({ client = 'generic', name, url, token: givenTok
     catch (error) {
       if (signal.aborted) return;
       base = null; // it may have been restarted elsewhere
+      // Only a call that never arrived may be repeated: another might run twice.
+      if (!['ECONNREFUSED', 'ENOTFOUND', 'UND_ERR_CONNECT_TIMEOUT'].includes(error.cause && error.cause.code)) throw new Error('The connection to Sidedoor was lost during this call. Check whether it took effect before repeating it.', { cause: error });
       if (!await connect()) throw new Error('Sidedoor stopped. Start it with: sidedoor start', { cause: error });
       response = await fetch(`${base}/mcp`, { method: 'POST', headers, body: line, signal });
     }

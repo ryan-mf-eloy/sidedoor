@@ -25,6 +25,10 @@ export function extractField(field, key, ctx) {
   }
 }
 
+// Values come from strangers: an object may even break String() and Number().
+const str = (v) => (v && typeof v === 'object' ? JSON.stringify(v) : String(v));
+const num = (v) => (v && typeof v === 'object' ? NaN : Number(v));
+
 export function compareOp(op, actual, expected) {
   // A repeated query or form field matches when any of its values does.
   if (Array.isArray(actual) && !op.endsWith('exists') && actual.every((v) => v == null || typeof v !== 'object')) {
@@ -34,18 +38,18 @@ export function compareOp(op, actual, expected) {
   const a = actual;
   const e = expected;
   switch (op) {
-    case 'equals': return String(a) === String(e);
+    case 'equals': return str(a) === String(e);
     case '≠':
     case 'ne':
-    case 'not_equal': return String(a) !== String(e);
-    case 'contains': return a != null && String(a).includes(String(e));
+    case 'not_equal': return str(a) !== String(e);
+    case 'contains': return a != null && str(a).includes(String(e));
     case 'exists': return a != null && a !== '';
     case 'not_exists': return a == null || a === '';
-    case 'not_regex': return !regexTest(e, a == null ? '' : a);
+    case 'not_regex': return !regexTest(e, a == null ? '' : str(a));
     case 'regex':
-      return regexTest(e, a == null ? '' : a);
-    case '>': return Number(a) > Number(e);
-    case '<': return Number(a) < Number(e);
+      return regexTest(e, a == null ? '' : str(a));
+    case '>': return num(a) > Number(e);
+    case '<': return num(a) < Number(e);
     default: return false;
   }
 }

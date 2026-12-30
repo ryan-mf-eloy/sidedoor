@@ -11,7 +11,7 @@ const START_MS = 25_000;
 
 export class Exposure {
   constructor({ store, config, events, tailscale, binaries = {} }) {
-    Object.assign(this, { store, config, events, tailscale, binaries, child: null });
+    Object.assign(this, { store, config, events, tailscale, binaries, child: null, closed: false, queue: Promise.resolve() });
     // A tunnel dies with the process that started it.
     const state = store.getFunnel();
     if (state && state.provider && state.provider !== 'tailscale') store.setFunnel({ active: 0, since: null, base_url: null, provider: null });
@@ -21,14 +21,20 @@ export class Exposure {
   // While another tunnel is in use, Tailscale must not overwrite its state.
   async refresh() { return this.child ? this.store.getFunnel() : this.tailscale.refresh(); }
 
-  async enable(provider = 'tailscale') {
+  // One change at a time: two at once could leave a tunnel nobody keeps track of.
+  inTurn(work) { const next = this.queue.then(work, work); this.queue = next.catch(() => {}); return next; }
+  enable(provider = 'tailscale') { return this.inTurn(() => this.open(provider)); }
+  disable() { return this.inTurn(() => this.shut()); }
+
+  async open(provider) {
+    if (this.closed) return this.store.getFunnel();
     if (this.child) await this.stopChild();
     if (provider === 'tailscale') { const state = await this.tailscale.enable(); this.store.setFunnel({ provider: state && state.active ? 'tailscale' : null }); return this.store.getFunnel(); }
     const current = this.store.getFunnel();
     if (current.active) await this.tailscale.disable();
     return this.startChild(provider);
   }
-  async disable() {
+  async shut() {
     if (!this.child) return this.tailscale.disable();
     await this.stopChild();
     this.store.addFunnelHistory({ label: 'Tunnel closed', kind: 'down' });
@@ -42,9 +48,10 @@ export class Exposure {
     return new Promise((resolve) => {
       const child = spawn(this.binaries[provider] || binary, args(this.ingestPort), { stdio: ['ignore', 'pipe', 'pipe'] });
       this.child = child;
+      this.starting = child;
       let output = '';
       let settled = false;
-      const settle = (state) => { if (!settled) { settled = true; clearTimeout(timer); resolve(state); } };
+      const settle = (state) => { if (!settled) { settled = true; this.starting = null; clearTimeout(timer); resolve(state); } };
       const timer = setTimeout(() => { child.kill(); settle(failed(`${name} gave no address in ${START_MS / 1000} seconds`)); }, START_MS);
       const listen = (chunk) => {
         if (settled) return;
@@ -78,5 +85,6 @@ export class Exposure {
       child.kill();
     });
   }
-  async close() { if (this.child) { await this.stopChild(); this.store.setFunnel({ active: 0, since: null, base_url: null, provider: null }); } }
+  close() { this.closed = true; if (this.starting) this.starting.kill(); return this.inTurn(() => this.end()); }
+  async end() { if (this.child) { await this.stopChild(); this.store.setFunnel({ active: 0, since: null, base_url: null, provider: null }); } }
 }

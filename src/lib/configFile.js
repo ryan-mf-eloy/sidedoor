@@ -16,7 +16,9 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 // Only what differs from the defaults is written.
 const changed = (value, base) => Object.fromEntries(Object.entries(value || {}).filter(([k, v]) => v !== undefined && !same(v, base[k]) && String(v) !== String(base[k] ?? '')));
 const compact = (value) => Object.fromEntries(Object.entries(value).filter(([, v]) => v !== undefined && v !== null && v !== '' && !(Array.isArray(v) && !v.length) && !(typeof v === 'object' && !Array.isArray(v) && !Object.keys(v).length)));
-const variableFor = (slug, ...parts) => `\${SIDEDOOR_${[slug, ...parts].join('_').replace(/[^a-z0-9]+/gi, '_').toUpperCase()}}`;
+// Marks a reference until the text around it has been escaped.
+const REF = '\u0001';
+const variableFor = (slug, ...parts) => `${REF}{SIDEDOOR_${[slug, ...parts].join('_').replace(/[^a-z0-9]+/gi, '_').toUpperCase()}}`;
 
 function hideSecrets(values, section, slug, extra = '') {
   const out = { ...values };
@@ -41,12 +43,17 @@ function exportScenario(scenario, slug) {
     }),
   });
 }
+// Rules name their scenario, so names must differ within a route.
+function distinct(scenarios) {
+  const seen = new Set();
+  return scenarios.map((s) => { let { name } = s; for (let n = 2; seen.has(name); n++) name = `${s.name} (${n})`; seen.add(name); return { ...s, name }; });
+}
 const exportRule = (rule, scenarios) => compact({ when: rule.when, key: rule.key, op: rule.op, value: rule.value, then: (scenarios.find((s) => s.id === rule.then) || {}).name, enabled: rule.enabled ? undefined : false, conditions: rule.conditions });
 
 export function exportConfig(store, workspaceId) {
   const endpoints = store.listEndpoints({ workspaceId }).reverse().map((ep) => {
     const { auth, hmac, rate, realtime, rules, ruleMatch } = ep.config;
-    const route = (r) => compact({ name: r.name, methods: r.methods, path: r.path, pathMode: r.pathMode === 'exact' ? undefined : r.pathMode, mode: r.mode === 'single' ? undefined : r.mode, selection: r.selection, validation: r.validation, enabled: r.enabled ? undefined : false, scenarios: r.scenarios.map((s) => exportScenario(s, ep.slug)), rules: r.matchRules.map((m) => exportRule(m, r.scenarios)) });
+    const route = (r) => compact({ name: r.name, methods: r.methods, path: r.path, pathMode: r.pathMode === 'exact' ? undefined : r.pathMode, mode: r.mode === 'single' ? undefined : r.mode, selection: r.selection, validation: r.validation, enabled: r.enabled ? undefined : false, scenarios: distinct(r.scenarios).map((s) => exportScenario(s, ep.slug)), rules: r.matchRules.map((m) => exportRule(m, distinct(r.scenarios))) });
     const out = {
       slug: ep.slug, name: ep.name, type: ep.type, protocol: ep.protocol === 'http' ? undefined : ep.protocol, project: ep.project ? ep.project.name : undefined,
       auth: auth.enabled ? hideSecrets(changed(auth, defaultAuth()), 'auth', ep.slug) : undefined, signature: hmac.enabled ? hideSecrets(changed(hmac, defaultHmac()), 'signature', ep.slug) : undefined,
@@ -66,7 +73,15 @@ export function exportConfig(store, workspaceId) {
     }
     return compact(out);
   });
-  return { sidedoor: FORMAT, endpoints };
+  return { sidedoor: FORMAT, endpoints: escapeReferences(endpoints) };
+}
+
+// "${NAME}" in a body is text, not a reference: it is written as "$${NAME}".
+function escapeReferences(value) {
+  if (typeof value === 'string') return value.replace(/\$(?=\{[A-Z0-9_]+\})/g, '$$$$').replaceAll(`${REF}{`, '${');
+  if (Array.isArray(value)) return value.map(escapeReferences);
+  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, escapeReferences(v)]));
+  return value;
 }
 
 export const toYaml = (doc) => YAML.stringify(doc, { lineWidth: 0 });
@@ -88,10 +103,20 @@ export function readConfig(text) {
   return doc;
 }
 
-// Replaces ${NAME} from the environment. Names that are not set are reported.
+// Replaces ${NAME} from the environment. Names that are not set are reported; a
+// value that is nothing but such a name becomes UNSET, so that a stored secret can
+// be kept instead of being emptied.
+export const UNSET = '\u0002unset';
+export function clearUnset(value) {
+  if (value === UNSET) return '';
+  if (Array.isArray(value)) return value.map(clearUnset);
+  return value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).map(([k, v]) => [k, clearUnset(v)])) : value;
+}
 export function fillVariables(value, env, missing) {
   if (typeof value === 'string') {
-    return value.replace(/\$\{([A-Z0-9_]+)\}/g, (whole, name) => { if (env[name] === undefined) { missing.add(name); return ''; } return env[name]; });
+    const only = /^\$\{([A-Z0-9_]+)\}$/.exec(value);
+    if (only && env[only[1]] === undefined) { missing.add(only[1]); return UNSET; }
+    return value.replace(/\$\$(?=\{[A-Z0-9_]+\})|\$\{([A-Z0-9_]+)\}/g, (whole, name) => { if (name === undefined) return '$'; if (env[name] === undefined) { missing.add(name); return ''; } return env[name]; });
   }
   if (Array.isArray(value)) return value.map((v) => fillVariables(v, env, missing));
   if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, fillVariables(v, env, missing)]));

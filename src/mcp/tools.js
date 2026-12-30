@@ -5,9 +5,9 @@ import { bool, int, list, nullable, obj, oneOf, str, text, toJsonSchema } from '
 import { HTTP_METHODS, authSchema, hmacSchema, rateSchema, matchRuleFields, routeFields, scenarioFields } from '../api/specs.js';
 import { ApiError } from '../api/router.js';
 import { RULE_FIELDS, RULE_OPS } from '../lib/match.js';
-import { isLoopbackHost } from '../lib/target.js';
+import { isLoopbackHost, slugOf } from '../lib/target.js';
 import { waitForRequest } from '../lib/verify.js';
-import { maskNamed } from './redact.js';
+import { SENSITIVE, maskNamed } from './redact.js';
 
 const id = (what) => str({ minLength: 1, maxLength: 80, description: `Id of the ${what}` });
 const endpointId = id('endpoint, from list_endpoints');
@@ -51,12 +51,14 @@ const isLocal = (url) => { try { return isLoopbackHost(new URL(url).hostname); }
 
 const scenariosOf = (ep) => [ep, ...(ep.routes || [])].flatMap((route) => route.scenarios || []);
 
-// The endpoint of ours an address leads to, whichever name of this computer it uses.
-function ownEndpoint(url, api) {
+// Whether an address is our own traffic port, and which endpoint it leads to.
+// A template in the endpoint's place could lead anywhere, so it leads to none.
+function ownAddress(url, api) {
   let parsed;
-  try { parsed = new URL(url.replace(/\{\{[^{}]*\}\}/g, 'x')); } catch { return null; }
+  try { parsed = new URL(url.replace(/\{\{[^{}]*\}\}/g, '\u0001')); } catch { return null; }
   if (!isLoopbackHost(parsed.hostname) || (Number(parsed.port) || 80) !== Number(api.ctx.ingestPort)) return null;
-  return api.ctx.store.getEndpointBySlug(decodeURIComponent(parsed.pathname.split('/')[1] || ''));
+  const slug = slugOf(parsed.pathname);
+  return { endpoint: /%01/.test(slug) ? null : api.ctx.store.getEndpointBySlug(slug) };
 }
 
 // Where a request to this endpoint may end up besides Sidedoor itself, followed
@@ -73,9 +75,25 @@ function destinationsOf(ep, api, seen = new Set()) {
 }
 function reaches(url, api, seen) {
   if (!isLocal(url)) return [originOf(url) || url.slice(0, 200)];
-  const next = ownEndpoint(url, api);
-  return next ? destinationsOf(api.ctx.store.getEndpoint(next.id), api, seen) : [];
+  const own = ownAddress(url, api);
+  if (!own) return [];
+  if (!own.endpoint) return ['an unknown endpoint of Sidedoor'];
+  if (!api.inside(own.endpoint.workspace_id)) return ['an endpoint in another workspace'];
+  return destinationsOf(api.ctx.store.getEndpoint(own.endpoint.id), api, seen);
 }
+// Places that are no address: another workspace or an unknown endpoint. A person
+// decides on these each time, whatever the agent may do otherwise.
+const crosses = (out) => out.some((place) => !/^https?:/.test(place));
+// What callbacks and forwards would send. Part of an approval, so that changing
+// it afterwards needs a new one.
+const outgoing = (ep) => [ep.forwardTarget, ep.config && ep.config.rules, ep.record, scenariosOf(ep).map((sc) => [sc.body, sc.behavior, sc.events])];
+// A question about a credential would reveal it bit by bit.
+function noQuestionsAboutSecrets(filter) {
+  for (const { field, key = '', op } of filter && filter.where || []) {
+    if (['header', 'query', 'body'].includes(field) && SENSITIVE.test(key) && !['exists', 'not_exists'].includes(op)) throw new ApiError(400, `${key} may hold a credential: only "exists" can be asked about it`, { where: 'Not allowed' });
+  }
+}
+
 const exposed = async (api) => !!(await api.call('GET', '/funnel')).state.active;
 const count = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
@@ -101,7 +119,7 @@ export const TOOLS = [
       return {
         version: version.version, workspaces: workspaces.map((w) => ({ id: w.id, name: w.name })), workspaceId: chosen, projects: projects.map((p) => ({ id: p.id, name: p.name })),
         baseUrls: state.baseUrls, publicAccess: !!(state.funnel && state.funnel.active), traffic, storage: { totalBytes: storage.totalBytes, retention: storage.retention },
-        recent: activity.map((r) => summaryView(r)),
+        recent: activity.map((r) => { const { untrusted, ...own } = summaryView(r); return own; }),
       };
     },
   },
@@ -140,8 +158,8 @@ export const TOOLS = [
     input: obj({ endpointId, search: str(), method: oneOf(HTTP_METHODS), status: str({ pattern: '^([1-5]xx|[1-5]\\d\\d)$', description: 'A status such as 401, or a class such as 5xx' }), outcome: str(), before: int(1, 1e12), after: int(0, 1e12), limit: int(1, 50) }, ['endpointId']),
     needs: ({ search }) => (search ? ['read:payload'] : []),
     async run({ endpointId: ep, limit = 20, ...filter }, api) {
-      const page = await api.call('GET', `/endpoints/${ep}/requests/page`, { query: { ...filter, limit } });
-      if (filter.search) api.read(page.items);
+      const page = await api.call('GET', `/endpoints/${ep}/requests/page`, { query: { ...filter, limit, headers: '0' } });
+      if (filter.search) api.read(page.items); else if (page.items.length) api.taint();
       return { total: page.total, nextBefore: page.nextCursor, requests: page.items.map((r) => summaryView(r, !!filter.search)) };
     },
   },
@@ -150,7 +168,7 @@ export const TOOLS = [
     description: 'Endpoints, routes and captured requests of a workspace that mention a text, for example an order number.',
     routes: ['GET /search'], input: obj({ text: str({ minLength: 2, maxLength: 200 }), workspaceId: str(), limit: int(1, 50) }, ['text']),
     async run({ text: q, workspaceId, limit = 20 }, api) {
-      const found = await api.call('GET', '/search', { query: { q, limit, workspace: api.workspace(workspaceId) } });
+      const found = await api.call('GET', '/search', { query: { q, limit, headers: '0', workspace: api.workspace(workspaceId) } });
       api.read(found.requests.map((r) => ({ id: r.id })));
       return { endpoints: found.endpoints, requests: found.requests.map(({ path, event, excerpt, annotation, ...r }) => ({ ...r, untrusted: { path, event, excerpt } })) };
     },
@@ -185,6 +203,7 @@ export const TOOLS = [
     routes: ['POST /endpoints/:id/requests/wait'],
     input: obj({ endpointId, criteria, afterSeq: int(0, 1e12), timeoutMs: int(100, 50_000) }, ['endpointId']),
     async run({ endpointId: ep, criteria: filter = {}, afterSeq, timeoutMs = 25_000 }, api) {
+      noQuestionsAboutSecrets(filter);
       const latest = (await api.call('GET', `/endpoints/${ep}/requests/page`, { query: { limit: 1 } })).items[0];
       const from = afterSeq ?? (latest ? latest.seq : 0);
       const request = await waitForRequest(api.ctx, { endpointId: ep, criteria: filter, afterSeq: from, timeoutMs, signal: api.signal });
@@ -199,6 +218,7 @@ export const TOOLS = [
     routes: ['POST /endpoints/:id/requests/verify'],
     input: obj({ endpointId, criteria, afterSeq: int(0, 1e12), exactly: int(0, 100_000), atLeast: int(0, 100_000), atMost: int(0, 100_000) }, ['endpointId']),
     async run({ endpointId: ep, criteria: filter, afterSeq, ...expected }, api) {
+      noQuestionsAboutSecrets(filter);
       const result = await api.call('POST', `/endpoints/${ep}/requests/verify`, { body: { criteria: filter, afterSeq, ...expected } });
       api.read(result.nearest.map((r) => ({ id: r.id })));
       return { ...result, nearest: result.nearest.map(({ differences, ...r }) => ({ ...r, untrusted: { differences } })) };
@@ -209,6 +229,7 @@ export const TOOLS = [
     description: 'Callbacks a mock sent after answering, newest first. With runId, every attempt of one run, including status and error.',
     routes: ['GET /endpoints/:id/event-runs', 'GET /event-runs/:id'],
     input: obj({ endpointId: str(), runId: str(), status: oneOf(['scheduled', 'running', 'completed', 'completed_with_failures', 'cancelled']), limit: int(1, 50) }),
+    needs: ({ runId }) => (runId ? ['read:payload'] : []),
     async run({ endpointId: ep, runId, status, limit = 20 }, api) {
       if (runId) {
         const run = await api.call('GET', `/event-runs/${runId}`);
@@ -322,11 +343,17 @@ export const TOOLS = [
       endpointId, name: str({ maxLength: 120 }), slug: str(), projectId: nullable(str()), method: oneOf(HTTP_METHODS), allowedMethods: nullable(list(oneOf(HTTP_METHODS), { maxItems: 10 })), path: str({ maxLength: 2000 }), pathMode: oneOf(['exact', 'prefix']),
       mode: oneOf(['single', 'sequence']), protocol: oneOf(['http', 'websocket', 'socketio', 'graphql']), rate: rateSchema, forwardTarget: nullable(str({ maxLength: 8192 })), rules: { type: 'array', maxItems: 100 }, ruleMatch: oneOf(['all', 'any']), realtime: { type: 'object' },
     }, ['endpointId']),
-    needsFor: ({ forwardTarget }, api) => (forwardTarget && reaches(forwardTarget, api).length ? ['external'] : []),
+    async needsFor({ endpointId: ep, forwardTarget, rules, ruleMatch }, api) {
+      const target = forwardTarget || ((rules || ruleMatch) && (await api.call('GET', `/endpoints/${ep}`)).forwardTarget);
+      return target && reaches(target, api).length ? ['external'] : [];
+    },
     async guard({ endpointId: ep, ...patch }, api) {
       const current = await api.call('GET', `/endpoints/${ep}`);
-      if (patch.forwardTarget && !api.agent.destinations.includes(originOf(patch.forwardTarget))) {
-        return { title: `Forward ${current.name} to ${originOf(patch.forwardTarget)}`, summary: `Send every future request of ${current.name} to ${patch.forwardTarget}`, effects: ['All future traffic of this endpoint is copied there'], destination: originOf(patch.forwardTarget), always: true };
+      const next = patch.forwardTarget || ((patch.rules || patch.ruleMatch) && current.forwardTarget);
+      const [reached] = next ? reaches(next, api) : [];
+      if (reached && !patch.forwardTarget) return { title: `Change what ${current.name} forwards to ${reached}`, summary: `New rules for traffic that goes to ${reached}`, effects: ['Rules can replace the content that is sent'], destination: reached, state: current.config.rules };
+      if (reached && !api.agent.destinations.includes(reached)) {
+        return { title: `Forward ${current.name} to ${reached}`, summary: `Send every future request of ${current.name} to ${patch.forwardTarget}`, effects: ['All future traffic of this endpoint is copied there'], destination: reached, always: true };
       }
       if (patch.rate && patch.rate.enabled === false && current.config.rate.enabled) return whilePublic(api, `Remove the rate limit of ${current.name}`, `Turn off rate limiting on ${current.name}`);
       return whilePublic(api, `Change ${current.name}`, `Change ${Object.keys(patch).join(', ')} of ${current.name}`);
@@ -341,10 +368,17 @@ export const TOOLS = [
       endpointId, asyncEventId: str(), auth: obj({ enabled: bool(), method: authSchema.properties.method, header: str(), apiKeyName: str(), apiKeyLoc: oneOf(['header', 'query']), user: str() }),
       signature: obj({ enabled: bool(), provider: hmacSchema.properties.provider, tolerance: hmacSchema.properties.tolerance, reject: bool(), header: str() }), generateSecret: oneOf(['auth', 'signature']),
     }, ['endpointId']),
-    async guard({ endpointId: ep, auth, signature }, api) {
+    async guard({ endpointId: ep, auth, signature, generateSecret }, api) {
       const current = await api.call('GET', `/endpoints/${ep}`);
-      const weaker = (auth && auth.enabled === false && current.config.auth.enabled) || (signature && ((signature.enabled === false && current.config.hmac.enabled) || (signature.reject === false && current.config.hmac.reject && current.config.hmac.enabled)));
-      return weaker ? { title: `Weaken protection of ${current.name}`, summary: `Turn off ${auth && auth.enabled === false ? 'authentication' : 'signature checks'} on ${current.name}`, effects: ['Anyone who knows the address can use this endpoint'], always: true } : null;
+      const now = current.config;
+      const lost = [];
+      const locked = (a) => a.enabled && a.method !== 'none';
+      if (auth && locked(now.auth) && !locked({ ...now.auth, ...auth })) lost.push('authentication');
+      const enforced = (h) => h.enabled && h.reject;
+      if (signature && ((now.hmac.enabled && signature.enabled === false) || (enforced(now.hmac) && !enforced({ ...now.hmac, ...signature })))) lost.push('signature checks');
+      if (signature && signature.tolerance !== undefined && now.hmac.enabled && (signature.tolerance === 0 || signature.tolerance > now.hmac.tolerance)) lost.push('protection against old signatures');
+      return lost.length ? { title: `Weaken protection of ${current.name}`, summary: `Turn off ${lost.join(' and ')} on ${current.name}`, effects: ['Anyone who knows the address can use this endpoint'], always: true, state: [now.auth, now.hmac] }
+        : { title: `Change protection of ${current.name}`, summary: `Change ${[auth && 'authentication', signature && 'signature checks', generateSecret && 'a generated secret'].filter(Boolean).join(', ')} on ${current.name}` };
     },
     async run({ endpointId: ep, asyncEventId, auth, signature, generateSecret }, api) {
       const patch = {};
@@ -368,7 +402,14 @@ export const TOOLS = [
       endpointId, scenarios: list(obj({ id: str(), ...scenarioFields }), { maxItems: 50 }), rules: list(obj({ id: str(), ...matchRuleFields, thenScenarioName: str({ description: 'Instead of then: the name of a scenario' }), move: oneOf(['up', 'down']) }), { maxItems: 50 }), activateScenarioId: str(),
       addRoutes: list(obj({ ...routeFields, scenarios: list(obj(scenarioFields, ['name']), { maxItems: 100 }) }, ['methods', 'path']), { maxItems: 100 }), changeRoutes: list(obj({ id: str(), ...routeFields }, ['id']), { maxItems: 100 }),
     }, ['endpointId']),
-    guard: (args, api) => whilePublic(api, 'Change what a public mock answers', `Change ${count((args.addRoutes || []).length + (args.changeRoutes || []).length, 'route')}, ${count((args.scenarios || []).length, 'scenario')} and ${count((args.rules || []).length, 'rule')}`),
+    async needsFor({ endpointId: ep }, api) { return destinationsOf(await api.call('GET', `/endpoints/${ep}`), api).length ? ['external'] : []; },
+    async guard(args, api) {
+      const target = await api.call('GET', `/endpoints/${args.endpointId}`);
+      const out = destinationsOf(target, api);
+      const changes = await whilePublic(api, 'Change what a public mock answers', `Change ${count((args.addRoutes || []).length + (args.changeRoutes || []).length, 'route')}, ${count((args.scenarios || []).length, 'scenario')} and ${count((args.rules || []).length, 'rule')}`);
+      if (!out.length) return changes;
+      return { title: `Change ${target.name}, which sends to ${out.join(', ')}`, summary: 'Its answers and stored values can be part of what its callbacks send', effects: changes ? changes.effects : [], always: !!changes, state: outgoing(target) };
+    },
     async run({ endpointId: ep, scenarios = [], rules = [], addRoutes = [], changeRoutes = [], activateScenarioId }, api) {
       for (const { id: route } of changeRoutes) api.assertChild('route', route, ep);
       for (const route of addRoutes) await api.call('POST', `/endpoints/${ep}/routes`, { body: route });
@@ -440,10 +481,11 @@ export const TOOLS = [
     description: 'Requests a mock sends after answering, as a provider would. Give scenarioId to add one, or id to change one. URL, headers and payload accept templates such as {{request.body.id}} and {{randomUuid}}.',
     routes: ['POST /scenarios/:id/events', 'PATCH /scenario-events/:id', 'POST /scenario-events/:id/move'],
     input: obj({ endpointId, scenarioId: str(), id: str(), name: str(), enabled: bool(), url: str({ maxLength: 8192 }), method: oneOf(HTTP_METHODS), headers: scenarioFields.headers, contentType: str(), payload: text(), delayMs: int(0, 3_600_000), repeatCount: int(1, 100), repeatIntervalMs: int(0, 3_600_000), retryCount: int(0, 10), move: oneOf(['up', 'down']) }, ['endpointId']),
-    needsFor: ({ url }, api) => (url && reaches(url, api).length ? ['external'] : []),
-    guard({ url, name }, api) {
-      const [origin] = url ? reaches(url, api) : [];
-      return origin && !api.agent.destinations.includes(origin) ? { title: `Send callbacks to ${origin}`, summary: `The callback ${name || ''} will send data to ${url}`.replace(/ {2,}/g, ' '), effects: ['Sent each time the mock is called'], destination: origin, always: true } : null;
+    async needsFor(args, api) { return (await callbackPlan(args, api)).out.length ? ['external'] : []; },
+    async guard(args, api) {
+      const { out, event, target } = await callbackPlan(args, api);
+      if (!out.length) return null;
+      return { title: `Send callbacks of ${target.name} to ${out.join(', ')}`, summary: `The callback ${args.name || (event && event.name) || ''} sends data to ${args.url || event.request.url}`.replace(/ {2,}/g, ' '), effects: ['Sent each time the mock is called'], destination: out.join(', '), always: !api.agent.destinations.includes(out.join(', ')), state: event };
     },
     async run({ endpointId: ep, scenarioId, id: event, name, enabled, move, ...rest }, api) {
       const pick = (keys) => Object.fromEntries(keys.filter((k) => rest[k] !== undefined).map((k) => [k, rest[k]]));
@@ -456,6 +498,9 @@ export const TOOLS = [
         return api.call('POST', `/scenarios/${scenarioId}/events`, { body });
       }
       api.assertChild('scenario-event', event, ep);
+      // Stored credentials were given for the old address.
+      const { event: before } = await callbackPlan({ endpointId: ep, id: event }, api);
+      if (rest.url && before && originOf(rest.url) + slugOf(pathOf(rest.url)) !== originOf(before.request.url) + slugOf(pathOf(before.request.url))) Object.assign(body.request, { auth: { enabled: false, method: 'none', token: '', pass: '' }, hmac: { enabled: false, secret: '', previousSecret: '' } });
       if (move) await api.call('POST', `/scenario-events/${event}/move`, { body: { direction: move } });
       return api.call('PATCH', `/scenario-events/${event}`, { body });
     },
@@ -465,6 +510,7 @@ export const TOOLS = [
     description: 'A script has connectActions, sent when a client connects, and ordered steps: what the client must send (match: {kind: message, text or payload} or {kind: event, event}) and the actions that follow (send, emit, ack, close, terminate; each with delayMs and payload). Passing steps replaces all steps of the script.',
     routes: ['GET /endpoints/:id/realtime-scripts', 'POST /endpoints/:id/realtime-scripts', 'PATCH /realtime-scripts/:id', 'POST /realtime-scripts/:id/move', 'POST /realtime-scripts/:id/steps', 'PATCH /realtime-steps/:id', 'DELETE /realtime-steps/:id', 'POST /realtime-steps/:id/move'],
     input: obj({ endpointId, scriptId: str(), name: str(), enabled: bool(), connectActions: { type: 'array' }, steps: list({ type: 'object' }, { maxItems: 200 }), move: oneOf(['up', 'down']) }, ['endpointId']),
+    guard: (_args, api) => whilePublic(api, 'Change a public realtime mock', 'Change its scripts'),
     async run({ endpointId: ep, scriptId, steps, move, ...fields }, api) {
       let script = scriptId;
       if (script) { api.assertChild('script', script, ep); if (Object.keys(fields).length) await api.call('PATCH', `/realtime-scripts/${script}`, { body: fields }); }
@@ -483,6 +529,7 @@ export const TOOLS = [
     description: 'Replace the SDL and add or change fixtures. A fixture answers an operation (operationName, operationType, optional variablesMatch) with response, for example {"data": {...}}. Subscriptions use subscriptionEvents.',
     routes: ['PUT /endpoints/:id/graphql/schema', 'POST /endpoints/:id/graphql/fixtures', 'PATCH /graphql-fixtures/:id', 'POST /graphql-fixtures/:id/move'],
     input: obj({ endpointId, sdl: text({ maxLength: 500_000 }), fixtures: list({ type: 'object' }, { maxItems: 100 }), moveFixture: obj({ id: str(), direction: oneOf(['up', 'down']) }, ['id', 'direction']) }, ['endpointId']),
+    guard: (_args, api) => whilePublic(api, 'Change a public GraphQL mock', 'Change its schema or fixtures'),
     async run({ endpointId: ep, sdl, fixtures = [], moveFixture }, api) {
       if (sdl != null) await api.call('PUT', `/endpoints/${ep}/graphql/schema`, { body: { sdl } });
       for (const { id: fixture, ...fields } of fixtures) {
@@ -505,7 +552,7 @@ export const TOOLS = [
       if (listEvents) return null;
       const target = await api.call('GET', `/endpoints/${ep}`);
       const out = destinationsOf(target, api);
-      return out.length ? { title: `Send a test through ${target.name}`, summary: `The test request is passed on to ${out.join(', ')}`, effects: ['Leaves this machine'], destination: out.join(', ') } : null;
+      return out.length ? { title: `Send a test through ${target.name}`, summary: `The test request is passed on to ${out.join(', ')}`, effects: ['Leaves this machine'], destination: out.join(', '), state: outgoing(target), always: crosses(out) } : null;
     },
     async run(args, api) { return sendTest(args, api); },
   },
@@ -517,7 +564,7 @@ export const TOOLS = [
     async needsFor(args, api) { return (await simulationTargets(args, api)).length ? ['external'] : []; },
     async guard(args, api) {
       const out = await simulationTargets(args, api);
-      return out.length ? { title: `Send up to ${(args.copies || 1) * ((args.duplicates || 0) + 1)} events to ${out.join(', ')}`, summary: `Simulated deliveries reach ${out.join(', ')}`, effects: ['Leaves this machine'], destination: out.join(', '), always: !!args.target } : null;
+      return out.length ? { title: `Send up to ${(args.copies || 1) * ((args.duplicates || 0) + 1)} events to ${out.join(', ')}`, summary: `Simulated deliveries reach ${out.join(', ')}`, effects: ['Leaves this machine'], destination: out.join(', '), always: !!args.target, state: args.endpointId ? outgoing(await api.call('GET', `/endpoints/${args.endpointId}`)) : null } : null;
     },
     async run(args, api) { const { attempts, ...report } = await api.call('POST', '/events/simulate', { body: args }); return { ...report, attempts: attempts.slice(0, 100) }; },
   },
@@ -541,7 +588,7 @@ export const TOOLS = [
       const target = await api.call('GET', `/endpoints/${ep}`);
       const urls = (scenariosOf(target).find((s) => s.id === scenarioId) || { events: [] }).events.filter((e) => e.enabled).map((e) => e.request.url);
       const out = [...new Set(urls.flatMap((u) => reaches(u, api)))];
-      return out.length ? { title: `Send ${count(urls.length, 'callback')} of ${target.name}`, summary: `Sends to ${out.join(', ')}`, effects: ['Leaves this machine'], destination: out.join(', '), state: urls } : null;
+      return out.length ? { title: `Send ${count(urls.length, 'callback')} of ${target.name}`, summary: `Sends to ${out.join(', ')}`, effects: ['Leaves this machine'], destination: out.join(', '), state: outgoing(target), always: crosses(out) } : null;
     },
     run({ endpointId: ep, scenarioId, ...body }, api) { api.assertChild('scenario', scenarioId, ep); return api.call('POST', `/scenarios/${scenarioId}/event-runs/test`, { body }); },
   },
@@ -630,13 +677,27 @@ export const TOOLS = [
     needs: ({ enabled }) => (enabled ? ['exposure'] : []), // turning it off is always fine
     async guard({ enabled }, api) {
       if (!enabled) return null;
-      const eps = await api.call('GET', '/funnel').then((f) => f.exposed);
-      const open = (await api.endpoints()).filter((e) => !e.config.auth.enabled && !e.config.hmac.enabled);
-      return { title: `Publish ${count(eps.length, 'endpoint')} on the internet`, summary: `Anyone with the address can reach ${eps.map((e) => e.name).slice(0, 10).join(', ')}`, effects: [`${count(open.length, 'endpoint')} without any protection`], always: true, state: eps.map((e) => `${e.id}:${e.signed}`) };
+      // Everything becomes public, also what this agent cannot see.
+      const eps = api.ctx.store.listEndpoints({});
+      const known = eps.filter((e) => api.inside(e.workspace_id));
+      const open = eps.filter((e) => !(e.config.auth.enabled && e.config.auth.method !== 'none') && !e.config.hmac.enabled);
+      const rest = eps.length - known.length;
+      return { title: `Publish ${count(eps.length, 'endpoint')} on the internet`, summary: `Anyone with the address can reach ${known.map((e) => e.name).slice(0, 10).join(', ')}${known.length > 10 ? ` and ${known.length - 10} more` : ''}${rest ? `, and ${count(rest, 'endpoint')} in other workspaces` : ''}`, effects: [`${count(open.length, 'endpoint')} without any protection`], always: true, state: eps.map((e) => [e.id, e.config.auth.enabled, e.config.auth.method, e.config.hmac.enabled]) };
     },
     async run({ enabled, provider }, api) { const f = await api.call('POST', enabled ? '/funnel/enable' : '/funnel/disable', { body: enabled && provider ? { provider } : {} }); return { active: !!f.state.active, baseUrl: f.baseUrls.publicBase, error: f.state.last_error }; },
   },
 ];
+
+const pathOf = (url) => { try { return new URL(url).pathname; } catch { return ''; } };
+async function callbackPlan({ endpointId: ep, id: eventId, url, enabled }, api) {
+  const target = await api.call('GET', `/endpoints/${ep}`);
+  const event = eventId ? scenariosOf(target).flatMap((sc) => sc.events).find((e) => e.id === eventId) : null;
+  if (eventId && !event) throw new ApiError(404, 'Callback not found');
+  const next = url || (event && event.request.url);
+  // A callback that stays off sends nothing, until it is turned on.
+  const on = enabled ?? (event ? event.enabled : true);
+  return { target, event, out: next && (on || url) ? reaches(next, api) : [] };
+}
 
 async function simulationTargets({ endpointId: ep, target }, api) {
   if (target) return reaches(target, api);
@@ -650,9 +711,8 @@ async function replayDestination({ requestId, target }, api) {
   const request = await api.call('GET', `/requests/${requestId}`);
   const ep = await api.call('GET', `/endpoints/${request.endpointId}`);
   const to = target || ep.forwardTarget || ep.urls.local;
-  const own = !!ownEndpoint(to, api);
   const outside = reaches(to, api);
-  const unknown = !own && to !== ep.forwardTarget && !api.agent.destinations.includes(originOf(to));
+  const unknown = crosses(outside) || (to !== ep.forwardTarget && outside.some((o) => !api.agent.destinations.includes(o)));
   return { request, target: to, outside, unknown };
 }
 

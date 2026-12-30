@@ -1,12 +1,13 @@
 // Sends an event the way its provider would: fresh ids, right headers, valid
 // signature. The destination is one of our endpoints or any address.
+import { randomUUID } from 'node:crypto';
 import { ApiError } from './router.js';
 import { HMAC_PRESETS, buildOutboundHmacHeaders } from '../lib/hmac.js';
 import { eventText, findEvent } from '../lib/eventCatalog.js';
 import { multiMap } from '../lib/body.js';
 import { TemplateError, isJsonType, render } from '../lib/template.js';
 import { sendRequest } from '../lib/proxy.js';
-import { targetProblem } from '../lib/target.js';
+import { TAG_HEADER, slugOf, targetProblem } from '../lib/target.js';
 
 // What would be sent: the event of the catalogue, or a given body.
 export function renderEvent({ provider, type, body, headers = {}, query = {}, literal = false }) {
@@ -32,6 +33,8 @@ export async function sendProviderEvent(ctx, { provider, type, endpointId, targe
   if (!ep && !target) throw new ApiError(400, 'Choose an endpoint or an address', { target: 'Required' });
   if (ep && !['http', 'graphql'].includes(ep.protocol)) throw new ApiError(400, 'This endpoint does not take HTTP requests');
   const to = target || `http://127.0.0.1:${ctx.ingestPort}/${ep.slug}${path}`;
+  // The path of a test may not climb out of the endpoint it is for.
+  if (ep && !target && (path && !path.startsWith('/') || slugOf(new URL(to).pathname) !== ep.slug)) throw new ApiError(400, 'The path must start with / and stay inside the endpoint', { path: 'Not valid' });
   const problem = targetProblem(to, { adminPort: ctx.adminPort });
   if (problem) throw new ApiError(400, problem, { target: problem });
 
@@ -50,9 +53,11 @@ export async function sendProviderEvent(ctx, { provider, type, endpointId, targe
     Object.assign(extra, buildOutboundHmacHeaders(signing, { body: payload, url: to + search, query: Object.fromEntries(params) }));
     signed = true;
   }
-  const before = own ? ctx.store.pageRequests({ endpointId: ep.id, limit: 1 }).items[0] : null;
+  const tag = randomUUID();
+  if (own) { ctx.tags.set(tag, null); extra[TAG_HEADER] = tag; }
   const sent = await sendRequest({ target: to, method, extraHeaders: extra, body: Buffer.from(tamper ? `${payload} ` : payload), rawQuery: search, adminPort: ctx.adminPort, timeoutMs: 65_000 });
-  const captured = own ? ctx.store.pageRequests({ endpointId: ep.id, after: before ? before.seq : 0, limit: 1 }).items[0] : null;
+  const captured = own && ctx.tags.get(tag) ? ctx.store.getRequest(ctx.tags.get(tag)) : null;
+  ctx.tags.delete(tag);
   return {
     ok: sent.ok, status: sent.ok ? sent.status : null, error: sent.error, durationMs: sent.durationMs, target: sent.target, signed, sentBody: payload,
     headers: sent.headers, body: sent.text == null ? null : sent.text.slice(0, 40_000), requestId: captured ? captured.id : null, outcome: captured ? captured.outcome : null, signature: captured ? captured.signature : null,

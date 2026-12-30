@@ -20,6 +20,7 @@ export function createRecorder(ctx, ep, base, respond) {
   };
   const insert = (fields) => store(() => ctx.store.tx(() => {
     const row = ctx.store.insertRequest({ ...base, ...fields });
+    if (base.tag) ctx.tags.set(base.tag, row.id);
     ctx.store.bumpActivity(ep.id, base.receivedAt);
     return row;
   }));
@@ -69,7 +70,7 @@ export function eventLabelFor(body) {
 // The fields every captured HTTP request shares.
 export function captureBase(ep, rc) {
   return {
-    endpointId: ep.id, method: rc.method, path: rc.path, ip: rc.ip, size: rc.size, receivedAt: rc.receivedAt,
+    tag: rc.tag, endpointId: ep.id, method: rc.method, path: rc.path, ip: rc.ip, size: rc.size, receivedAt: rc.receivedAt,
     contentType: rc.contentType, headers: rc.headers, query: rc.query, body: rc.rawBody,
     bodyRaw: rc.bodyExact ? null : rc.rawBytes, rawHeaders: rc.rawHeaders, rawQuery: rc.rawQuery,
   };

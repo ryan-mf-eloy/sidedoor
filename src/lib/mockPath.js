@@ -29,17 +29,17 @@ export function matchPath(pattern, mode, actual) {
   const want = split(pattern);
   const have = split(actual);
   const params = {};
-  let score = 0;
+  let score = ''; // one digit per segment, compared from the left
   for (let i = 0; i < want.length; i++) {
-    if (want[i] === '*') { params['*'] = have.slice(i).join('/'); return { params, score: score * 10 + 1 }; }
+    if (want[i] === '*') { params['*'] = have.slice(i).join('/'); return { params, score: `${score}1` }; }
     if (i >= have.length) return null;
     const name = /^(?::([\w-]+)|\{([\w-]+)\})$/.exec(want[i]);
-    if (name) { params[name[1] || name[2]] = have[i]; score = score * 10 + 2; }
-    else if (want[i] === have[i]) score = score * 10 + 3;
+    if (name) { params[name[1] || name[2]] = have[i]; score += '2'; }
+    else if (want[i] === have[i]) score += '3';
     else return null;
   }
-  if (have.length > want.length) return mode === 'prefix' ? { params, score: score * 10 + 1 } : null;
-  return { params, score: score * 10 + 4 };
+  if (have.length > want.length) return mode === 'prefix' ? { params, score: `${score}1` } : null;
+  return { params, score: `${score}4` };
 }
 
 export function pathMatches(ep, subpath) {

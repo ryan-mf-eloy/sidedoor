@@ -9,6 +9,7 @@ import { clampStatus } from './status.js';
 import { captureBase, createRecorder } from './capture.js';
 import { checkAccess, checkSchema } from './policy.js';
 import { passToReal } from './record.js';
+import { viewOf } from './shown.js';
 
 const JSON_H = { 'Content-Type': 'application/json' };
 const MAX_DELAY = 60_000;
@@ -27,7 +28,7 @@ export function findRoute(ep, method, subpath) {
   if (routes.length === 1 && subpath === '/' && routes[0].pathMode === 'exact' && !/[:{*]/.test(routes[0].path)) {
     return routes[0].methods.length && !routes[0].methods.includes(method) ? { allow: routes[0].methods } : { route: routes[0], params: {} };
   }
-  const hits = routes.map((route) => ({ route, match: matchPath(route.path, route.pathMode, subpath) })).filter((hit) => hit.match).sort((a, b) => b.match.score - a.match.score);
+  const hits = routes.map((route) => ({ route, match: matchPath(route.path, route.pathMode, subpath) })).filter((hit) => hit.match).sort((a, b) => (a.match.score < b.match.score ? 1 : a.match.score > b.match.score ? -1 : 0));
   const hit = hits.find(({ route }) => !route.methods.length || route.methods.includes(method));
   if (hit) return { route: hit.route, params: hit.match.params };
   return hits.length ? { allow: [...new Set(hits.flatMap(({ route }) => route.methods))] } : null;
@@ -52,16 +53,17 @@ function atRandom(route) {
   let at = randomInt(Math.ceil(total * 1000)) / 1000;
   return route.scenarios.find((_s, i) => (at -= weights[i]) < 0) || route.scenarios.at(-1);
 }
-function pickScenario(store, ep, route, mctx) {
+function pickScenario(store, ep, route, mctx, shown) {
   if (!route.scenarios.length) return { scenario: null };
   const hit = resolveScenarioRule(route.matchRules, mctx);
   const ruled = hit && route.scenarios.find((s) => s.id === hit.scenarioId);
   if (ruled) return { scenario: ruled, ruleId: hit.ruleId };
   if (route.selection.random) return { scenario: atRandom(route) };
-  if (route.mode === 'sequence') return { scenario: inSequence(store, ep, route, mctx) };
+  if (route.mode === 'sequence') return { scenario: inSequence(store, ep, route, shown) };
   return { scenario: route.scenarios.find((s) => s.active) || route.scenarios[0] };
 }
 
+const amount = (value) => (value && typeof value === 'object' ? 0 : Number(value) || 0);
 const plain = (value) => (value && typeof value === 'object' && !Array.isArray(value) ? value : {});
 // Declarative memory: set, add, merge or remove values when a scenario answers.
 export function applyActions(store, endpointId, actions, context, warnings = []) {
@@ -72,10 +74,10 @@ export function applyActions(store, endpointId, actions, context, warnings = [])
     catch (error) { warnings.push(error.message); continue; }
     const before = Object.hasOwn(context.state, key) ? context.state[key] : undefined;
     if (action.op === 'delete') { delete context.state[key]; store.setState(endpointId, key, undefined); continue; }
-    if (action.op === 'add') value = (Number(before) || 0) + (value === undefined ? 1 : Number(value) || 0);
+    if (action.op === 'add') value = amount(before) + (value === undefined ? 1 : amount(value));
     if (action.op === 'merge') value = { ...plain(before), ...plain(value) };
     context.state[key] = value === undefined ? null : value;
-    store.setState(endpointId, key, context.state[key]);
+    if (!store.setState(endpointId, key, context.state[key])) warnings.push(`${key} was not remembered: too large`);
   }
 }
 
@@ -99,6 +101,23 @@ async function misbehave(fault, rc, status, headers, body) {
   }
 }
 
+// A run keeps its own copy of what its callbacks need. Copying everything a mock
+// remembers would multiply it with each call, so only the values used are kept.
+function withUsedState(events, state, context) {
+  const used = new Set();
+  const watched = new Proxy(state, {
+    getOwnPropertyDescriptor(target, key) { if (Object.hasOwn(target, key)) used.add(key); return Reflect.getOwnPropertyDescriptor(target, key); },
+    ownKeys(target) { for (const key of Object.keys(target)) used.add(key); return Reflect.ownKeys(target); },
+  });
+  for (const { request } of events) {
+    for (const text of [request.url, request.payload, ...Object.values(request.headers || {})]) {
+      if (typeof text !== 'string' || !text.includes('state')) continue;
+      try { render(text, { ...context, state: watched }, { json: isJsonType(request.contentType) }); } catch { /* reported when it is delivered */ }
+    }
+  }
+  return { ...context, state: Object.fromEntries([...used].map((key) => [key, state[key]])) };
+}
+
 async function stream(events, rc, status, headers, context, sse) {
   const { res } = rc;
   res.writeHead(status, { ...headers, 'Cache-Control': 'no-cache', 'X-Accel-Buffering': 'no' });
@@ -107,7 +126,8 @@ async function stream(events, rc, status, headers, context, sse) {
     if (event.delayMs) await sleep(Math.min(event.delayMs, MAX_DELAY));
     if (res.destroyed) break;
     const data = render(typeof event.data === 'string' ? event.data : JSON.stringify(event.data ?? ''), context, { json: typeof event.data !== 'string' });
-    const frame = sse ? `${event.id ? `id: ${event.id}\n` : ''}${event.event ? `event: ${event.event}\n` : ''}${data.split('\n').map((line) => `data: ${line}`).join('\n')}\n\n` : `${data}\n`;
+    const line = (text) => String(text).replace(/[\r\n\0]+/g, ' ');
+    const frame = sse ? `${event.id ? `id: ${line(event.id)}\n` : ''}${event.event ? `event: ${line(event.event)}\n` : ''}${data.split(/\r\n|\r|\n/).map((line) => `data: ${line}`).join('\n')}\n\n` : `${data}\n`;
     sent += frame;
     res.write(frame);
   }
@@ -136,10 +156,13 @@ export async function handleMock(ctx, ep, rc, respond) {
   const checked = checkSchema(route.id ? route.validation : ep.validation, rc);
   if (checked && checked.reject) return void refuse(422, { error: 'does not match the schema', problems: checked.problems }, { record: { outcome: 'invalid', signature, note: checked.note, routeId: route.id, eventLabel: 'Schema mismatch' } });
 
-  const mctx = { method: rc.method, path: rc.path, subpath: rc.subpath, headers: rc.headers, query: rc.query, bodyObj: rc.bodyObj, rawBody: rc.rawBody, params, state: store.getState(ep.id) };
+  const view = viewOf(ctx, ep, rc);
+  const state = store.getState(ep.id);
+  const mctx = { ...view.rules, params, state };
+  const shown = { ...view.templates, params, state };
   if (store.takeFailure(ep.id)) return void refuse(500, { error: 'simulated failure' }, { record: { outcome: 'mock', signature, eventLabel: 'Simulated failure', routeId: route.id } });
-  mctx.render = (template) => render(template, responseContext(mctx));
-  const { scenario, ruleId } = pickScenario(store, ep, route, mctx);
+  mctx.render = (template) => render(template, responseContext(shown));
+  const { scenario, ruleId } = pickScenario(store, ep, route, mctx, shown);
   if (!scenario) return void refuse(200, {}, { record: { outcome: 'mock', eventLabel: 'No scenario', routeId: route.id } });
 
   const { behavior } = scenario;
@@ -152,11 +175,11 @@ export async function handleMock(ctx, ep, rc, respond) {
   }
 
   const warnings = [];
-  const context = responseContext(mctx);
+  const context = responseContext(shown);
   applyActions(store, ep.id, behavior.actions, context, warnings);
   const status = clampStatus(scenario.status, 200);
   const headers = {};
-  for (const [name, value] of Object.entries(scenario.headers || {})) headers[name] = (behavior.raw ? String(value) : render(String(value), context, { warnings })).replace(/[\r\n]+/g, ' ');
+  for (const [name, value] of Object.entries(scenario.headers || {})) headers[name] = (behavior.raw ? String(value) : render(String(value), context, { warnings })).replace(/[\x00-\x08\x0a-\x1f\x7f]+/g, ' ');
   if (!Object.keys(headers).some((name) => name.toLowerCase() === 'content-type')) headers['Content-Type'] = scenario.contentType || 'application/json';
   const type = headers[Object.keys(headers).find((name) => name.toLowerCase() === 'content-type')];
   const text = scenario.body == null ? '' : String(scenario.body);
@@ -178,13 +201,15 @@ export async function handleMock(ctx, ep, rc, respond) {
 
   // The answer is out. Scheduling only stores jobs and wakes the dispatcher.
   try {
+    const events = scenario.events.filter((event) => event.enabled);
+    if (!events.length) return;
     const run = store.createEventRun({
-      endpointId: ep.id, scenarioId: scenario.id, requestId: captured.id, source: 'ingest', events: scenario.events.filter((event) => event.enabled),
-      context: buildEventContext({
-        params, state: context.state,
-        request: { method: rc.method, path: rc.path, subpath: rc.subpath, headers: rc.headers, query: rc.query, body: rc.rawBody, bodyJson: rc.bodyObj },
+      endpointId: ep.id, scenarioId: scenario.id, requestId: captured.id, source: 'ingest', events,
+      context: withUsedState(events, context.state, buildEventContext({
+        params, state: {},
+        request: { method: rc.method, path: rc.path, subpath: rc.subpath, headers: shown.headers, query: shown.query, body: rc.rawBody, bodyJson: rc.bodyObj },
         response: { status, headers, body },
-      }),
+      })),
     });
     if (run) {
       ctx.events.broadcast('delivery', { endpointId: ep.id, run });

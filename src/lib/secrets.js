@@ -31,3 +31,17 @@ export function dropMasked(patch) {
   }
   return null;
 }
+
+// Every stored credential, also in the form Basic authentication sends it. Small:
+// one row per endpoint and callback.
+export function storedSecrets(db, minLength = 6) {
+  const found = new Set();
+  const add = (auth, hmac) => {
+    for (const v of [auth && auth.token, auth && auth.pass, hmac && hmac.secret, hmac && hmac.previousSecret]) if (v && String(v).length >= minLength) found.add(String(v));
+    if (auth && auth.pass) found.add(Buffer.from(`${auth.user || ''}:${auth.pass}`).toString('base64'));
+  };
+  const read = (text) => { try { return JSON.parse(text) || {}; } catch { return {}; } };
+  for (const row of db.prepare('SELECT config_auth, config_hmac FROM endpoints').all()) add(read(row.config_auth), read(row.config_hmac));
+  for (const row of db.prepare('SELECT request_config FROM scenario_events').all()) { const c = read(row.request_config); add(c.auth, c.hmac); }
+  return found;
+}

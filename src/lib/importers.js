@@ -25,7 +25,7 @@ export function detectKind(text) {
   if (/^\s*curl\s/.test(text)) return 'curl';
   const doc = parseDocument(text);
   if (doc.openapi || doc.swagger) return 'openapi';
-  if (doc.log && doc.log.entries) return 'har';
+  if (doc.log && Array.isArray(doc.log.entries)) return 'har';
   if (doc.info && doc.item) return 'postman';
   if (doc.sidedoor) return 'sidedoor';
   throw new ImportError('Not recognised. Use an OpenAPI, Swagger, Postman or HAR document, a Sidedoor file or a curl command.');
@@ -49,23 +49,27 @@ function textFor(schema) {
   const min = schema.minLength || 0;
   // Simple patterns of the kind [a-zA-Z0-9]{26,35} are followed.
   const simple = /^\^?(\\d|\[[^\]]+\])\{(\d+)(?:,\d*)?\}\$?$/.exec(schema.pattern || '');
-  if (simple) return (simple[1] === '\\d' || simple[1] === '[0-9]' ? '1' : 'a').repeat(Number(simple[2]) || 1);
+  if (simple) return (simple[1] === '\\d' || simple[1] === '[0-9]' ? '1' : 'a').repeat(Math.min(1000, Number(simple[2]) || 1));
   const base = 'example';
   return min > base.length ? base.padEnd(Math.min(min, 1000), 'x') : base.slice(0, schema.maxLength ?? base.length);
 }
-export function exampleFor(input, resolve, depth = 0) {
+// `path` holds the schemas being expanded, so one that contains itself ends there;
+// `budget` limits the size of one example.
+export function exampleFor(input, resolve, depth = 0, path = [], budget = { left: 2000 }) {
   const schema = resolve(input) || {};
+  if (path.includes(schema) || budget.left-- <= 0) return null;
+  const inner = [...path, schema];
   if (schema.example !== undefined) return schema.example;
   if (Array.isArray(schema.examples) && schema.examples.length) return schema.examples[0];
   if (schema.default !== undefined) return schema.default;
   if (schema.const !== undefined) return schema.const;
   if (schema.enum) return schema.enum[0];
   if (depth > 8) return null;
-  if (schema.allOf) return schema.allOf.map((s) => exampleFor(s, resolve, depth + 1)).reduce((a, b) => (b && typeof b === 'object' && !Array.isArray(b) ? { ...a, ...b } : a), schema.properties ? exampleFor({ ...schema, allOf: undefined }, resolve, depth + 1) : {});
-  if (schema.oneOf || schema.anyOf) return exampleFor((schema.oneOf || schema.anyOf)[0], resolve, depth + 1);
+  if (schema.allOf) return schema.allOf.map((s) => exampleFor(s, resolve, depth + 1, inner, budget)).reduce((a, b) => (b && typeof b === 'object' && !Array.isArray(b) ? { ...a, ...b } : a), schema.properties ? exampleFor({ ...schema, allOf: undefined }, resolve, depth + 1, inner, budget) : {});
+  if (schema.oneOf || schema.anyOf) return exampleFor((schema.oneOf || schema.anyOf)[0], resolve, depth + 1, inner, budget);
   const type = Array.isArray(schema.type) ? schema.type.find((t) => t !== 'null') : schema.type;
-  if (type === 'object' || schema.properties) return Object.fromEntries(Object.entries(schema.properties || {}).filter(([, v]) => !(resolve(v) || {}).writeOnly).map(([k, v]) => [k, exampleFor(v, resolve, depth + 1)]));
-  if (type === 'array') return [exampleFor(schema.items || {}, resolve, depth + 1)];
+  if (type === 'object' || schema.properties) return Object.fromEntries(Object.entries(schema.properties || {}).filter(([, v]) => !(resolve(v) || {}).writeOnly).map(([k, v]) => [k, exampleFor(v, resolve, depth + 1, inner, budget)]));
+  if (type === 'array') return [exampleFor(schema.items || {}, resolve, depth + 1, inner, budget)];
   if (type === 'integer' || type === 'number') return schema.minimum ?? (type === 'integer' ? 1 : 1.5);
   if (type === 'boolean') return true;
   return type === 'string' || !type ? textFor(schema) : null;
@@ -145,7 +149,8 @@ function fromHar(doc) {
     if (!request || !response || response.status < 200) continue;
     const type = String(response.content && response.content.mimeType || '').split(';')[0];
     if (/^(image|font|text\/css|text\/javascript|application\/javascript|video|audio)/.test(type)) continue;
-    const url = new URL(request.url);
+    let url;
+    try { url = new URL(request.url); } catch { continue; }
     hosts.add(url.host);
     const key = `${request.method} ${url.pathname}`;
     if (!routes.has(key)) { if (routes.size >= MAX_ROUTES) continue; routes.set(key, { name: '', methods: [request.method], path: url.pathname, scenarios: [] }); }
@@ -204,7 +209,12 @@ function fromCurl(text) {
 export function planImport(text, { name } = {}) {
   const kind = detectKind(text);
   if (kind === 'sidedoor') throw new ImportError('This is a Sidedoor file: apply it instead of importing it');
-  const plan = kind === 'curl' ? fromCurl(text) : { openapi: fromOpenApi, postman: fromPostman, har: fromHar }[kind](parseDocument(text));
+  let plan;
+  try { plan = kind === 'curl' ? fromCurl(text) : { openapi: fromOpenApi, postman: fromPostman, har: fromHar }[kind](parseDocument(text)); }
+  catch (error) {
+    if (error instanceof ImportError) throw error;
+    throw new ImportError(`The document does not have the expected structure: ${error.message}`, { cause: error });
+  }
   if (name) plan.name = name;
   return { kind, ...plan, slug: slugify(plan.name) || 'imported-api' };
 }

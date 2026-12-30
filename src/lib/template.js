@@ -63,7 +63,7 @@ const FILTERS = {
   lower: (value) => asText(value).toLowerCase(),
   base64: (value) => Buffer.from(asText(value)).toString('base64'),
   hash: (value, [algorithm = 'sha256']) => { if (!['sha1', 'sha256', 'sha512', 'md5'].includes(algorithm)) throw new TemplateError(`Unknown hash "${algorithm}"`); return createHash(algorithm).update(asText(value)).digest('hex'); },
-  number: (value) => { const n = Number(value); if (!Number.isFinite(n)) throw new TemplateError(`"${value}" is not a number`); return n; },
+  number: (value) => { const n = value && typeof value === 'object' ? NaN : Number(value); if (!Number.isFinite(n)) throw new TemplateError(`"${asText(value)}" is not a number`); return n; },
   string: asText,
   // Marks a value that replaces the quotes around it: "{{request.body.items | raw}}".
   raw: (value) => value,
