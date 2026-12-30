@@ -1,7 +1,6 @@
 // Tests made from what already happened: captured requests become a sequence of
 // events to send and calls to expect. And examples to start from.
 import { tryParse } from '../lib/json.js';
-import { getHeader } from '../lib/hmac.js';
 
 const NOT_SENT = /^(host|content-length|connection|accept-encoding|transfer-encoding|user-agent|accept|x-sidegate-.*|x-forwarded-.*|authorization|proxy-authorization|cookie|.*signature.*|.*hmac.*|x-api-key|traceparent|tracestate|sentry-.*|baggage)$/i;
 const VOLATILE = /(^|[_.-])(id|uuid|key|token|nonce|date|time|timestamp|created|updated|at|expires)$|(id|at|date|time)$/i;
