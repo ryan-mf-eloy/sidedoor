@@ -97,7 +97,7 @@ export function form(key, source) {
 }
 export function isDirty(entry) { return !!entry && plain(entry.value) !== entry.base; }
 export function edit(entry, change) { change(entry.value); entry.errors = {}; entry.failed = null; update(); }
-export function discard(entry) { const source = entry.theirs || entry.base; Object.assign(entry, { value: JSON.parse(source), base: source, theirs: null, errors: {}, failed: null }); update(); }
+export function discard(entry) { const source = entry.theirs || entry.base; Object.assign(entry, { value: JSON.parse(source), base: source, theirs: null, errors: {}, failed: null }); if (entry.discarded) entry.discarded(); update(); }
 export function keepMine(entry) { entry.base = entry.theirs; entry.theirs = null; update(); }
 export function forgetForms(prefix) { for (const key of Object.keys(state.forms)) if (key.startsWith(prefix)) delete state.forms[key]; }
 export function anyDirty() { return Object.values(state.forms).some(isDirty); }

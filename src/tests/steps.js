@@ -185,7 +185,7 @@ async function expect(step, run) {
     label: `${ep.name} received ${wanted}`, summary: { received: found.length, wanted, others: rows.length - found.length }, near, requestIds: found.slice(-20).map((row) => row.id), endpointId: ep.id, own: true,
     ...(last ? { request: { method: last.method, url: last.path, headers: shownHeaders(last.headers), ...shownBody(last.body, run.secrets.clean) } } : {}),
     subject: { count: found.length, ...(last ? { method: last.method, path: last.path, query: last.query, headers: last.headers, text: last.body || '', body: body !== undefined ? body : last.body, ...asNumbers(last.body), status: last.status } : {}) },
-    checks: [{ label: `Received ${wanted}`, passed, actual: found.length, expected: wanted, ...(passed ? {} : { message: `${ep.name} received ${found.length === 0 ? 'none' : found.length}${rows.length > found.length ? ` that match, and ${plural(rows.length - found.length)} that do not` : ''}${found.length < atLeast ? ` in ${withinMs} ms` : ''}` }) }],
+    checks: [{ label: `Received ${wanted}`, passed, actual: found.length, expected: wanted, ...(passed ? {} : { message: `${ep.name} should have received ${wanted}, but got ${found.length === 0 ? 'none' : found.length}${rows.length > found.length ? ` that match, and ${plural(rows.length - found.length)} that do not` : ''}${found.length < atLeast ? ` in ${withinMs >= 1000 ? `${withinMs / 1000} s` : `${withinMs} ms`}` : ''}` }) }],
   };
 }
 

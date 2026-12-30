@@ -64,7 +64,7 @@ test('values are compared the way a person means it', () => {
     ['header', 'content-type', 'contains', 'json', true], ['time', '', '<', 1000, true], ['status', '', 'in', '200, 201', true], ['status', '', 'in', [404], false], ['body', 'id', 'type', 'integer', true], ['body', 'none', 'type', 'null', true],
     ['body', '', 'schema', { type: 'object', required: ['id'], properties: { id: { type: 'string' } } }, false], ['body', '', 'matches', '{"items":[{"sku":"A"}]}', true], ['body', 'items', 'contains', { sku: 'B' }, true], ['variable', 'x', 'equals', 5, true], ['body', 'id', 'regex', '^\\d$', true], ['body', '__proto__', 'exists', undefined, false],
   ]) assert.equal(evaluateCheck({ on, path, op, value }, subject).passed, passed, `${on} ${path} ${op} ${JSON.stringify(value)}`);
-  assert.equal(evaluateCheck({ on: 'status', op: 'equals', value: 201 }, subject).message, 'Status is 201, but got 200');
+  assert.equal(evaluateCheck({ on: 'status', op: 'equals', value: 201 }, subject).message, 'Status should be 201, but got 200');
   assert.deepEqual(checkProblem({ on: 'status', op: '>', value: 'x' }), ['value', 'Must be a number']);
   assert.deepEqual(checkProblem({ on: 'body', op: 'regex', value: '(' })[0], 'value');
   assert.equal(checkProblem({ on: 'status', op: '>', value: '{{min}}' }), null);
@@ -123,12 +123,12 @@ test('a failure says what was expected, what came and stops there, but always cl
     { request: 'GET {{shop}}/me', checks: [{ status: 200 }, { 'body.id': { exists: true } }, { 'body.cookie': '' }] },
     { request: 'GET {{shop}}/echo' },
   ], { cleanup: [{ request: 'GET {{shop}}/broken' }, { request: 'GET {{shop}}/echo?clean=1' }] });
-  assert.equal(result.message, `GET ${base}/me: Status is 200, but got 401; Body id exists, but got nothing`);
+  assert.equal(result.message, `GET ${base}/me: Status should be 200, but got 401; Body id should exist, but got nothing`);
   assert.deepEqual(result.steps.map((s) => s.status), ['failed', 'not_run']);
   assert.deepEqual(result.steps[0].checks.map((c) => c.passed), [false, false, true]);
   assert.deepEqual(result.cleanup.map((s) => s.status), ['failed', 'passed']);
   // No check at all: an error answer is still not a success.
-  assert.match((await bad([{ request: 'GET {{shop}}/broken' }])).message, /Status is less than 400, but got 500/);
+  assert.match((await bad([{ request: 'GET {{shop}}/broken' }])).message, /Status should be less than 400, but got 500/);
   assert.equal((await ok([{ request: 'GET {{shop}}/broken', checks: [{ status: 500 }] }])).status, 'passed');
   const going = await bad([{ request: 'GET {{shop}}/broken', continueOnFailure: true }, { request: 'GET {{shop}}/echo' }]);
   assert.deepEqual(going.steps.map((s) => s.status), ['failed', 'passed']);
@@ -158,7 +158,7 @@ test('steps wait, repeat, depend on values and run at the same time', async () =
   assert.ok(Date.now() - started < 1400, `took ${Date.now() - started} ms`);
   const load = await ok([{ request: 'GET {{shop}}/echo', times: 25, concurrency: 5, checks: [{ status: 200 }, { 'result.answered': 25 }, { 'result.p95': { '<': 5000 } }] }]);
   assert.equal(load.steps[0].summary.sent, 25);
-  assert.match((await bad([{ request: 'GET {{shop}}/me', times: 3 }])).message, /3 of 3: Status is less than 400, but got 401/);
+  assert.match((await bad([{ request: 'GET {{shop}}/me', times: 3 }])).message, /3 of 3: Status should be less than 400, but got 401/);
   assert.match((await bad([{ wait: '5s' }], { timeout: '200ms' })).message, /took longer than 200 ms/);
 });
 
@@ -174,11 +174,11 @@ test('mocks answer as the test wants, and are as before afterwards', async () =>
   assert.equal(after.status, 201);
   // Requests from before the test do not count.
   const none = await bad([{ expect: 'payments', within: '150ms' }]);
-  assert.match(none.message, /Payments received none in 150 ms/);
+  assert.match(none.message, /Payments should have received at least 1 request, but got none in 150 ms/);
   const near = await bad([buy(201), { expect: 'payments', where: { 'body.amount': 1 }, within: '100ms' }]);
-  assert.match(near.message, /received none that match, and 1 request that do not/);
+  assert.match(near.message, /but got none that match, and 1 request that do not/);
   assert.deepEqual(near.steps[1].near[0].differences, ['body amount equals 1']);
-  assert.match((await bad([buy(201), { expect: 'payments', exactly: 0, within: '100ms' }])).message, /received 1/);
+  assert.match((await bad([buy(201), { expect: 'payments', exactly: 0, within: '100ms' }])).message, /should have received no request, but got 1/);
   await ok([{ expect: 'payments', exactly: 0, within: '100ms' }]);
   assert.match((await bad([{ mock: 'payments', respond: 'Nope' }])).message, /no response "Nope". There is: Approved, Declined/);
   assert.match((await bad([{ mock: 'nobody', reset: true }])).message, /no webhook or mock called "nobody"/);
@@ -266,7 +266,7 @@ test('values from outside stay values, whoever passes them on', async () => {
 test('checks can name a place with a variable, and rounds that run together keep apart', async () => {
   const at = (op) => ({ request: 'POST {{shop}}/login', checks: [{ 'body.user.roles[{{i}}]': op }], save: { role: 'body.user.roles[{{i}}]' } });
   await ok([{ set: { i: 0 } }, at({ exists: true }), at('admin'), { check: { 'variable.role': 'admin' } }]);
-  assert.match((await bad([{ set: { i: 0 } }, at({ exists: false })])).message, /does not exist, but got admin/);
+  assert.match((await bad([{ set: { i: 0 } }, at({ exists: false })])).message, /should not exist, but got admin/);
   await ok([{ group: [{ set: { mine: '{{who}}' } }, { wait: 20 }, { check: { 'variable.mine': '{{who}}' } }], each: ['a', 'b', 'c'], as: 'who', parallel: true }, { check: { 'variable.mine': 'c' } }]);
   await sg.call('POST', '/tests', { body: { name: 'Inner clean-up', steps: [{ wait: 1 }], cleanup: [{ set: { x: 1 } }] } });
   await sg.call('POST', '/tests', { body: { name: 'Outer clean-up', steps: [{ wait: 1 }], cleanup: [{ test: 'Inner clean-up' }] } });
@@ -289,7 +289,7 @@ test('credentials are cut out of everything a result says', async () => {
 
 test('a call counts when it comes in, and starting over undoes what the test chose', async () => {
   await sg.mock({ slug: 'slow', name: 'Slow', path: '/', scenarios: [{ name: 'Late', status: 200, delay: 800 }] });
-  assert.match((await bad([{ group: [{ request: `GET ${sg.url}/slow` }, { group: [{ wait: 100 }, { expect: 'slow', exactly: 0, within: '200ms' }] }], parallel: true }])).message, /Slow received 1/);
+  assert.match((await bad([{ group: [{ request: `GET ${sg.url}/slow` }, { group: [{ wait: 100 }, { expect: 'slow', exactly: 0, within: '200ms' }] }], parallel: true }])).message, /Slow should have received no request, but got 1/);
   const buy = (status) => ({ request: 'POST {{shop}}/checkout', body: { amount: 1 }, checks: [{ status }] });
   await ok([{ mock: 'payments', respond: 'Declined' }, buy(402), { mock: 'payments', reset: true }, buy(201), { mock: 'payments', fail: 3 }, { mock: 'payments', reset: true }, buy(201)]);
 });

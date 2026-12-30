@@ -79,7 +79,7 @@ you change that.
 | Read only | yes | asks | no | no | no | no | no | no |
 | Build | yes | yes | yes | yes | asks | asks | asks | no |
 | Full | yes | yes | yes | yes | yes | yes | yes | asks |
-| Always ask | yes | yes | asks | asks | asks | asks | asks | asks |
+| Ask before changes | yes | yes | asks | asks | asks | asks | asks | asks |
 
 ![An agent asks to forward a webhook to another address](screenshots/approval.webp)
 

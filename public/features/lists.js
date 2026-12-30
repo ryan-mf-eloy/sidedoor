@@ -9,7 +9,7 @@ import { badge, button, callName, code, codeEditor, confirm, copyButton, copyIco
 import { importScreen, mockStart, packScreen } from './import.js';
 import { sdlCheck } from './realtime.js';
 import { emptyWay, newFlow, wayCard } from './how.js';
-import { bareName, examplePath, paramsOf, pathHint, suggestionsFor } from './mock.js';
+import { bareName, exampleBody, examplePath, paramsOf, pathHint, routesOf, suggestionsFor } from './mock.js';
 import { WORKSPACE_COLORS, WORKSPACE_ICONS, workspaceColor, workspaceIcon } from '../components/icons.js';
 
 export const endpointHref = (endpoint) => href('endpoint', { id: endpoint.id, tab: '' });
@@ -50,8 +50,8 @@ const removeSample = (sample) => mutate(async () => {
 }, { busy: 'sample', done: t('Sample data removed') });
 function sampleCard(sample) {
   const look = (icon_, title, text, to) => h('a', { class: 'choice', href: to }, icon(icon_, { w: 20 }), h('span', {}, h('span', { class: 'strong' }, title), h('br', {}), h('span', { class: 'muted small' }, text)));
-  return h('section', { class: 'card stack' }, h('div', { class: 'row wrap' }, h('div', { class: 'grow' }, h('h2', {}, t('Look around in the sample')), h('p', { class: 'small muted' }, t('A shop pays through a payments API that does not exist, and is told when the payment is confirmed.'))), button(t('Remove sample data'), () => removeSample(sample), { small: true, icon: 'trash', disabled: state.busy.sample })),
-    h('div', { class: 'ways' }, look('mock', t('See a mock answer'), t('A call to the payments API, and what it answered.'), sample.call ? href('request', { id: sample.mock, request: sample.call }) : href('endpoint', { id: sample.mock, tab: 'overview' })),
+  return h('section', { class: 'card stack' }, h('div', { class: 'row wrap' }, h('div', { class: 'grow' }, h('h2', {}, t('Look around in the sample')), h('p', { class: 'small muted' }, t('A shop pays through a payments API that does not exist, and is told when the payment is confirmed.'))), button(t('Remove sample data'), () => confirm({ title: t('Remove the sample data?'), text: t('The mock, the webhook and the test of the sample are deleted, with their requests and everything you changed in them.'), action: t('Remove'), danger: true, run: () => removeSample(sample) }), { small: true, icon: 'trash', disabled: state.busy.sample })),
+    h('div', { class: 'ways' }, look('mock', t('See a mock answer'), t('A call to the payments API, and what it answered.'), sample.call ? href('request', { id: sample.mock, request: sample.call }, { tab: 'response' }) : href('endpoint', { id: sample.mock, tab: 'overview' })),
       look('webhook', t('See a webhook that came in'), t('The confirmation the shop received afterwards.'), href('endpoint', { id: sample.hook, tab: 'traffic' })),
       look('flask', t('Run a test'), t('It pays, and checks that the shop was told once.'), href('test', { test: sample.test, part: '' }))));
 }
@@ -73,6 +73,8 @@ function onboarding() {
 }
 // A command typed by hand cannot sign a request.
 export const needsSignature = (endpoint) => !!(endpoint.config.hmac.enabled && endpoint.config.hmac.reject);
+// What the mock reads from a request, if it does.
+const sampleBody = (endpoint) => { const body = endpoint.type === 'mock' && endpoint.protocol === 'http' && routesOf(endpoint)[0] && exampleBody(routesOf(endpoint)[0]); try { return body ? JSON.stringify(JSON.parse(body)) : '{"type":"test.event","id":"evt_1"}'; } catch { return '{"type":"test.event","id":"evt_1"}'; } };
 export function sampleCurl(endpoint) {
   const url = endpoint.type === 'mock' && endpoint.protocol === 'http' ? `${endpoint.urls.local}${endpoint.path === '/' ? '' : examplePath(endpoint.path)}` : endpoint.urls.local;
   if (endpoint.protocol === 'graphql') return `curl -X POST ${url} \\\n  -H 'content-type: application/json' \\\n  -d '{"query":"{ __typename }"}'`;
@@ -80,7 +82,7 @@ export function sampleCurl(endpoint) {
   if (endpoint.protocol === 'socketio') return `// npm install socket.io-client\nio('${endpoint.urls.socketio.local}${endpoint.urls.socketio.namespace}', { path: '${endpoint.urls.socketio.path}' })`;
   const verb = endpoint.type === 'mock' ? endpoint.method || 'POST' : 'POST';
   const auth = endpoint.config.auth.enabled && endpoint.config.auth.method === 'bearer' ? ` \\\n  -H 'authorization: Bearer <token>'` : '';
-  return `curl -X ${verb} ${url}${auth}${['GET', 'HEAD'].includes(verb) ? '' : ` \\\n  -H 'content-type: application/json' \\\n  -d '{"type":"test.event","id":"evt_1"}'`}`;
+  return `curl -X ${verb} ${url}${auth}${['GET', 'HEAD'].includes(verb) ? '' : ` \\\n  -H 'content-type: application/json' \\\n  -d '${sampleBody(endpoint).replaceAll("'", "'\\''")}'`}`;
 }
 
 function chart(series, period) {

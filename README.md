@@ -243,7 +243,7 @@ sidegate test --file sidegate.yaml --start "npm start" --wait-for http://localho
 ✗ A paid order reaches the provider once [small] (46 ms)
     ✓ Buy (39 ms)
     ✗ Payments received exactly 1 request (2 ms)
-        Payments received 2
+        Payments should have received exactly 1 request, but got 2
           request: POST /payments/charges
 ✓ A refused card is explained (9 ms)
 ✓ A repeated event is handled once (12 ms)

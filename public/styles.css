@@ -236,6 +236,8 @@ dialog::backdrop { background: var(--scrim); }
 .banner { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 9px 24px; font-size: var(--fs-sm); background: var(--warning-bg); }
 .banner.danger { background: var(--danger-bg); }
 main { flex: 1; min-height: 0; overflow-y: auto; }
+/* Hidden texts are placed inside what scrolls, or they would make the page itself scroll. */
+main, .sidebar, .feed, .preview, .route-list, .step-list, .dialog-body { position: relative; }
 main:focus-visible { outline: none; }
 /* Every page starts at the same edge, so that nothing jumps between them. */
 .page { max-width: 1280px; padding: 24px 24px 60px; display: flex; flex-direction: column; gap: var(--sp-5); }

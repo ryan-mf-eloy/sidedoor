@@ -1,4 +1,5 @@
 // Tests, environments and runs over the admin API.
+import { localBase } from '../config.js';
 import { ApiError } from './router.js';
 import { callRoute } from './call.js';
 import { MASK } from '../lib/secrets.js';
@@ -15,6 +16,7 @@ const NAME = /^[A-Za-z_][\w-]*$/;
 const NOT_DEFINITION = ['id', 'workspaceId', 'version', 'position', 'createdAt', 'updatedAt', 'nextRunAt', 'last', 'recent', 'baseVersion', 'limits'];
 const definitionOf = (input) => Object.fromEntries(Object.entries(input).filter(([key]) => !NOT_DEFINITION.includes(key)));
 
+const sorted = (value) => (Array.isArray(value) ? value.map(sorted) : value && typeof value === 'object' ? Object.fromEntries(Object.keys(value).sort().map((key) => [key, sorted(value[key])])) : value);
 export function checked(input) {
   const { value, problems } = normalize(input);
   if (problems) { const [first, message] = Object.entries(problems)[0]; throw new ApiError(400, `${first}: ${message}`, problems); }
@@ -101,6 +103,7 @@ export function addTestRoutes(r) {
       for (let n = 2; (found = ctx.store.getEndpointBySlug(slug)) && found.workspace_id !== workspaceId; n++) slug = `${example.mock.slug}-${n}`;
       if (!found) await callRoute(ctx, 'POST', '/endpoints', { body: { ...example.mock, slug, type: 'mock', workspaceId }, actor });
       test = JSON.parse(JSON.stringify(test).replaceAll(`"${example.mock.slug}"`, `"${slug}"`));
+      test.description = `Uses the mock “${example.mock.name}”. Point your app to ${localBase(ctx.config)}/${slug} instead of the real provider, then change the variable baseUrl to the address of your app.`;
     }
     return create(ctx, workspaceId, checked(test), { rename: true, limits: limitsFor(actor) });
   });
@@ -164,7 +167,9 @@ export function addTestRoutes(r) {
     const { workspaceId, definition, wait, ...options } = body;
     // One that is being edited is not the stored test: its result says nothing about that.
     const stored = definition && typeof definition.id === 'string' ? ctx.tests.store.get(definition.id) : null;
-    const same = (test) => JSON.stringify(shortTest(stored)) === JSON.stringify(shortTest(test));
+    // Both with everything filled in: what is stored may leave out what is usual.
+    const plain = (test) => JSON.stringify(sorted(shortTest(test)));
+    const same = (test) => { const { value } = normalize(definitionOf(stored)); return plain(value || stored) === plain(test); };
     const written = definition ? checked(definitionOf(definition)) : null;
     const saved = !!stored && same(written);
     const run = ctx.tests.run({ ...options, workspaceId: workspaceOf(ctx, workspaceId), ...(written ? { definition: { ...written, id: saved ? stored.id : null, ...(saved ? { limits: stored.limits } : {}) } } : {}), trigger: actor.kind === 'agent' ? 'agent' : stored && !saved ? 'draft' : body.trigger || (actor.kind === 'ui' ? 'manual' : 'api') });

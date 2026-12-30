@@ -34,6 +34,8 @@ All notable changes are listed here. The format follows
   the order a call goes through them.
 - A result comes first and says what to do about it: a missing signing secret, an app that is
   not running, unsaved changes, the step of a test that failed and why.
+- A callback to a webhook of Sidegate can be signed the way that webhook expects, with one
+  click. A request that failed and arrived when it was sent again says so.
 - Requests sent from Sidegate are marked in the list. Lists of a mock show the path.
 - Addresses may be written without `http://`.
 - Connecting an agent asks what it may do instead of starting with a choice.

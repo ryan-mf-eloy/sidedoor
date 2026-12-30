@@ -72,8 +72,8 @@ test('a test is written, run, corrected and kept', options, async (t) => {
   await page.getByRole('button', { name: 'JSON', exact: true }).click();
   await page.locator('sd-json-editor textarea').first().fill('{ "total": 4990 }');
   await page.getByRole('button', { name: 'Run without saving' }).click();
-  await page.getByText('Status is 200').waitFor();
-  await page.getByText('Got 201').waitFor();
+  await page.getByText('Status should be 200, but got 201').waitFor();
+  await page.getByText('Got 201', { exact: true }).waitFor();
   assert.deepEqual(await signs(page), ['Failed']);
 
   // The answer is there to take checks and values from.
@@ -383,6 +383,17 @@ test('the first environment changes nothing, and a failure is explained at the t
   // The step that failed opens by itself, with the reason above everything else.
   await page.getByText('Failed at “Read it”:').waitFor();
   await page.getByText(`Goes to ${base}/orders/ord_8`).waitFor();
+  // Only the page scrolls, never the frame around it.
+  const outside = () => page.evaluate(() => document.documentElement.scrollHeight - document.documentElement.clientHeight);
+  await page.setViewportSize({ width: 390, height: 700 });
+  assert.equal(await outside(), 0);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  // What was tried and thrown away is not shown as the state of the test.
+  await page.getByLabel('Address').fill('{{baseUrl}}/orders/ord_7');
+  await page.getByRole('button', { name: 'Run without saving' }).click();
+  await page.getByText('Failed at “Read it”:').waitFor({ state: 'detached' });
+  await page.getByRole('button', { name: 'Discard' }).click();
+  await page.getByText('Failed at “Read it”:').waitFor();
   // Renamed where it stands.
   await page.getByRole('button', { name: 'Rename' }).click();
   await page.getByLabel('Name of the test').fill('Orders are kept');

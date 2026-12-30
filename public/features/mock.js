@@ -5,7 +5,7 @@ import { number, plural, t } from '../core/i18n.js';
 import { edit, form, isDirty, mutate, openDialog, removeWithUndo, state, submit, toast, update, visible } from '../core/store.js';
 import { refreshLists, go, loadEndpoint, loadRuns, openRun, replaceQuery } from '../core/data.js';
 import { behaviorDraft, behaviorForApi, eventDraft, eventForApi, headersFromText, headersToText, numeric, previewTemplate } from '../core/drafts.js';
-import { badge, button, code, codeEditor, confirm, dialogView, field, input, method, METHODS, miniToggle, moreMenu, note, saveBar, searchInput, select, status as statusMark, suggest, templateInput, templateSuggestions, textarea, toggle } from '../components/base.js';
+import { badge, button, code, codeEditor, confirm, dialogView, field, input, menu, method, METHODS, miniToggle, moreMenu, note, saveBar, searchInput, select, status as statusMark, suggest, templateInput, templateSuggestions, textarea, toggle } from '../components/base.js';
 import { PROVIDERS } from './lists.js';
 import { credentials } from './endpoint.js';
 import { answerText } from './how.js';
@@ -276,10 +276,12 @@ export function condition(rule, name, change, id, mock = false) {
     h('div', { style: 'flex:1 1 130px' }, select(op, opOptions(), (v) => change('op', v), { 'aria-label': t('Comparison') })()),
     !/exists$/.test(rule.op) && h('div', { style: 'flex:1 1 130px' }, input(rule.value, (v) => change('value', v), { mono: true, 'aria-label': t('Value'), placeholder: t('value') })({ id: `${id}-value` })));
 }
+// A rule is stored as soon as it is added, and cannot be without a field to look at.
+const NO_FIELD = 'field';
 function matching(endpoint, route) {
   const list = visible(route.matchRules);
   const targets = route.scenarios.map((item) => [item.id, item.name]);
-  const add = () => mutate(async () => { await api.post(`${base(endpoint)}/match-rules`, { ...(route.id ? { routeId: route.id } : {}), when: 'body', key: t('field'), op: 'equals', value: '', then: (route.scenarios.find((item) => !item.active) || route.scenarios[0]).id, enabled: true }); await reload(endpoint); });
+  const add = () => mutate(async () => { await api.post(`${base(endpoint)}/match-rules`, { ...(route.id ? { routeId: route.id } : {}), when: 'body', key: NO_FIELD, op: 'equals', value: '', then: (route.scenarios.find((item) => !item.active) || route.scenarios[0]).id, enabled: true }); await reload(endpoint); });
   // Made here, so that a rule does not send the person away and back.
   const newResponse = async (change) => {
     const created = await mutate(() => api.post(`${base(endpoint)}/scenarios`, { ...(route.id ? { routeId: route.id } : {}), name: t('Error'), status: 422, body: `{\n  "error": "${t('Not accepted')}"\n}`, contentType: 'application/json' }));
@@ -290,7 +292,7 @@ function matching(endpoint, route) {
   return h('section', { class: 'card stack' },
     h('div', { class: 'row wrap' }, h('div', { class: 'grow' }, h('h3', {}, t('Choose a response by request')), h('p', { class: 'small muted' }, t('The first rule that matches decides, whatever response is active.'), !list.length && ` ${t('For example: when the body field amount is greater than 10000, answer “Declined”.')}`)), button(t('Add rule'), add, { small: true, icon: 'plus', disabled: !route.scenarios.length })),
     list.map((rule, i) => {
-      const read = (r) => ({ when: r.when, key: r.key || '', op: r.op, value: r.value || '', then: r.then, enabled: !!r.enabled, match: (r.conditions && r.conditions.match) || 'all', more: ((r.conditions && r.conditions.items) || []).map((item) => ({ when: item.when, key: item.key || '', op: item.op, value: item.value || '' })) });
+      const read = (r) => ({ when: r.when, key: r.key === NO_FIELD && r.when === 'body' && !r.value ? '' : r.key || '', op: r.op, value: r.value || '', then: r.then, enabled: !!r.enabled, match: (r.conditions && r.conditions.match) || 'all', more: ((r.conditions && r.conditions.items) || []).map((item) => ({ when: item.when, key: item.key || '', op: item.op, value: item.value || '' })) });
       const entry = form(formKey(endpoint, route, `match-${rule.id}`), read(rule));
       const { value } = entry;
       const change = (key, v) => edit(entry, (f) => { f[key] = v; });
@@ -380,6 +382,18 @@ function editCallback(endpoint, scenario, event = null, others = []) {
       delete state.forms[key];
       await reload(endpoint);
     };
+    const hooks = state.endpoints.filter((item) => item.type === 'inspector' && item.protocol === 'http');
+    // One of our own that asks for a signature or a password: both ends are known here.
+    const hook = hooks.find((item) => [item.urls.local, item.urls.public].filter(Boolean).some((url) => request.url === url || request.url.startsWith(`${url}/`)));
+    const asks = hook && { sign: hook.config.hmac.enabled && !request.hmac.enabled, login: hook.config.auth.enabled && !request.auth.enabled };
+    const known = hook && (!asks.sign || !!EVENT_PROVIDERS[hook.config.hmac.provider]);
+    const comply = () => mutate(async () => {
+      const { hmac, auth } = await api.get(`/endpoints/${hook.id}/secrets`);
+      edit(entry, () => {
+        if (asks.sign) { const { provider } = hook.config.hmac; const [algo, header, encoding] = EVENT_PROVIDERS[provider]; Object.assign(request.hmac, { enabled: true, provider, algo, header, encoding, ...(provider === 'custom' ? { algo: hook.config.hmac.algo || algo, header: hook.config.hmac.header || header, encoding: hook.config.hmac.encoding || encoding } : {}), secret: hmac.secret }); }
+        if (asks.login) Object.assign(request.auth, hook.config.auth, auth, { enabled: true });
+      });
+    });
     // Filled in with the answer this callback comes after.
     const answer = previewTemplate(scenario.body || '');
     const sampleOf = (text) => previewTemplate(text, { response: { status: scenario.status, body: answer } });
@@ -389,7 +403,8 @@ function editCallback(endpoint, scenario, event = null, others = []) {
       body: h('form', { class: 'stack', onsubmit: (e) => { e.preventDefault(); save(); } },
         field(t('Name'), input(value.name, change(value, 'name'), { placeholder: t('e.g. Payment confirmed') }), { error: errors.name, id: 'ev-name' }),
         !event && others.length > 0 && toggle(t('After every response of this route'), value.everywhere, () => edit(entry, () => { value.everywhere = !value.everywhere; }), { hint: t('Off: only after “{name}”.', { name: scenario.name }) }),
-        h('div', { class: 'row top wrap' }, h('div', { style: 'width:120px' }, field(t('Method'), select(request.method, METHODS, change(request, 'method')), { id: 'ev-method' })), h('div', { style: 'flex:1 1 260px' }, field(t('Send to'), templateInput(request.url, change(request, 'url'), suggestions, { placeholder: 'http://localhost:3000/webhook' }), { error: errors['request.url'], id: 'ev-url', hint: t('An address of your app, or of a webhook here to look at it.') })), h('div', { style: 'width:130px' }, count(t('Delay (ms)'), 'delayMs'))),
+        h('div', { class: 'row top wrap' }, h('div', { style: 'width:120px' }, field(t('Method'), select(request.method, METHODS, change(request, 'method')), { id: 'ev-method' })), h('div', { style: 'flex:1 1 260px' }, field(t('Send to'), templateInput(request.url, change(request, 'url'), suggestions, { placeholder: 'http://localhost:3000/webhook' }), { error: errors['request.url'], id: 'ev-url', hint: h('span', {}, t('An address of your app, or of a webhook here to look at it.'), hooks.length > 0 && [' ', menu((props) => h('button', { type: 'button', class: 'link', ...props }, t('Choose a webhook')), hooks.map((item) => ({ label: item.name, icon: 'webhook', run: () => edit(entry, () => { request.url = item.urls.local; request.method = 'POST'; }) })))]) })), h('div', { style: 'width:130px' }, count(t('Delay (ms)'), 'delayMs'))),
+        hook && (asks.sign || asks.login) && note('warning', h('div', { class: 'row wrap' }, h('span', { class: 'grow' }, asks.sign ? t('{name} checks signatures and refuses what is not signed.', { name: hook.name }) : t('{name} asks for credentials.', { name: hook.name })), known && button(asks.sign ? t('Sign it as it expects') : t('Send what it expects'), comply, { small: true }))),
         h('div', { class: 'field' }, h('span', { class: 'label' }, t('Body')), codeEditor(request.payload, change(request, 'payload'), { language: languageOf(request.contentType), rows: 7, label: t('Body'), suggestions })),
         h('details', {}, h('summary', {}, t('Preview')), h('div', { style: 'margin-top:8px' }, code(`${request.method} ${sampleOf(request.url)}\n${sampleOf(request.headersText)}\n\n${sampleOf(request.payload)}`, { language: 'http', id: 'event-preview' }))),
         h('details', { open: more || undefined }, h('summary', {}, t('Signature, credentials, repeats and headers')), h('div', { class: 'stack loose', style: 'margin-top:12px' },

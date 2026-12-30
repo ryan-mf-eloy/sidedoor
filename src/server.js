@@ -224,8 +224,10 @@ export async function boot(overrides) {
   app.startFunnelPoll();
   const { adminHost, adminPort } = app.config;
   const shownHost = adminHost === '0.0.0.0' ? 'localhost' : adminHost;
+  const tunnel = app.store.getFunnel();
+  const reached = tunnel.active && tunnel.base_url ? `, and ${tunnel.base_url}` : ['0.0.0.0', '::'].includes(app.config.ingestHost) ? '  (this computer and your network)' : '  (this computer only)';
   // eslint-disable-next-line no-console
-  console.log(`\n  Sidegate\n  ▸ Admin UI   http://${shownHost}:${adminPort}\n  ▸ Ingest     ${localBase(app.config)}  (funnel-exposed)\n  ▸ Database   ${app.config.dbPath}\n${app.tokenFile ? `  ▸ Sign-in    token stored in ${app.tokenFile}\n` : ''}`);
+  console.log(`\n  Sidegate\n  ▸ Interface  http://${shownHost}:${adminPort}\n  ▸ Webhooks and mocks  ${localBase(app.config)}${reached}\n  ▸ Database   ${app.config.dbPath}\n${app.tokenFile ? `  ▸ Sign-in    token stored in ${app.tokenFile}\n` : ''}`);
   let stopping = false;
   const shutdown = async (code) => {
     if (stopping) process.exit(code || 130); // second signal: leave now

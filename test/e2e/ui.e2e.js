@@ -742,7 +742,7 @@ test('an agent is installed in a client, asks, and is answered on the screen', o
     assert.ok(logos.every(({ plain }) => plain), JSON.stringify(logos));
   }
   await page.getByRole('button', { name: /^Cursor/ }).click();
-  await page.getByRole('radio', { name: /^Always ask/ }).click();
+  await page.getByRole('radio', { name: /^Ask before changes/ }).click();
   await page.getByRole('button', { name: 'Continue' }).click();
   await page.getByText('This file will be changed').waitFor();
   assert.equal(existsSync(join(home, '.cursor', 'mcp.json')), false, 'nothing is written before the person agrees');
@@ -895,6 +895,7 @@ test('an empty app can be filled with sample data', options, async (t) => {
   await page.getByText('Passed', { exact: true }).first().waitFor();
   await page.goto(own.adminUrl);
   await page.getByRole('button', { name: 'Remove sample data' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Remove', exact: true }).click();
   await page.getByRole('heading', { name: 'Receive webhooks' }).waitFor();
   assert.deepEqual([(await api(own, 'GET', '/endpoints')).json.length, (await api(own, 'GET', '/tests')).json.tests.length], [0, 0]);
   assert.ok(all.every((item) => item.status < 400 || item.outcome === 'forward_failed'), JSON.stringify(all.map((item) => [item.path, item.status])));
@@ -984,6 +985,24 @@ async function becomesRuns(id, count) {
   for (let i = 0; i < 80; i++) { if ((await api(app, 'GET', `/endpoints/${id}/event-runs`)).json.length === count) return; await new Promise((r) => { setTimeout(r, 25); }); }
   assert.fail(`never ${count} runs`);
 }
+test('a callback can be signed the way a webhook here expects it', options, async (t) => {
+  const mock = await create({ type: 'mock', name: 'Signs', slug: 'signs-ui', method: 'POST', path: '/pay', body: '{"id":"p_1"}' });
+  await create({ type: 'inspector', name: 'Picky', slug: 'picky-ui', validate: true, provider: 'stripe', secret: 'whsec_picky' });
+  const page = await open(t, `#/endpoints/${mock.id}/behavior?part=callbacks`);
+  const dialog = page.getByRole('dialog');
+  await page.getByRole('button', { name: 'Add callback' }).click();
+  await dialog.getByLabel('Name').fill('paid');
+  await dialog.getByRole('button', { name: 'Choose a webhook' }).click();
+  await page.getByRole('menuitem', { name: 'Picky' }).click();
+  await dialog.getByText('Picky checks signatures').waitFor();
+  await dialog.getByRole('button', { name: 'Sign it as it expects' }).click();
+  await dialog.getByText('Picky checks signatures').waitFor({ state: 'detached' });
+  await dialog.getByRole('button', { name: 'Add callback' }).click();
+  await dialog.waitFor({ state: 'detached' });
+  await page.getByRole('button', { name: 'Call it' }).first().click();
+  await dialog.getByRole('button', { name: 'Send', exact: true }).click();
+  await dialog.getByText(/^Then sent to .*picky-ui, which answered 200\.$/).waitFor();
+});
 
 test('a menu covers the card it belongs to, and pages start at the same edge', options, async (t) => {
   const hook = await webhook('covered');

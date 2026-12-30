@@ -28,7 +28,9 @@ export const OUTCOME_LIST = Object.entries(OUTCOMES).map(([id, [label]]) => [id,
 export const isCall = (request) => ['mock', 'unmatched'].includes(request.outcome) || !!request.scenarioId;
 export const callName = (request, call = isCall(request)) => (call ? request.path : request.event || request.path);
 // Sent from here, by hand or by a test, and not by somebody else.
-export const originBadge = (request) => (request.origin === 'test' ? badge(t('Test'), 'info') : request.origin === 'replay' ? badge(t('Again'), 'info') : null);
+export const originBadge = (request) => (request.origin ? h('span', { title: request.origin === 'test' ? t('Sent from Sidegate') : t('An earlier request, sent again from Sidegate') }, badge(request.origin === 'test' ? t('From here') : t('Sent again'), 'info')) : null);
+// One that failed at first and arrived when it was sent once more.
+export const resentBadge = ({ status: first, resentStatus }) => (first >= 400 && resentStatus && resentStatus < 400 ? badge(t('Later {status}', { status: resentStatus }), 'success') : null);
 export function outcomeInfo(request) {
   if (request.note === 'no-secret-configured') return ['No signing secret', 'danger'];
   if (request.outcome === 'unauthorized' && request.signature === 'invalid') return ['Invalid signature', 'danger'];

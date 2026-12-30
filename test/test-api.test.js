@@ -228,7 +228,7 @@ test('the command runs a file on its own, with the app under test, and reports f
   }
   if (twice) { assert.equal(await twice, 130); await assert.rejects(fetch(`http://127.0.0.1:${port + 2}/`), 'nothing of the program is left'); }
   assert.equal(all.code, 1, all.stderr);
-  assert.match(all.stdout, /✓ Ping[\s\S]*✗ Broken[\s\S]*Status is less than 400, but got 404[\s\S]*1 passed, 1 failed/);
+  assert.match(all.stdout, /✓ Ping[\s\S]*✗ Broken[\s\S]*Status should be less than 400, but got 404[\s\S]*1 passed, 1 failed/);
   assert.equal(smoke.code, 0, smoke.stderr);
   assert.match(readFileSync(join(dir, 'report.xml'), 'utf8'), /<testsuites name="Ping" tests="1" failures="0"/);
   assert.equal(started.code, 0, started.stderr);
@@ -338,4 +338,17 @@ test('an empty value of an environment leaves the word to the test, and slips ar
   assert.match((await run([{ set: { token: 1 } }, { request: 'GET http://a.test/{{tokne}}' }])).message, /There is "token"$/);
   assert.match((await run([{ set: { a: 1 } }, { request: 'GET http://a.test/{{orderId}}' }])).message, /"orderId" has no value$/);
   assert.match((await run([{ request: 'GET localhost:9/x' }])).message, /No answer from GET http:\/\/localhost:9\/x/);
+});
+
+test('an example that was not changed counts as its own run, and says where its mock is', async (t) => {
+  const app = await boot(t);
+  const made = await ok(app, 'POST', '/tests/examples/provider', {});
+  assert.match(made.description, /Point your app to http:\/\/[^ ]+\/payments instead/);
+  const run = (definition) => ok(app, 'POST', '/test-runs', { wait: true, definition });
+  // As the editor sends it: other order, everything filled in or left out.
+  const { id, name, steps, variables, suite, description } = await ok(app, 'GET', `/tests/${made.id}`);
+  await run({ steps, variables, description, suite, name, id, cleanup: [], tags: [] });
+  assert.equal((await ok(app, 'GET', `/test-runs?test=${made.id}`)).length, 1);
+  await run({ steps: steps.slice(1), variables, description, suite, name, id });
+  assert.equal((await ok(app, 'GET', `/test-runs?test=${made.id}`)).length, 1, 'a changed one is not the stored test');
 });

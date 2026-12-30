@@ -140,8 +140,11 @@ export function evaluateCheck(check, subject, show = (value) => value) {
     // A pattern that cannot answer is a failure, also for "does not match".
     if (problem || SIMPLE.regex[0](actual, value) === null) return done(false, says(value), problem ? `The pattern ${value} is not valid: ${problem}` : `The pattern ${value} took too long`);
   }
-  return done(test(actual, value), says(wish), `${name} ${says(wish)}, but got ${short(seen)}`);
+  return done(test(actual, value), says(wish), `${name} ${should(says(wish))}, but got ${short(seen)}`);
 }
+// "is 201" → "should be 201": what was wished for, not what is.
+const SHOULD = [[/^is not /, 'should not be '], [/^is /, 'should be '], [/^does not /, 'should not '], [/^has /, 'should have '], [/^contains /, 'should contain '], [/^matches /, 'should match '], [/^exists$/, 'should exist']];
+const should = (text) => { const [from, to] = SHOULD.find(([pattern]) => pattern.test(text)) || [/^/, 'should: ']; return text.replace(from, to); };
 const clip = (value) => (typeof value === 'string' && value.length > 2000 ? `${value.slice(0, 2000)}…` : isObject(value) && JSON.stringify(value).length > 4000 ? `${JSON.stringify(value).slice(0, 4000)}…` : value === undefined ? null : value);
 
 // A mistake in the check itself, or null. Values with variables are only known later.

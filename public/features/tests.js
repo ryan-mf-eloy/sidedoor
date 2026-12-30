@@ -3,7 +3,7 @@ import { h } from '../core/vdom.js';
 import * as api from '../core/api.js';
 import { duration, number, plural, relative, stamp, t } from '../core/i18n.js';
 import { closeDialog, edit, form, isDirty, mutate, openDialog, set, state, submit, toast, update } from '../core/store.js';
-import { go, href, loadEndpoints } from '../core/data.js';
+import { go, href, loadEndpoints, loadState } from '../core/data.js';
 import { chooseEnvironment, deleteRun, environmentOf, finished, loadTests, pickResult, runTests, stopRun } from '../core/tests.js';
 import { badge, button, check, code, confirm, dialogView, empty, field, icon, input, linkButton, loading, menu, moreMenu, note, saveBar, searchInput, segmented, select, textarea } from '../components/base.js';
 import { fileInput } from './import.js';
@@ -65,7 +65,7 @@ function testRow(test) {
 let examples = null;
 const loadExamples = () => { if (!examples) { examples = []; api.get('/tests/examples').then((list) => { examples = list; update(); }, () => {}); } };
 const EXAMPLE_ICON = { api: 'send', webhook: 'webhook', provider: 'mock' };
-const useExample = async (id) => { const made = await mutate(() => api.post(`/tests/examples/${id}`, { workspaceId: state.workspace })); if (made) { await Promise.all([loadTests(), loadEndpoints()]); go('test', { test: made.id, part: '' }); } };
+const useExample = async (id) => { const made = await mutate(() => api.post(`/tests/examples/${id}`, { workspaceId: state.workspace })); if (made) { const before = new Set(state.endpoints.map((item) => item.id)); await Promise.all([loadTests(), loadEndpoints(), loadState()]); const added = state.endpoints.find((item) => !before.has(item.id)); if (added) toast(t('The mock “{name}” was added for this test.', { name: added.name }), { kind: 'success', action: { label: t('Look at it'), run: () => go('endpoint', { id: added.id, tab: 'overview' }) } }); go('test', { test: made.id, part: '' }); } };
 function startHere() {
   return h('div', { class: 'stack' },
     h('div', { class: 'card stack' }, h('div', {}, h('h2', {}, t('Check your app from end to end')), h('p', { class: 'muted' }, t('A test calls your API, sends webhooks, watches what reaches your mocks, and compares everything with what you expect. Run it here, on a schedule or in CI.'))),

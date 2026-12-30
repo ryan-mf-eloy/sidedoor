@@ -250,10 +250,10 @@ async function navigate() {
   }
   if (leaving) forgetForms(leaving);
   shownHash = location.hash;
-  const moved = state.route.name !== route.name || state.route.params.id !== route.params.id;
+  const moved = state.route.name !== route.name || state.route.params.id !== route.params.id || state.route.params.test !== route.params.test;
   await enter(route);
   shownHash = location.hash;
-  if (moved && !state.dialogs.length) { const main = document.getElementById('main'); if (main && !main.contains(document.activeElement)) main.focus({ preventScroll: true }); }
+  if (moved && !state.dialogs.length) { const main = document.getElementById('main'); if (main) main.scrollTop = 0; if (main && !main.contains(document.activeElement)) main.focus({ preventScroll: true }); }
 }
 addEventListener('hashchange', navigate);
 addEventListener('beforeunload', (event) => { if (anyDirty()) event.preventDefault(); });

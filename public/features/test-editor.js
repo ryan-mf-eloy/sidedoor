@@ -5,7 +5,7 @@ import * as api from '../core/api.js';
 import { plural, relative, t } from '../core/i18n.js';
 import { edit, form, isDirty, mutate, state, submit, toast, update } from '../core/store.js';
 import { href, replaceQuery } from '../core/data.js';
-import { environmentOf, finished, isStale, loadTests, runDraft, showRow, stepOutcome, stopRun } from '../core/tests.js';
+import { environmentOf, finished, isStale, loadTests, openTest, runDraft, showRow, stepOutcome, stopRun } from '../core/tests.js';
 import { numeric } from '../core/drafts.js';
 import { NO_VALUE, STEP_TYPES, at, copyOf, findStep, freshStep, moveStep, pathsOf, placeStep, rowsFromCsv, stepForApi, stepSays, stepTitle, tableOf, testDraft, testForApi, textFromTable, upTo, variablesBefore, walkSteps } from '../core/test-drafts.js';
 import { badge, button, codeEditor, field, icon, input, loading, menu, METHODS, miniToggle, moreMenu, note, openMenu, saveBar, segmented, select, suggest, templateInput, templateSuggestions, textarea, toggle } from '../components/base.js';
@@ -43,6 +43,8 @@ export function testScreen() {
     try { await runDraft(test, testForApi(draft)); Object.assign(entry, { errors: {}, failed: null }); }
     catch (error) { if (!error.fields || !Object.keys(error.fields).length) throw error; Object.assign(entry, { errors: error.fields, failed: error.message, notRun: true }); toMistake(); }
   }, { busy: `run-${test.id}` });
+  // A run of what was thrown away says nothing about the test that is left.
+  entry.discarded = () => { if (state.testView && state.testView.own) openTest(test.id).catch(() => {}); };
   shortcuts = { run: () => (busy ? null : run()), save: () => (isDirty(entry) ? save() : null) };
   return h('div', { class: 'page test-page' },
     h('div', { class: 'page-head' },
@@ -53,6 +55,7 @@ export function testScreen() {
       moreMenu(t('More for this test'), [{ label: t('Duplicate'), icon: 'copy', run: () => duplicateTest(test) }, { label: t('See as text'), icon: 'eye', run: () => viewSource(test) }, null, { label: t('Delete…'), icon: 'trash', danger: true, run: () => deleteTest(test) }])),
     h('nav', { class: 'tabs', 'aria-label': t('Parts of this test') }, PARTS().map(([id, label]) => h('a', { key: id, href: href('test', { test: test.id, part: id }), 'aria-current': id === part ? 'page' : undefined }, label))),
     part !== 'runs' && failedLine(entry, view, busy),
+    part === '' && entry.value.description && h('p', { class: 'small muted', style: 'max-width:80ch' }, entry.value.description),
     part !== 'runs' && agentNote(test.limits, true, `/tests/${test.id}`),
     part === 'runs' ? runsPart() : h('form', { class: 'stack', key: part || 'steps', onsubmit: (event) => { event.preventDefault(); save(); }, onkeydown: (event) => { if (event.key === 'Enter' && event.target.tagName === 'INPUT' && !event.defaultPrevented && !(event.ctrlKey || event.metaKey)) event.preventDefault(); } },
       part === '' && stepsPart(test, entry, view, run), part === 'data' && dataPart(entry), part === 'settings' && settingsPart(entry),

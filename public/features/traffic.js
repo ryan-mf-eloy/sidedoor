@@ -4,7 +4,7 @@ import * as api from '../core/api.js';
 import { bytes, clock, day, duration, number, plural, relative, stamp, t } from '../core/i18n.js';
 import { isDirty, removeWithUndo, visible, closeDialog, copyText, edit, form, mutate, openDialog, set, state, submit, throttle, toast, update } from '../core/store.js';
 import { go, href, refreshLists, loadFeed, openRequest, openSession, replaceQuery, showPreview } from '../core/data.js';
-import { button, callName, check, code, confirm, copyButton, copyIcon, dialogView, empty, field, icon, input, isCall, linkButton, loading, menu, method, METHODS, moreMenu, note, originBadge, outcome, OUTCOME_LIST, saveBar, searchInput, segmented, select, status, textarea } from '../components/base.js';
+import { button, callName, check, code, confirm, copyButton, copyIcon, dialogView, empty, field, icon, input, isCall, linkButton, loading, menu, method, METHODS, moreMenu, note, originBadge, outcome, resentBadge, OUTCOME_LIST, saveBar, searchInput, segmented, select, status, textarea } from '../components/base.js';
 import { needsSignature, sampleCurl } from './lists.js';
 import { openSendEvent } from './events.js';
 import { routesOf, ruleText } from './mock.js';
@@ -106,13 +106,16 @@ function answerLine(request, endpoint) {
   return h('p', { class: 'small' }, t('Answered with'), ' ', to ? h('a', { class: 'link', href: to }, name) : name, '. ', h('span', { class: 'muted' }, why));
 }
 // What a mock sent afterwards, right where one looks at the call.
+export const resentLine = ({ resent, status: first }) => (first >= 400 && resent && resent.status && resent.status < 400 ? note('success', t('Sent again {time}: {target} answered {status}.', { time: relative(resent.at), target: String(resent.target || '').replace(/^\w+:\/\//, ''), status: resent.status })) : null);
 export const callbacksOpen = (found) => !!found && !['completed', 'completed_with_failures', 'cancelled', 'failed'].includes(found.status);
+const reasonIn = (text) => { try { const { error, message } = JSON.parse(text); return [error, message].find((item) => typeof item === 'string' && item) || null; } catch { return null; } };
 export function callbackLine(found, endpoint, onfollow) {
   if (!found) return null;
-  const { status: at, target, error, responseStatus, total } = found;
+  const { status: at, target, responseStatus, total, answer } = found;
+  const error = responseStatus ? null : found.error;
   const bad = ['failed', 'completed_with_failures'].includes(at);
   const where = target ? target.replace(/^\w+:\/\//, '') : plural(total, '{n} callback', '{n} callbacks');
-  return note(bad ? 'danger' : at === 'completed' ? 'success' : '', h('div', { class: 'row wrap' }, h('span', { class: 'grow break' }, at === 'completed' ? t('Then sent to {target}, which answered {status}.', { target: where, status: responseStatus || '—' }) : bad ? t('Then sent to {target}, but it failed. {reason}', { target: where, reason: whyNoAnswer(error || '', target) || error || (responseStatus ? t('It answered {status}.', { status: responseStatus }) : '') }) : at === 'cancelled' ? t('The callback was cancelled.') : t('The callback is on its way…')),
+  return note(bad ? 'danger' : at === 'completed' ? 'success' : '', h('div', { class: 'row wrap' }, h('span', { class: 'grow break' }, at === 'completed' ? t('Then sent to {target}, which answered {status}.', { target: where, status: responseStatus || '—' }) : bad ? t('Then sent to {target}, but it failed. {reason}', { target: where, reason: whyNoAnswer(error || '', target) || error || (responseStatus ? (reasonIn(answer) ? t('It answered {status}: {reason}.', { status: responseStatus, reason: reasonIn(answer) }) : t('It answered {status}.', { status: responseStatus })) : '') }) : at === 'cancelled' ? t('The callback was cancelled.') : t('The callback is on its way…')),
     h('a', { class: 'link', href: href('endpoint', { id: endpoint.id, tab: 'deliveries' }, { run: found.runId }), onclick: onfollow }, t('Details'))));
 }
 
@@ -225,7 +228,7 @@ function feedRow(entry, position, total) {
   return memo(entry.id, [entry, selected, chosen, position, total], () => h('div', { ...common, 'aria-checked': String(chosen), onclick: (event) => (event.shiftKey || event.ctrlKey || event.metaKey ? mark(entry.id, { range: event.shiftKey }) : select_(entry)), ondblclick: () => go('request', { id: entry.endpointId, request: entry.id }) },
     h('span', { class: 'tick', title: t('Select'), onclick: (event) => { event.stopPropagation(); mark(entry.id, { range: event.shiftKey }); } }, chosen && icon('check', { w: 11 })),
     h('span', { class: 'time mono muted' }, clock(entry.receivedAt)), method(entry.method),
-    h('span', { class: 'ellipsis' }, entry.pinned && [icon('pin', { w: 12 }), ' '], entry.annotation && [icon('edit', { w: 12 }), ' '], ...rowName(entry), originBadge(entry) && [' ', originBadge(entry)]),
+    h('span', { class: 'ellipsis' }, entry.pinned && [icon('pin', { w: 12 }), ' '], entry.annotation && [icon('edit', { w: 12 }), ' '], ...rowName(entry), originBadge(entry) && [' ', originBadge(entry)], resentBadge(entry) && [' ', resentBadge(entry)]),
     status(entry.status), h('span', { class: 'outcome ellipsis' }, outcome(entry)), h('span', { class: 'size mono muted', title: idOf(entry) || bytes(entry.size) }, idOf(entry) ? `…${idOf(entry).slice(-7)}` : bytes(entry.size))));
 }
 function feedRows(entries) {
@@ -305,7 +308,7 @@ function preview(endpoint) {
     button(t('Back to the list'), () => { Object.assign(state.feed, { preview: null, previewId: null }); replaceQuery({ ...state.feed.filters }); update(); }, { small: true, kind: 'ghost back', icon: 'chevLeft' }),
     h('div', { class: 'row top' }, h('div', { class: 'grow' }, h('h2', { class: 'break' }, callName(request)), h('div', { class: 'row wrap' }, method(request.method), !isCall(request) && h('code', { class: 'break small' }, request.path), status(request.status), outcome(request), originBadge(request))),
       endpoint.protocol === 'http' && linkButton(t('Replay'), href('request', { id: endpoint.id, request: request.id }, { replay: '1' }), { small: true, icon: 'replay' }), linkButton(t('Open'), href('request', { id: endpoint.id, request: request.id }), { small: true, kind: 'primary' }), requestMenu(request, endpoint)),
-    request.annotation && note('', request.annotation), diagnosis(request, endpoint), answerLine(request, endpoint), callbackLine(request.callbacks, endpoint), bodyView(request, 'preview'));
+    request.annotation && note('', request.annotation), diagnosis(request, endpoint), resentLine(request), answerLine(request, endpoint), callbackLine(request.callbacks, endpoint), bodyView(request, 'preview'));
 }
 function requestMenu(request, endpoint) {
   return moreMenu(t('More actions'), [
@@ -354,7 +357,7 @@ function bodyView(request, id) {
   if (!request.body) return h('p', { class: 'muted small' }, request.outcome === 'rate_limited' ? t('The body was not stored.') : t('No body.'));
   const large = /\d{17,}/.test(request.body.slice(0, 50_000));
   return h('div', { class: 'stack tight' },
-    h('div', { class: 'row wrap' }, h('h3', { class: 'grow' }, t('Body')), h('div', { class: 'segmented', role: 'group', 'aria-label': t('View') }, [isForm && ['form', t('Form')], ['formatted', t('Formatted')], tree && ['tree', t('Tree')], ['raw', t('Raw')]].filter(Boolean).map(([value, label]) => h('button', { key: value, type: 'button', 'aria-pressed': String(mode === value), onclick: choose(value) }, label))), copyButton(request.body, `body-${id}`)),
+    h('div', { class: 'row wrap' }, h('h3', { class: 'grow' }, t('Request body')), h('div', { class: 'segmented', role: 'group', 'aria-label': t('View') }, [isForm && ['form', t('Form')], ['formatted', t('Formatted')], tree && ['tree', t('Tree')], ['raw', t('Raw')]].filter(Boolean).map(([value, label]) => h('button', { key: value, type: 'button', 'aria-pressed': String(mode === value), onclick: choose(value) }, label))), copyButton(request.body, `body-${id}`)),
     request.bodyBase64 && h('p', { class: 'small muted' }, t('Decompressed for reading. '), h('button', { class: 'link', type: 'button', onclick: () => mutate(() => api.download(`/requests/${request.id}/body`, 'body.bin')) }, t('Download the original'))),
     large && mode !== 'raw' && h('p', { class: 'small muted' }, t('Numbers are shown exactly as received. JavaScript would round the long ones.')),
     mode === 'form' ? fields(formEntries(request.body), `form-${id}`) : mode === 'tree' && tree ? treeView(request.body, request.id) : code(request.body, { id: `body-${id}`, raw: mode === 'raw' }));
@@ -380,15 +383,13 @@ export function requestScreen(endpoint) {
   if (!request || !endpoint) return loading();
   const tab = state.requestTab;
   const query = [...new URLSearchParams(request.rawQuery || '')];
-  const tabs = [['body', t('Body')], ['headers', t('Headers'), headerEntries(request).length], ['query', t('Query'), query.length], ['response', t('Response')], ['replays', t('Replays'), (state.replays || []).length]];
+  const tabs = [['body', t('Request body')], ['headers', t('Headers'), headerEntries(request).length], ['query', t('Query'), query.length], ['response', t('Response')], ['replays', t('Replays'), (state.replays || []).length]];
   const back = state.route.query.from === 'dashboard' ? [t('Back to dashboard'), href('dashboard')] : [t('Back to traffic'), href('endpoint', { id: endpoint.id, tab: 'traffic' }, window.innerWidth > 900 ? { selected: request.id } : {})];
-  const again = (state.replays || [])[0];
-  const refused = ['unauthorized', 'forward_failed'].includes(request.outcome);
   return h('div', { class: 'page' },
     h('div', {}, linkButton(back[0], back[1], { kind: 'ghost', small: true, icon: 'chevLeft' })),
     h('div', { class: 'page-head' }, h('div', { class: 'grow stack tight' }, h('h1', {}, callName(request)), h('div', { class: 'row wrap' }, method(request.method), (!isCall(request) || request.rawQuery) && h('code', { class: 'break' }, request.path + (request.rawQuery || '')), status(request.status), outcome(request), originBadge(request))),
       copyMenu(request, endpoint), button(t('Replay'), () => set({ replay: state.replay ? null : newReplay(request, endpoint) }), { kind: 'primary', icon: 'replay', 'aria-expanded': String(!!state.replay) }), requestMenu(request, endpoint)),
-    diagnosis(request, endpoint), refused && again && again.status && again.status < 400 && note('success', t('Sent again {time}: {target} answered {status}.', { time: relative(again.at), target: again.target.replace(/^\w+:\/\//, ''), status: again.status })),
+    diagnosis(request, endpoint), resentLine({ status: request.status, resent: (state.replays || [])[0] || request.resent }),
     answerLine(request, endpoint), callbackLine(request.callbacks, endpoint), state.replay && replayPanel(request, endpoint),
     h('dl', { class: 'meta' }, [[t('Received'), stamp(request.receivedAt)], [t('From'), request.ip || '—'], [t('Size'), bytes(request.size)], [t('Type'), request.contentType || '—'], [t('Took'), duration(request.durationMs)], request.replayOf && [t('Replay of'), h('a', { class: 'link', href: href('request', { id: endpoint.id, request: request.replayOf }) }, request.replayOf)]].filter(Boolean).map(([label, value]) => h('div', { key: label }, h('dt', {}, label), h('dd', {}, value)))),
     annotation(request),

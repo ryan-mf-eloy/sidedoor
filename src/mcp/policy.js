@@ -15,9 +15,9 @@ export const LEVELS = ['allow', 'ask', 'deny'];
 const preset = (read, payload, build, run, external, secrets, remove, exposure) => Object.fromEntries(SCOPE_IDS.map((id, i) => [id, [read, payload, build, run, external, secrets, remove, exposure][i]]));
 export const PRESETS = [
   { id: 'read', name: 'Read only', description: 'Looks at your setup, and cannot create or change anything. Asks before reading captured data.', scopes: preset('allow', 'ask', 'deny', 'deny', 'deny', 'deny', 'deny', 'deny') },
-  { id: 'build', name: 'Build', description: 'Creates webhooks, mocks and tests, and runs them. Asks before sending data out, setting secrets or deleting.', scopes: preset('allow', 'allow', 'allow', 'allow', 'ask', 'ask', 'ask', 'deny') },
-  { id: 'full', name: 'Full', description: 'Everything, still confirming the most sensitive actions with you.', scopes: preset('allow', 'allow', 'allow', 'allow', 'allow', 'allow', 'allow', 'ask') },
-  { id: 'ask', name: 'Always ask', description: 'Reads freely. Every change waits for you.', scopes: preset('allow', 'allow', 'ask', 'ask', 'ask', 'ask', 'ask', 'ask') },
+  { id: 'build', name: 'Build', description: 'Creates webhooks, mocks and tests, runs them, and reads what was captured. Asks before sending data out, setting secrets or deleting.', scopes: preset('allow', 'allow', 'allow', 'allow', 'ask', 'ask', 'ask', 'deny') },
+  { id: 'full', name: 'Full', description: 'Everything. Still asks before publishing, deleting an endpoint or its history, and sending data to a new address.', scopes: preset('allow', 'allow', 'allow', 'allow', 'allow', 'allow', 'allow', 'ask') },
+  { id: 'ask', name: 'Ask before changes', description: 'Reads everything, captured data too. Every change waits for you.', scopes: preset('allow', 'allow', 'ask', 'ask', 'ask', 'ask', 'ask', 'ask') },
 ];
 export const PRESET_IDS = PRESETS.map((p) => p.id);
 export const scopesFor = (id) => ({ ...(PRESETS.find((p) => p.id === id) || PRESETS[0]).scopes });

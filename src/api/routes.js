@@ -971,7 +971,8 @@ export function createApiRouter() {
   r.get('/requests/:id', ({ ctx, params }) => {
     const req = ctx.store.getRequest(params.id);
     if (!req) throw new ApiError(404, 'Request not found');
-    return { ...req, callbacks: ctx.store.callbacksOf(req.id) };
+    const [again] = ctx.store.listReplays(req.id);
+    return { ...req, callbacks: ctx.store.callbacksOf(req.id), resent: again ? { status: again.status, target: again.target, at: again.at } : null };
   });
   r.delete('/requests/:id', ({ ctx, params }) => {
     if (!ctx.store.deleteRequest(params.id)) throw new ApiError(404, 'Request not found');

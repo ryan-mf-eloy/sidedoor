@@ -53,7 +53,7 @@ function hydrateSummary(r) {
     id: r.id, endpointId: r.endpoint_id, seq: r.seq, method: r.method, path: r.path, status: r.status, ip: r.ip, size: r.size,
     receivedAt: r.received_at, event: r.event_label, scenarioId: r.scenario_id, contentType: r.content_type,
     responseStatus: r.response_status, signature: r.signature, outcome: r.outcome, note: r.note, durationMs: r.duration_ms,
-    ...originOf(r.replay_of), ruleId: r.rule_id, forwardedTo: r.forwarded_to, pinned: !!r.pinned, annotation: r.annotation || '', rawQuery: r.query_raw || '', bodyPreview: r.body_preview,
+    ...originOf(r.replay_of), ruleId: r.rule_id, forwardedTo: r.forwarded_to, pinned: !!r.pinned, annotation: r.annotation || '', rawQuery: r.query_raw || '', bodyPreview: r.body_preview, resentStatus: r.resent_status ?? null,
   };
 }
 
@@ -613,7 +613,7 @@ export class Store {
     const run = this.getEventRun(row.id, { details: true });
     const bad = run.jobs.find((job) => job.lastError || job.status === 'failed') || run.jobs[0] || {};
     const last = (bad.attempts || []).at(-1) || {};
-    return { runId: run.id, status: run.status, total: run.jobs.length, target: last.requestUrl || null, responseStatus: last.responseStatus ?? null, error: bad.lastError || last.error || null };
+    return { runId: run.id, answer: last.responseStatus >= 400 ? String(last.responseBody || '').slice(0, 300) : null, status: run.status, total: run.jobs.length, target: last.requestUrl || null, responseStatus: last.responseStatus ?? null, error: bad.lastError || last.error || null };
   }
   // The same callbacks once more, as they are set up now.
   againEventRun(id) {
@@ -1191,7 +1191,7 @@ export class Store {
     if (before != null) { cond.push('seq<?'); args.push(Number(before)); }
     if (after != null) { cond.push('seq>?'); args.push(Number(after)); }
     const size = Math.min(Math.max(1, Math.trunc(Number(limit)) || 50), 200);
-    const rows = this.db.prepare(`SELECT ${SUMMARY_COLUMNS} FROM requests WHERE ${cond.join(' AND ')} ORDER BY seq ${after != null ? 'ASC' : 'DESC'} LIMIT ?`).all(...args, size + 1);
+    const rows = this.db.prepare(`SELECT ${SUMMARY_COLUMNS}, (SELECT p.status FROM request_replays p WHERE p.request_id=requests.id ORDER BY p.at DESC LIMIT 1) AS resent_status FROM requests WHERE ${cond.join(' AND ')} ORDER BY seq ${after != null ? 'ASC' : 'DESC'} LIMIT ?`).all(...args, size + 1);
     const hasMore = rows.length > size;
     const items = rows.slice(0, size).map(hydrateSummary);
     return { items, total, hasMore, nextCursor: hasMore ? items.at(-1).seq : null };

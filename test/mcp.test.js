@@ -557,3 +557,17 @@ test('a test of the person is not led away by what an agent may change around it
   assert.equal((await call('save_test_environment', { environmentId: env.id, active: true })).code, 'approval_pending');
   assert.equal((await call('save_test_environment', { name: 'Own', variables: [{ name: 'baseUrl', value: 'http://127.0.0.1:9' }] })).active, false);
 });
+
+test('an agent installed without its token is suggested what was decided for it', async (t) => {
+  const app = await boot(t);
+  const ready = (await agent(app, { client: 'cursor', name: 'Cursor', preset: 'read', scopes: { run: 'ask' } })).agent;
+  const ask = (client) => api(app, 'POST', '/pairing', { name: client, client }).then(({ json }) => json.agent);
+  const other = await ask('zed');
+  assert.deepEqual([other.preset, other.status], ['build', 'pending']);
+  const pending = await ask('cursor');
+  assert.deepEqual([pending.status, pending.preset, pending.scopes.run, pending.scopes.build], ['pending', 'read', 'ask', 'deny']);
+  assert.ok((await api(app, 'GET', '/agents')).json.agents.some((item) => item.id === ready.id), 'nothing changes before the person decides');
+  const { json: accepted } = await api(app, 'PATCH', `/agents/${pending.id}`, { approve: true });
+  assert.deepEqual([accepted.status, accepted.preset, accepted.scopes.run], ['active', 'read', 'ask']);
+  assert.ok(!(await api(app, 'GET', '/agents')).json.agents.some((item) => item.id === ready.id), 'the prepared one is replaced');
+});
