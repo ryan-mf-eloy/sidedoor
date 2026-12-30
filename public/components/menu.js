@@ -5,7 +5,8 @@ import { icon } from './icons.js';
 import { button } from './controls.js';
 import { forgetTyped, isTyping, typeahead } from './select.js';
 
-function show(anchor, items) {
+// Also for things that are not buttons of a menu, such as a value in a tree.
+export function openMenu(anchor, items) {
   forgetTyped();
   const panel = document.createElement('div');
   panel.setAttribute('role', 'menu');
@@ -26,17 +27,17 @@ function show(anchor, items) {
     role: item.checked === undefined ? 'menuitem' : 'menuitemradio', 'aria-checked': item.checked === undefined ? undefined : String(item.checked),
     // Closed first: a dialog that opens now gives the focus back to the button.
     onclick: () => { closePopup(true); if (item.run) item.run(); },
-  }, item.icon && icon(item.icon), item.node, h('span', { class: 'grow' }, item.label), item.checked && icon('check')))), panel);
+  }, item.icon && icon(item.icon), item.node, h('span', { class: 'grow' }, item.label, item.hint && h('span', { class: 'hint' }, item.hint)), item.checked && icon('check')))), panel);
   openPopup(anchor, panel, { align: 'end', maxHeight: 420 });
   entries()[0].focus();
 }
 
-// items: { label, icon, run | href, danger, checked } or null for a separator.
+// items: { label, hint, icon, run | href, danger, checked } or null for a separator.
 // trigger(props) builds the button.
 export function menu(trigger, items) {
   return trigger({
     'aria-haspopup': 'menu', 'aria-expanded': 'false',
-    onclick: (event) => { if (isPopupOf(event.currentTarget)) closePopup(); else show(event.currentTarget, items); },
+    onclick: (event) => { if (isPopupOf(event.currentTarget)) closePopup(); else openMenu(event.currentTarget, items); },
   });
 }
 export const moreMenu = (label, items) => menu(({ onclick, ...props }) => button('', onclick, { ...props, icon: 'kebab', label }), items);

@@ -6,7 +6,7 @@ import { badge } from './feedback.js';
 export { clientLogo, icon } from './icons.js';
 export * from './controls.js';
 export { select, suggest } from './select.js';
-export { menu, moreMenu } from './menu.js';
+export { menu, moreMenu, openMenu } from './menu.js';
 export * from './code.js';
 export * from './feedback.js';
 export * from './dialog.js';

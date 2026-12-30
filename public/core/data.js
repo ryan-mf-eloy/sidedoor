@@ -4,6 +4,7 @@ import { buildHash } from './router.js';
 import { emptyFeed, forgetForms, set, state, throttle, toast, update, describe } from './store.js';
 import { t } from './i18n.js';
 import { closePopup } from './popup.js';
+import { loadTestRuns, loadTests, onProgress, onRun, openTest, openTestRun, refreshTests, reloadTest } from './tests.js';
 
 const FEED_PAGE = 50;
 const FEED_LIMIT = 5000; // summaries kept in memory while requests stream in
@@ -22,6 +23,7 @@ export async function loadEndpoints() {
   const workspace = state.workspace;
   const [endpoints, projects] = await Promise.all([api.get(`/endpoints?workspace=${workspace}`), api.get(`/workspaces/${workspace}/projects`)]);
   if (workspace === state.workspace) set({ endpoints, projects });
+  if (!state.tests || state.testsOf !== workspace) { state.testsOf = workspace; await loadTests(); }
 }
 export async function loadDashboard() {
   const period = state.overviewPeriod, workspace = state.workspace;
@@ -161,7 +163,9 @@ export async function reloadEverything() {
   await Promise.all([loadState(), loadEndpoints()]);
   if (state.route.name === 'dashboard') await loadDashboard();
   if (state.endpoint) { await reloadOpen(); if (state.feed.endpointId) await loadFeed(); await loadRuns(state.endpoint.id).catch(() => {}); }
-  await Promise.all([loadApprovals(), state.agents && loadAgents()]);
+  await Promise.all([loadApprovals(), state.agents && loadAgents(), loadTests()]);
+  if (state.route.name === 'test') await reloadTest();
+  if (state.route.name === 'test-run') await openTestRun(state.route.params.run);
 }
 
 const TRAFFIC_ENTITIES = new Set(['request', 'replay', 'run', 'session', 'storage', 'approval', 'audit', 'agent']);
@@ -169,6 +173,7 @@ function onChange(change) {
   if (change.actor && change.actor.client === api.clientId) return;
   if (['agent', 'approval', 'audit'].includes(change.entity)) { refreshAgents(); return; }
   if (change.entity === 'request' && change.action !== 'created') { if (state.feed.endpointId === change.endpointId) loadFeed(); refreshLists(); }
+  if (/^test/.test(change.entity)) { if (!change.workspaceId || change.workspaceId === state.workspace) { refreshTests(); if (state.test && change.id === state.test.id) { state.conflict = change.actor && change.actor.name || null; reloadTest().catch(() => {}); } } return; }
   if (TRAFFIC_ENTITIES.has(change.entity)) return;
   refreshLists();
   if (state.endpoint && change.endpointId === state.endpoint.id) {
@@ -182,6 +187,8 @@ export function onLive(type, data) {
   if (type === 'request') onRequest(data.request);
   else if (type === 'request_updated') onRequestUpdated(data.request);
   else if (type === 'change') onChange(data);
+  else if (type === 'test_run') onRun(data.run);
+  else if (type === 'test_progress') onProgress(data);
   else if (type === 'resync') reloadEverything().catch(() => {});
   else if (type === 'delivery') { if (state.endpoint && data.endpointId === state.endpoint.id && data.run) mergeRun(data.run); }
   else if (type === 'funnel') { state.funnel = data || {}; if (state.access) state.access.state = data; }
@@ -223,6 +230,11 @@ export async function enter(route) {
     if (route.name === 'access') await loadAccess();
     if (route.name === 'settings') await loadStorage();
     if (route.name === 'agents') await Promise.all([loadAgents(), loadApprovals(), loadAudit()]);
+    if (['tests', 'test-environments'].includes(route.name)) await loadTests();
+    if (route.name === 'test-runs') { set({ testRuns: null }); await loadTestRuns(); }
+    if (route.name === 'test' && (!state.test || state.test.id !== route.params.test)) { Object.assign(state, { test: null, testView: null }); update(); await openTest(route.params.test); }
+    if (route.name === 'test' && route.params.part === 'runs') { set({ testRuns: null }); await loadTestRuns(route.params.test); }
+    if (route.name === 'test-run' && (!state.testRun || state.testRun.id !== route.params.run)) { Object.assign(state, { testRun: null, testResult: null }); update(); await openTestRun(route.params.run, route.query.result); }
     if (!route.params.id) { update(); return; }
     if (!sameEndpoint) {
       Object.assign(state, { endpoint: null, feed: emptyFeed(), sessions: [], session: null, runs: [], run: null, scripts: [], fixtures: [], schema: null, request: null, replay: null, selection: [], conflict: null });

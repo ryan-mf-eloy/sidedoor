@@ -54,6 +54,12 @@ Object.assign(icons, {
   stop: (o = {}) => svg('<rect x="5" y="5" width="14" height="14" rx="2"/>', o),
   up: (o = {}) => svg('<path d="m6 15 6-6 6 6"/>', { sw: 2, ...o }),
   down: (o = {}) => svg('<path d="m6 9 6 6 6-6"/>', { sw: 2, ...o }),
+  flask: (o = {}) => svg('<path d="M14 2v6a2 2 0 0 0 .25.96l5.5 10.08A2 2 0 0 1 18 22H6a2 2 0 0 1-1.75-2.96l5.5-10.08A2 2 0 0 0 10 8V2M8.5 2h7M6.8 15h10.4"/>', o),
+  clock: (o = {}) => svg('<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/>', o),
+  send: (o = {}) => svg('<path d="M21 3 10 14M21 3l-7 18-4-7-7-4Z"/>', o),
+  inbox: (o = {}) => svg('<path d="M3 13h5l1.5 3h5L16 13h5M5.5 5h13L21 13v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-5Z"/>', o),
+  chat: (o = {}) => svg('<path d="M4 5h11v8H8l-4 3ZM19 9h1v11l-4-3h-6"/>', o),
+  minus: (o = {}) => svg('<path d="M6 12h12"/>', { sw: 2, ...o }),
   command: (o = {}) => svg('<path d="M9 6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3Z"/>', o),
 });
 

@@ -9,7 +9,8 @@ import { needsSignature, sampleCurl } from './lists.js';
 import { openSendEvent } from './events.js';
 import { sessionBadge, transcript } from './realtime.js';
 import { layout, visibleLines } from '../core/window.js';
-import { parseTree, pathOf } from '../core/json-tree.js';
+import { hasTree, treeView } from '../components/tree.js';
+import { testFromRequests } from './tests.js';
 
 const REASONS = {
   'no-secret-configured': 'Verification is on but no signing secret is saved.', 'missing-signature': 'The signature header is missing.', 'missing-timestamp': 'The timestamp header is missing.',
@@ -245,6 +246,7 @@ export function traffic(endpoint) {
       state.selection.length > 0 && [
         h('span', { class: 'small strong', role: 'status' }, plural(state.selection.length, '{n} selected', '{n} selected')),
         button(t('Compare'), () => go('compare', { id: endpoint.id, a, b }), { small: true, icon: 'compare', disabled: state.selection.length !== 2, title: t('Select two requests to compare them') }),
+        endpoint.protocol === 'http' && button(t('Make a test'), () => testFromRequests(state.selection), { small: true, icon: 'flask', title: t('A test that repeats these events and expects these calls') }),
         button(t('Delete…'), () => deleteSelection(endpoint), { small: true, kind: 'danger', icon: 'trash' }),
         button('', () => set({ selection: [] }), { small: true, kind: 'ghost', icon: 'x', label: t('Clear the selection') })],
       button(feed.paused ? t('Resume') : t('Pause'), () => { feed.paused = !feed.paused; if (!feed.paused) loadFeed(); update(); }, { small: true, icon: feed.paused ? 'play' : 'pause' })),
@@ -276,6 +278,7 @@ function requestMenu(request, endpoint) {
     { label: state.selection.includes(request.id) ? t('Unselect') : t('Select'), icon: 'check', run: () => mark(request.id) },
     { label: request.annotation ? t('Edit the note') : t('Add a note'), icon: 'edit', run: () => { state.busy.note = request.id; if (state.route.name !== 'request') go('request', { id: endpoint.id, request: request.id }); else update(); } },
     { label: request.pinned ? t('Unpin') : t('Pin: never clean up'), icon: 'pin', run: async () => { const fresh = await mutate(() => api.patch(`/requests/${request.id}`, { pinned: !request.pinned })); if (!fresh) return; state.feed.items = state.feed.items.map((item) => (item.id === fresh.id ? { ...item, pinned: fresh.pinned } : item)); if (state.feed.previewId === fresh.id) state.feed.preview = fresh; if (state.request && state.request.id === fresh.id) state.request = fresh; update(); } },
+    ...(endpoint.protocol === 'http' ? [{ label: t('Make a test from it'), icon: 'flask', run: () => testFromRequests([request.id]) }] : []),
     { label: t('Download'), icon: 'download', run: () => mutate(() => api.download(`/requests/${request.id}/export`, 'request.json')) },
     null,
     { label: t('Delete this request'), icon: 'trash', danger: true, run: () => {
@@ -303,32 +306,6 @@ function operationOf(request) {
   if (request.outcome !== 'graphql' || !request.body) return null;
   try { const { query, variables, operationName } = JSON.parse(request.body); return typeof query === 'string' ? { query, variables, operationName } : null; } catch { return null; }
 }
-// Large bodies are read once and shown folded; nodes open as they are needed.
-const TREE_LIMIT = 4_000_000;
-let lastTree = { text: null, tree: null };
-function treeOf(text) {
-  if (!text || text.length > TREE_LIMIT || !/^\s*[[{]/.test(text)) return null;
-  if (lastTree.text !== text) lastTree = { text, tree: parseTree(text), open: new Map(), more: new Map() };
-  return lastTree.tree;
-}
-const TOKEN_KIND = (text) => (text[0] === '"' ? 'string' : /^[-\d]/.test(text) ? 'number' : 'word');
-function treeView(root, id) {
-  const { open, more } = lastTree;
-  const branch = (node, steps, depth) => {
-    const limit = more.get(node) || 100;
-    return h('ul', {}, node.items.slice(0, limit).map((item, i) => line(item, i, [...steps, item.key === null ? i : item.key], depth, node.kind)),
-      node.items.length > limit && h('li', {}, h('button', { type: 'button', class: 'link', onclick: () => { more.set(node, limit + 500); update(); } }, t('Show more ({n} left)', { n: number(node.items.length - limit) }))));
-  };
-  const line = ({ key, node }, i, steps, depth) => {
-    const name = h('button', { type: 'button', class: 'key', title: t('Copy path'), onclick: () => copyText(pathOf(steps), 'path').then(() => toast(t('Copied: {text}', { text: pathOf(steps) }))) }, key === null ? String(i) : key);
-    if (!node.items) return h('li', { key: i }, h('span', { class: 'fold' }), name, h('span', { class: TOKEN_KIND(node.text) }, node.text.length > 2000 ? `${node.text.slice(0, 2000)}…` : node.text));
-    const isOpen = open.has(node) ? open.get(node) : depth < 2 && node.items.length <= 100;
-    const [left, right] = node.kind === '{' ? ['{', '}'] : ['[', ']'];
-    return h('li', { key: i }, node.items.length ? h('button', { type: 'button', class: 'fold', 'aria-expanded': String(isOpen), 'aria-label': isOpen ? t('Fold {name}', { name: key || i }) : t('Unfold {name}', { name: key || i }), onclick: () => { open.set(node, !isOpen); update(); } }, isOpen ? '▾' : '▸') : h('span', { class: 'fold' }), name,
-      h('span', { class: 'muted' }, node.items.length ? `${left}${isOpen ? '' : `…${right}`} ${number(node.items.length)}` : `${left}${right}`), isOpen && node.items.length > 0 && branch(node, steps, depth + 1));
-  };
-  return h('div', { key: `tree-${id}`, class: 'tree', tabindex: '0', role: 'group', 'aria-label': t('Tree') }, branch(root, [], 0));
-}
 function bodyView(request, id) {
   const operation = operationOf(request);
   if (operation && !state.busy[`json-${id}`]) return h('div', { class: 'stack tight' },
@@ -336,7 +313,7 @@ function bodyView(request, id) {
     code(operation.query, { language: 'graphql', id: `op-${id}` }), operation.variables && Object.keys(operation.variables).length > 0 && [h('h3', {}, t('Variables')), code(JSON.stringify(operation.variables), { language: 'json', id: `vars-${id}` })],
     id === 'preview' && request.responseBody && [h('h3', {}, t('Response')), code(request.responseBody, { id: `resp-${id}`, short: true })]);
   const isForm = /x-www-form-urlencoded/i.test(request.contentType || '');
-  const tree = treeOf(request.body);
+  const tree = hasTree(request.body, request.id);
   const mode = state.busy[`mode-${id}`] || (isForm ? 'form' : tree && request.body.length > 50_000 ? 'tree' : 'formatted');
   const choose = (value) => () => { state.busy[`mode-${id}`] = value; update(); };
   if (request.body == null && request.bodyBase64) return note('', h('div', { class: 'strong' }, t('Binary body, {size}', { size: bytes(request.size) })), h('div', { style: 'margin-top:8px' }, button(t('Download the original'), () => mutate(() => api.download(`/requests/${request.id}/body`, 'body.bin')), { small: true, icon: 'download' })));
@@ -346,7 +323,7 @@ function bodyView(request, id) {
     h('div', { class: 'row wrap' }, h('h3', { class: 'grow' }, t('Body')), h('div', { class: 'segmented', role: 'group', 'aria-label': t('View') }, [isForm && ['form', t('Form')], ['formatted', t('Formatted')], tree && ['tree', t('Tree')], ['raw', t('Raw')]].filter(Boolean).map(([value, label]) => h('button', { key: value, type: 'button', 'aria-pressed': String(mode === value), onclick: choose(value) }, label))), copyButton(request.body, `body-${id}`)),
     request.bodyBase64 && h('p', { class: 'small muted' }, t('Decompressed for reading. '), h('button', { class: 'link', type: 'button', onclick: () => mutate(() => api.download(`/requests/${request.id}/body`, 'body.bin')) }, t('Download the original'))),
     large && mode !== 'raw' && h('p', { class: 'small muted' }, t('Numbers are shown exactly as received. JavaScript would round the long ones.')),
-    mode === 'form' ? fields(formEntries(request.body), `form-${id}`) : mode === 'tree' && tree ? treeView(tree, request.id) : code(request.body, { id: `body-${id}`, raw: mode === 'raw' }));
+    mode === 'form' ? fields(formEntries(request.body), `form-${id}`) : mode === 'tree' && tree ? treeView(request.body, request.id) : code(request.body, { id: `body-${id}`, raw: mode === 'raw' }));
 }
 function headerEntries(request) { return request.rawHeaders || Object.entries(request.headers || {}); }
 function responseView(request) {

@@ -1,0 +1,94 @@
+// What a test did: its steps, what was expected and what came, and the traffic.
+import { h } from '../core/vdom.js';
+import { bytes, duration, number, plural, t } from '../core/i18n.js';
+import { copyText, state, toast, update } from '../core/store.js';
+import { href } from '../core/data.js';
+import { badge, code, copyButton, icon, method, note, openMenu, segmented, status as httpStatus } from '../components/base.js';
+import { hasTree, treeView } from '../components/tree.js';
+import { STEP_TYPES } from '../core/test-drafts.js';
+
+const LOOK = { passed: ['check', 't-success', 'Passed'], failed: ['x', 't-danger', 'Failed'], skipped: ['minus', 'muted', 'Skipped'], not_run: ['minus', 'muted', 'Not run'], canceled: ['stop', 'muted', 'Stopped'], running: ['clock', 't-info', 'Running'], queued: ['clock', 'muted', 'Waiting'] };
+export const statusText = (value) => t((LOOK[value] || LOOK.not_run)[2]);
+// A sign that is also said, because a colour alone says nothing to some.
+export function statusSign(value, { size = 16, silent = false } = {}) {
+  const [name, tone] = LOOK[value] || LOOK.not_run;
+  return h('span', { class: `sign ${tone} ${value === 'running' ? 'busy' : ''}`, title: statusText(value) }, icon(name, { w: size }), !silent && h('span', { class: 'sr-only' }, statusText(value)));
+}
+export const statusBadge = (value) => badge(statusText(value), { passed: 'success', failed: 'danger', running: 'info' }[value] || '');
+export function history(list) {
+  if (!list || !list.length) return null;
+  const failed = list.filter((item) => item === 'failed').length;
+  return h('span', { class: 'history', role: 'img', 'aria-label': failed ? t('{failed} of the last {n} runs failed', { failed, n: list.length }) : plural(list.length, 'The last run passed', 'The last {n} runs passed'), title: t('Latest runs, newest on the right') }, list.map((item, i) => h('i', { key: i, class: item })));
+}
+
+// ---------------- one step ----------------
+// Pick a value of an answer to check it, or to use it later.
+function valueMenu(path, event, { onCheck, onSave }) {
+  openMenu(event.currentTarget, [
+    { label: t('Check this value'), icon: 'check', run: () => onCheck(path, 'equals') }, { label: t('Check that it is there'), icon: 'eye', run: () => onCheck(path, 'exists') },
+    { label: t('Save it in a variable'), icon: 'tag', run: () => onSave(path) }, null,
+    { label: t('Copy path'), icon: 'copy', run: () => copyText(path, 'path').then(() => toast(t('Copied: {text}', { text: path }))) },
+  ]);
+}
+function message(title, id, { status, method: name, url, headers, body, truncated, timeMs, size, redirects }, actions) {
+  const tab = state.busy[`tab-${id}`] || 'body';
+  const lines = Object.entries(headers || {});
+  const tree = hasTree(body, id);
+  const mode = state.busy[`mode-${id}`] || (tree && actions ? 'tree' : 'text');
+  const choose = (key) => (value) => { state.busy[`${key}-${id}`] = value; update(); };
+  return h('div', { class: 'stack tight' },
+    h('div', { class: 'row wrap' }, h('h4', {}, title), name && method(name), url && h('code', { class: 'small break grow' }, url), status !== undefined && httpStatus(status), timeMs !== undefined && h('span', { class: 'small muted' }, duration(timeMs)), size !== undefined && h('span', { class: 'small muted' }, bytes(size)), redirects && badge(plural(redirects.length, '{n} redirect', '{n} redirects')),
+      !url && h('span', { class: 'grow' }), lines.length > 0 && segmented(t('What to show'), tab, [['body', t('Body')], ['headers', t('Headers')]], choose('tab'))),
+    tab === 'headers' && lines.length ? h('div', { class: 'card flush' }, h('div', { class: 'kv two' }, lines.map(([key, value]) => h('div', { key }, h('span', { class: 'name' }, key), h('span', {}, String(value))))))
+      : body ? h('div', { class: 'stack tight' },
+        h('div', { class: 'row small' }, tree && segmented(t('View'), mode, [['tree', t('Tree')], ['text', t('Text')]], choose('mode')), mode === 'tree' && actions && h('span', { class: 'muted grow' }, t('Click a name to check it or save it.')), h('span', { class: 'grow' }), copyButton(body, `copy-${id}`)),
+        mode === 'tree' && tree ? treeView(body, id, actions ? { onpick: (path, event) => valueMenu(path, event, actions), hint: t('Check or save this value') } : {}) : code(body, { id, short: true }),
+        truncated && h('p', { class: 'small muted' }, t('Only the first 64 KB are kept.'))) : h('p', { class: 'small muted' }, t('No body.')));
+}
+const summaryText = {
+  sent: (s) => [[t('Sent'), number(s.sent)], [t('Answered'), number(s.answered)], [t('Average'), duration(s.averageMs)], ['p95', duration(s.p95)], [t('Slowest'), duration(s.maxMs)], [t('Statuses'), Object.entries(s.statuses).map(([key, n]) => `${key}: ${n}`).join(', ')]],
+  sends: (s) => [[t('Events'), number(s.events)], [t('Accepted'), number(s.delivered)], [t('Deliveries'), number(s.sends)], [t('Tried again'), number(s.retried)], [t('Bad signatures accepted'), number(s.badSignaturesAccepted)], [t('Slowest'), duration(s.slowestMs)]],
+};
+function summary(value) {
+  const read = value && Object.keys(summaryText).find((key) => key in value);
+  return read && h('dl', { class: 'meta' }, summaryText[read](value).map(([name, text]) => h('div', { key: name }, h('dt', {}, name), h('dd', {}, text))));
+}
+export function checksView(checks) {
+  return h('ul', { class: 'checks' }, checks.map((check, i) => h('li', { key: i, class: check.passed ? '' : 'bad' }, statusSign(check.passed ? 'passed' : 'failed', { size: 14 }), h('span', { class: 'grow break' }, check.label,
+    !check.passed && h('span', { class: 'got' }, check.actual === null || check.actual === undefined ? t('Got nothing') : t('Got {value}', { value: typeof check.actual === 'string' ? `“${check.actual}”` : JSON.stringify(check.actual) }), ['matches', 'schema'].includes(check.op) && h('span', { class: 'break' }, ` — ${check.message}`))))));
+}
+export function stepDetail(step, id, actions) {
+  const failing = (step.checks || []).some((check) => !check.passed);
+  const links = (step.requestIds || []).slice(0, 5);
+  return h('div', { class: 'stack' },
+    step.message && !failing && step.type !== 'group' && note(step.status === 'failed' ? 'danger' : '', h('span', { class: 'break' }, step.message)),
+    step.checks && step.checks.length > 0 && checksView(step.checks),
+    step.near && step.near.length > 0 && note('', h('div', { class: 'stack tight' }, h('strong', {}, t('Closest calls')), step.near.map((item, i) => h('div', { key: i, class: 'small' }, h('code', {}, item.request), ` — ${item.differences.join('; ')}`)))),
+    summary(step.summary),
+    step.saved && Object.keys(step.saved).length > 0 && h('div', { class: 'row wrap small' }, h('span', { class: 'muted' }, t('Saved')), Object.entries(step.saved).map(([name, value]) => h('code', { key: name, class: 'badge' }, `${name} = ${typeof value === 'object' ? JSON.stringify(value).slice(0, 80) : String(value).slice(0, 80)}`))),
+    step.messages && h('div', { class: 'stack tight' }, step.messages.map((item, i) => h('div', { key: i, class: `message ${item.from === 'test' ? 'out' : 'in'}` }, h('strong', {}, item.from === 'test' ? t('Sent') : t('Received')), h('pre', {}, item.text)))),
+    step.response && message(t('Answer'), `${id}-res`, step.response, actions),
+    step.request && message(step.type === 'expect' ? t('Last call that matched') : t('Request'), `${id}-req`, step.request, step.type === 'expect' ? actions : null),
+    links.length > 0 && step.endpointId && h('p', { class: 'small' }, links.map((request, i) => h('a', { key: request, class: 'link', style: 'margin-right:10px', href: href('request', { id: step.endpointId, request }) }, links.length === 1 ? t('Open the captured request') : t('Captured request {n}', { n: i + 1 })))),
+    step.shortened && h('p', { class: 'small muted' }, t('Requests and answers were left out because this result is very large.')));
+}
+
+// ---------------- all of it ----------------
+const hasMore = (step) => !!(step.checks || step.request || step.response || step.messages || step.summary || step.saved || step.near || (step.message && step.status === 'failed'));
+function stepRow(step, id, depth) {
+  const key = `open-${id}`;
+  const parent = !!step.children;
+  const isOpen = state.busy[key] ?? (parent ? step.status === 'failed' || step.type !== 'round' : step.status === 'failed');
+  const more = parent || hasMore(step);
+  const head = [statusSign(step.status), h('span', { class: 'grow break' }, step.name, step.status === 'skipped' && step.message && h('span', { class: 'small muted' }, ` — ${step.message}`), step.status === 'failed' && !isOpen && step.message && h('span', { class: 'small t-danger' }, ` — ${step.message}`)), step.tries > 1 && badge(t('{n} tries', { n: step.tries })), step.durationMs != null && h('span', { class: 'small muted nowrap' }, duration(step.durationMs))];
+  return h('li', { key: id }, more ? h('button', { type: 'button', class: 'result-row', 'aria-expanded': String(!!isOpen), onclick: () => { state.busy[key] = !isOpen; update(); } }, icon(isOpen ? 'down' : 'chevRight', { w: 14 }), step.type !== 'round' && STEP_TYPES[step.type] && h('span', { class: 'sign muted' }, icon(STEP_TYPES[step.type].icon, { w: 15 })), head) : h('div', { class: 'result-row' }, h('span', { style: 'width:14px' }), STEP_TYPES[step.type] && h('span', { class: 'sign muted' }, icon(STEP_TYPES[step.type].icon, { w: 15 })), head),
+    isOpen && more && h('div', { class: 'result-body' }, !parent || step.summary || step.checks ? stepDetail(step, id) : null, parent && h('ol', { class: 'results' }, step.children.map((child, i) => stepRow(child, `${id}.${i}`, depth + 1)))));
+}
+export function resultView(result) {
+  if (!result) return null;
+  return h('div', { class: 'stack' },
+    result.message && result.status !== 'passed' && note(result.status === 'failed' ? 'danger' : '', h('span', { class: 'break' }, result.message)),
+    result.flaky && note('warning', t('It failed first and passed when it was tried again. Something is unstable: the app, or the test.')),
+    result.steps && result.steps.length > 0 && h('ol', { class: 'results card flush' }, result.steps.map((step, i) => stepRow(step, `${result.id}-s${i}`, 0))),
+    result.cleanup && result.cleanup.length > 0 && [h('h3', {}, t('Clean-up')), h('ol', { class: 'results card flush' }, result.cleanup.map((step, i) => stepRow(step, `${result.id}-c${i}`, 0)))]);
+}

@@ -130,7 +130,7 @@ export class Tests {
     let timer = null;
     const flush = () => { timer = null; if (!steps.size) return; const batch = [...steps.values()].slice(-100); steps = new Map(); this.ctx.events.broadcast('test_progress', { runId: run.id, workspaceId: run.workspaceId, resultId, steps: batch }); };
     return {
-      step: ({ path, type, name, status, durationMs, message }) => { steps.set(path, { path, type, name, status, durationMs, ...(message ? { message: message.slice(0, 500) } : {}) }); timer ||= setTimeout(flush, PROGRESS_MS); },
+      step: ({ path, id, type, name, status, durationMs, message }) => { steps.set(path, { path, id, type, name, status, durationMs, ...(message ? { message: message.slice(0, 500) } : {}) }); timer ||= setTimeout(flush, PROGRESS_MS); },
       stop: () => { clearTimeout(timer); flush(); },
     };
   }

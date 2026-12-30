@@ -13,6 +13,9 @@ import { createScreen, dashboard, deleteWorkspace, editWorkspace, endpointHref, 
 import { endpointScreen } from './features/endpoint.js';
 import { compareScreen, requestScreen } from './features/traffic.js';
 import { accessScreen, agentsScreen, settingsScreen } from './features/system.js';
+import { environmentsScreen, newTest, testRunScreen, testRunsScreen, testsScreen } from './features/tests.js';
+import { runTests } from './core/tests.js';
+import { testScreen } from './features/test-editor.js';
 
 const root = document.getElementById('app');
 
@@ -21,10 +24,12 @@ const root = document.getElementById('app');
 const newcomers = () => (state.agents ? state.agents.agents.filter((item) => item.status === 'pending').length : 0);
 const waiting = () => state.approvals.length + newcomers();
 const waitingTab = () => (state.approvals.length ? 'approvals' : 'list');
+const failingTests = () => (state.tests ? state.tests.tests.filter((test) => test.enabled && test.last && test.last.status === 'failed').length : 0);
 const NAV = () => [
   ['dashboard', t('Dashboard'), 'dashboard', href('dashboard')],
   ['webhooks', t('Webhooks'), 'webhook', href('webhooks'), state.counts.webhooks],
   ['mocks', t('Mock servers'), 'mock', href('mocks'), state.counts.mocks],
+  ['tests', t('Tests'), 'flask', href('tests'), failingTests() || (state.tests ? state.tests.tests.length : 0), failingTests() > 0, t('failing')],
   null,
   ['access', t('Public access'), 'globe', href('access')],
   ['agents', t('AI agents'), 'mcp', href('agents', { tab: waitingTab() }), waiting(), true],
@@ -33,11 +38,12 @@ const NAV = () => [
 function section() {
   const { route, endpoint } = state;
   if (route.name === 'new') return route.params.kind === 'webhook' ? 'webhooks' : 'mocks';
+  if (route.name.startsWith('test')) return 'tests';
   if (!route.params.id) return route.name;
   return endpoint && (endpoint.type === 'mock' || endpoint.protocol !== 'http') ? 'mocks' : 'webhooks';
 }
-function navLink([id, label, name, to, count, alert], current) {
-  return h('a', { key: id, class: 'nav-link', href: to, title: label, 'aria-current': id === current ? 'page' : undefined }, icon(name, { w: 18 }), h('span', { class: 'text' }, label), count > 0 && h('span', { class: `count ${alert ? 'alert' : ''}` }, number(count), alert && h('span', { class: 'sr-only' }, ` ${t('waiting for you')}`)));
+function navLink([id, label, name, to, count, alert, why = t('waiting for you')], current) {
+  return h('a', { key: id, class: 'nav-link', href: to, title: label, 'aria-current': id === current ? 'page' : undefined }, icon(name, { w: 18 }), h('span', { class: 'text' }, label), count > 0 && h('span', { class: `count ${alert ? 'alert' : ''}` }, number(count), alert && h('span', { class: 'sr-only' }, ` ${why}`)));
 }
 function workspaceMenu() {
   const current = state.workspaces.find((item) => item.id === state.workspace);
@@ -64,6 +70,12 @@ function crumbs() {
   const current = (text) => h('span', { 'aria-current': 'page', class: 'ellipsis' }, text);
   const single = { dashboard: t('Dashboard'), webhooks: t('Webhooks'), mocks: t('Mock servers'), access: t('Public access'), agents: t('AI agents'), settings: t('Settings'), 'not-found': t('Not found') }[route.name];
   if (single) return current(single);
+  if (section() === 'tests') {
+    const tests = h('a', { href: href('tests') }, t('Tests'));
+    if (route.name === 'test') return [tests, '/', current(state.test ? state.test.name : '…')];
+    if (route.name === 'test-run') return [tests, '/', h('a', { href: href('test-runs') }, t('Runs')), '/', current(state.testRun ? state.testRun.label || t('All tests') : '…')];
+    return route.name === 'tests' ? current(t('Tests')) : [tests, '/', current(route.name === 'test-runs' ? t('Runs') : t('Environments'))];
+  }
   const mock = section() === 'mocks';
   const list = h('a', { href: href(mock ? 'mocks' : 'webhooks') }, mock ? t('Mock servers') : t('Webhooks'));
   if (route.name === 'new') return [list, '/', current(mock ? t('New mock') : t('New webhook'))];
@@ -87,12 +99,12 @@ function banners() {
   ];
 }
 function bottomNav(current) {
-  const [home, hooks, mocks] = NAV();
+  const [home, hooks, mocks, tests] = NAV();
   const item = ([id, label, name, to]) => h('a', { key: id, href: to, 'aria-current': id === current ? 'page' : undefined }, icon(name, { w: 20 }), h('span', {}, label.split(' ')[0]));
-  return h('nav', { class: 'bottom-nav', 'aria-label': t('Main') }, item(home), item(hooks), item(mocks), h('a', { href: href('agents', { tab: waitingTab() }), 'aria-current': current === 'agents' ? 'page' : undefined }, icon('mcp', { w: 20 }), h('span', {}, t('Agents')), waiting() > 0 && h('span', { class: 'count small' }, waiting())), h('button', { type: 'button', onclick: openMore }, icon('kebab', { w: 20 }), h('span', {}, t('More'))));
+  return h('nav', { class: 'bottom-nav', 'aria-label': t('Main') }, item(home), item(hooks), item(mocks), item(tests), h('a', { href: href('agents', { tab: waitingTab() }), 'aria-current': current === 'agents' ? 'page' : undefined }, icon('mcp', { w: 20 }), h('span', {}, t('Agents')), waiting() > 0 && h('span', { class: 'count small' }, waiting())), h('button', { type: 'button', onclick: openMore }, icon('kebab', { w: 20 }), h('span', {}, t('More'))));
 }
 function openMore() {
-  openDialog({ render: (id) => dialogView({ id, title: t('More'), body: [workspaceSwitcher(id), h('nav', { class: 'stack tight' }, NAV().filter(Boolean).slice(3).map((item) => h('div', { key: item[0], onclick: () => closeDialog(id) }, navLink(item))))] }) });
+  openDialog({ render: (id) => dialogView({ id, title: t('More'), body: [workspaceSwitcher(id), h('nav', { class: 'stack tight' }, NAV().filter(Boolean).slice(4).map((item) => h('div', { key: item[0], onclick: () => closeDialog(id) }, navLink(item))))] }) });
 }
 function workspaceSwitcher(id) {
   return h('div', { class: 'stack tight' }, h('h3', {}, t('Workspace')), state.workspaces.map((item) => h('button', { key: item.id, type: 'button', class: 'ws-button', 'aria-pressed': String(item.id === state.workspace), onclick: () => { closeDialog(id); switchWorkspace(item.id); } }, workspaceBadge(item), h('span', { class: 'grow' }, item.name), item.id === state.workspace && icon('check'))));
@@ -101,7 +113,7 @@ function workspaceSwitcher(id) {
 // ---------------- screens ----------------
 function notFound() {
   const { params } = state.route;
-  const title = params.request ? t('This request no longer exists') : params.id ? t('This endpoint no longer exists') : t('This page does not exist');
+  const title = params.test ? t('This test no longer exists') : params.run ? t('This run no longer exists') : params.request ? t('This request no longer exists') : params.id ? t('This endpoint no longer exists') : t('This page does not exist');
   return h('div', { class: 'page' }, h('div', { class: 'card' }, empty(title, params.id ? t('It may have been deleted, or cleaned up by the history limits.') : null, params.request && state.endpoint && linkButton(t('Open its endpoint'), endpointHref(state.endpoint)), linkButton(t('Go to dashboard'), href('dashboard'), { kind: 'primary' }))));
 }
 function screen() {
@@ -116,6 +128,11 @@ function screen() {
     case 'access': return accessScreen();
     case 'agents': return agentsScreen();
     case 'settings': return settingsScreen();
+    case 'tests': return testsScreen();
+    case 'test-runs': return testRunsScreen();
+    case 'test-environments': return environmentsScreen();
+    case 'test': return testScreen();
+    case 'test-run': return testRunScreen();
     default: return notFound();
   }
 }
@@ -148,12 +165,12 @@ function app() {
   return h('div', { class: `shell ${state.sidebarCollapsed ? 'collapsed' : ''}` },
     h('a', { class: 'skip', href: '#main', onclick: (event) => { event.preventDefault(); document.getElementById('main').focus(); } }, t('Skip to content')),
     sidebar(current),
-    h('div', { class: 'main' }, topbar(), banners(), h('main', { id: 'main', tabindex: '-1', key: 'main' }, h('div', { key: `${state.route.name}|${state.route.params.id || state.route.params.kind || ''}|${state.route.params.request || ''}`, style: 'height:100%' }, guarded(screen)))),
+    h('div', { class: 'main' }, topbar(), banners(), h('main', { id: 'main', tabindex: '-1', key: 'main' }, h('div', { key: `${state.route.name}|${state.route.params.id || state.route.params.test || state.route.params.run || state.route.params.kind || ''}|${state.route.params.request || ''}`, style: 'height:100%' }, guarded(screen)))),
     bottomNav(current));
 }
 function title() {
   const { endpoint, route } = state;
-  const place = { dashboard: t('Dashboard'), webhooks: t('Webhooks'), mocks: t('Mock servers'), new: t('New'), access: t('Public access'), agents: t('AI agents'), settings: t('Settings') }[route.name] || (endpoint && endpoint.name) || '';
+  const place = { dashboard: t('Dashboard'), webhooks: t('Webhooks'), mocks: t('Mock servers'), new: t('New'), access: t('Public access'), agents: t('AI agents'), settings: t('Settings'), tests: t('Tests'), 'test-runs': t('Test runs'), 'test-environments': t('Environments'), test: state.test && state.test.name, 'test-run': state.testRun && state.testRun.label }[route.name] || (endpoint && endpoint.name) || '';
   return `${waiting() ? `(${waiting()}) ` : ''}${place ? `${place} · ` : ''}Sidegate`;
 }
 function paint() {
@@ -179,6 +196,8 @@ function openPalette() {
     const all = [
       ...view.endpoints.map((item) => ({ key: item.id, icon: item.type === 'mock' ? 'mock' : 'webhook', label: item.name, detail: [protocolName(item), `/${item.slug}`, ...(view.text ? (item.routes || []).map((route) => route.path).filter((path) => path.includes(view.text.trim())).slice(0, 1) : []), workspace(item)].filter(Boolean).join(' · '), run: leave(() => { location.hash = `#/w/${encodeURIComponent(item.workspaceId)}/endpoints/${encodeURIComponent(item.id)}`; }) })),
       ...NAV().filter(Boolean).map(([key, label, name, to]) => ({ key, icon: name, label, detail: t('Go to'), run: leave(() => { location.hash = to; }) })),
+      ...(state.tests ? state.tests.tests : []).map((test) => ({ key: test.id, icon: 'flask', label: test.name, detail: [t('Test'), test.suite, ...test.tags.map((tag) => `#${tag}`)].filter(Boolean).join(' · '), run: leave(() => go('test', { test: test.id, part: '' })) })),
+      { key: 'nt', icon: 'plus', label: t('New test'), detail: t('Create'), run: leave(() => newTest()) }, { key: 'rt', icon: 'play', label: t('Run all tests'), detail: t('Tests'), run: leave(() => runTests({}, { open: true })) },
       { key: 'nw', icon: 'plus', label: t('New webhook'), detail: t('Create'), run: leave(() => go('new', { kind: 'webhook' })) }, { key: 'nm', icon: 'plus', label: t('New mock'), detail: t('Create'), run: leave(() => go('new', { kind: 'mock' })) }, { key: 'na', icon: 'mcp', label: t('Connect an agent'), detail: t('Create'), run: leave(() => go('agents', { tab: 'connect' })) },
       { key: 'help', icon: 'keyboard', label: t('Shortcuts'), detail: t('Help'), run: leave(openHelp) },
     ];
@@ -217,13 +236,14 @@ let returning = false;
 async function navigate() {
   if (returning) { returning = false; return; }
   const route = parseHash(location.hash);
-  const leaving = state.route.params.id && state.route.params.id !== route.params.id ? `ep-${state.route.params.id}-` : null;
+  const own = ({ params }) => (params.id ? `ep-${params.id}-` : params.test ? `test-${params.test}-` : null);
+  const leaving = own(state.route) && own(state.route) !== own(route) ? own(state.route) : null;
   const dirty = leaving && Object.entries(state.forms).some(([key, entry]) => key.startsWith(leaving) && isDirty(entry));
   if (dirty) {
     const target = location.hash;
     returning = true;
     location.hash = shownHash;
-    confirm({ title: t('Leave without saving?'), text: t('Your changes to {name} have not been saved.', { name: state.endpoint ? state.endpoint.name : '' }), action: t('Leave'), danger: true, run: () => { forgetForms(leaving); location.hash = target; } });
+    confirm({ title: t('Leave without saving?'), text: t('Your changes to {name} have not been saved.', { name: state.endpoint ? state.endpoint.name : state.test ? state.test.name : '' }), action: t('Leave'), danger: true, run: () => { forgetForms(leaving); location.hash = target; } });
     return;
   }
   if (leaving) forgetForms(leaving);

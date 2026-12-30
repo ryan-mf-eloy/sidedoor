@@ -136,7 +136,9 @@ export function addTestRoutes(r) {
   // ---- runs ----
   r.post('/test-runs', async ({ ctx, body, actor, res }) => {
     const { workspaceId, definition, wait, ...options } = body;
-    const run = ctx.tests.run({ ...options, workspaceId: workspaceOf(ctx, workspaceId), ...(definition ? { definition: { ...checked(definitionOf(definition)), id: definition.id } } : {}), trigger: actor.kind === 'agent' ? 'agent' : body.trigger || (actor.kind === 'ui' ? 'manual' : 'api') });
+    // An edited test that is not saved yet still belongs to the stored one.
+    const known = (id) => (typeof id === 'string' && ctx.tests.store.get(id) ? id : null);
+    const run = ctx.tests.run({ ...options, workspaceId: workspaceOf(ctx, workspaceId), ...(definition ? { definition: { ...checked(definitionOf(definition)), id: known(definition.id) } } : {}), trigger: actor.kind === 'agent' ? 'agent' : body.trigger || (actor.kind === 'ui' ? 'manual' : 'api') });
     if (!wait) return run;
     // The one who asked may hang up; the run is stopped then.
     if (res) res.on('close', () => { if (!res.writableEnded) ctx.tests.cancel(run.id); });

@@ -14,6 +14,7 @@ export const state = {
   runs: [], run: null, sessions: [], session: null, scripts: [], fixtures: [], schema: null,
   access: null, agents: null, agentOptions: null, approvals: [], audit: [], storage: null, wizard: null,
   forms: {}, hidden: new Set(), dialogs: [], toasts: [], copied: null, busy: {}, conflict: null, captureError: null, savedFilters: null, packs: null,
+  tests: null, testSearch: '', testFilter: 'all', test: null, testView: null, testRuns: null, testRun: null, testResult: null,
 };
 
 export function emptyFeed() {
