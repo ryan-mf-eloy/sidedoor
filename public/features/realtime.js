@@ -5,7 +5,7 @@ import { bytes, clock, number, plural, relative, stamp, t } from '../core/i18n.j
 import { edit, form, isDirty, mutate, openDialog, removeWithUndo, set, state, submit, update, visible } from '../core/store.js';
 import { go, loadRealtime, openSession } from '../core/data.js';
 import { actionDraft, fixtureDraft, fixtureForApi, numeric, scriptDraft, scriptForApi, stepDraft, stepForApi } from '../core/drafts.js';
-import { badge, button, check, code, codeEditor, confirm, dialogView, empty, field, input, miniToggle, note, saveBar, select, textarea, toggle, wrapButton } from '../components/base.js';
+import { badge, button, check, code, codeEditor, confirm, dialogView, empty, field, input, miniToggle, note, saveBar, select, textarea, tip, toggle, wrapButton } from '../components/base.js';
 import { moveButtons } from './mock.js';
 
 // ---------------- sessions ----------------
@@ -62,7 +62,7 @@ export function conversations(endpoint) {
   const scripts = visible(state.scripts);
   const add = () => mutate(async () => { await api.post(`/endpoints/${endpoint.id}/realtime-scripts`, { name: t('Conversation {n}', { n: scripts.length + 1 }), enabled: true, connectActions: [] }); await reload(endpoint); });
   return [
-    h('div', { class: 'row wrap' }, h('div', { class: 'grow' }, h('h2', {}, t('Conversations')), h('p', { class: 'small muted' }, t('A client follows the steps in order. An unexpected message ends the conversation.'))), button(t('Add conversation'), add, { icon: 'plus' })),
+    h('div', { class: 'row wrap' }, h('div', { class: 'grow label-row' }, h('h2', {}, t('Conversations')), tip(t('A client follows the steps in order. An unexpected message ends the conversation.'))), button(t('Add conversation'), add, { icon: 'plus' })),
     !scripts.length && h('div', { class: 'card' }, empty(t('No conversations'), t('Without one, the mock accepts connections and records what it receives.'))),
     scripts.map((script, i) => scriptCard(endpoint, script, i, scripts.length)),
   ];
@@ -112,7 +112,7 @@ export function schemaAndFixtures(endpoint) {
   return [
     h('section', { class: 'card stack' }, h('h2', {}, t('Schema')), codeEditor(entry.value.sdl, (v, editor) => { edit(entry, (f) => { f.sdl = v; }); sdlCheck(v, editor); }, { language: 'graphql', rows: 12, label: t('Schema'), onready: (editor) => sdlCheck(editor.value, editor) }), saveBar(entry, save)),
     h('section', { class: 'stack' },
-      h('div', { class: 'row wrap' }, h('div', { class: 'grow' }, h('h2', {}, t('Example answers')), h('p', { class: 'small muted' }, t('The first one that matches the operation is used.'))), button(t('Add for a query'), () => add('query'), { small: true, icon: 'plus' }), button(t('Add for a subscription'), () => add('subscription'), { small: true, icon: 'plus' })),
+      h('div', { class: 'row wrap' }, h('div', { class: 'grow label-row' }, h('h2', {}, t('Example answers')), tip(t('The first one that matches the operation is used.'))), button(t('Add for a query'), () => add('query'), { small: true, icon: 'plus' }), button(t('Add for a subscription'), () => add('subscription'), { small: true, icon: 'plus' })),
       list.length ? h('div', { class: 'split' }, h('div', { class: 'card flush' }, list.map((item) => h('button', { key: item.id, type: 'button', class: 'list-row', 'aria-current': item === chosen ? 'true' : undefined, onclick: () => { state.busy.fixture = item.id; update(); } }, h('span', { class: 'grow ellipsis' }, item.name), badge(item.operationType), !item.enabled && badge(t('Off')), isDirty(state.forms[`ep-${endpoint.id}-fixture-${item.id}`]) && badge(t('Unsaved'), 'warning')))), fixtureEditor(endpoint, chosen, list)) : h('div', { class: 'card' }, empty(t('No example answers'), t('Until you add one, every operation is answered with an error.')))),
   ];
 }

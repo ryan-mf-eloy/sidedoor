@@ -58,7 +58,7 @@ async function follow(runId, wanted) {
   // Straight after a run the step that failed is the one to look at.
   if (view.jump && finished(run) && result) {
     view.jump = false;
-    const bad = result.status === 'failed' && [...resultsById(result).values()].find((step) => step.status === 'failed' && !step.children);
+    const bad = result.status === 'failed' && [...resultsById(result).values()].find((step) => step.status === 'failed' && !step.excused && !(step.children || []).some((child) => child.status === 'failed' && !child.excused));
     if (bad && state.route.name === 'test' && !state.route.params.part) replaceQuery({ ...state.route.query, step: bad.id });
   }
   update();

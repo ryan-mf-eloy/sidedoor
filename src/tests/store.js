@@ -107,7 +107,7 @@ export class TestStore {
   result(id) { return resultRow(this.db.prepare('SELECT * FROM test_results WHERE id=?').get(id), true); }
   // Results with the outcome of each step but without what was sent and received.
   outlines(runId) {
-    const light = (list) => (list || []).flatMap((step) => [{ id: step.id, path: step.path, status: step.status, ...(step.durationMs != null ? { durationMs: step.durationMs } : {}), ...(step.message ? { message: step.message.slice(0, 500) } : {}) }, ...light(step.children)]).filter((step) => step.id);
+    const light = (list) => (list || []).flatMap((step) => [{ id: step.id, path: step.path, status: step.status, ...(step.excused ? { excused: true } : {}), ...(step.durationMs != null ? { durationMs: step.durationMs } : {}), ...(step.message ? { message: step.message.slice(0, 500) } : {}) }, ...light(step.children)]).filter((step) => step.id);
     return this.results(runId, true).map(({ steps, cleanup, ...result }) => ({ ...result, steps: [...light(steps), ...light(cleanup)] }));
   }
   skipResult(id, message) { this.db.prepare("UPDATE test_results SET status='not_run', message=? WHERE id=?").run(message, id); }

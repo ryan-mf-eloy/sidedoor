@@ -5,7 +5,7 @@ import { number, plural, t } from '../core/i18n.js';
 import { edit, form, isDirty, mutate, openDialog, removeWithUndo, state, submit, toast, update, visible } from '../core/store.js';
 import { refreshLists, go, loadEndpoint, loadRuns, openRun, replaceQuery } from '../core/data.js';
 import { behaviorDraft, behaviorForApi, eventDraft, eventForApi, headersFromText, headersToText, numeric, previewTemplate } from '../core/drafts.js';
-import { badge, button, code, codeEditor, confirm, dialogView, field, fold, input, menu, method, METHODS, miniToggle, moreMenu, note, saveBar, searchInput, select, status as statusMark, suggest, templateInput, templateSuggestions, textarea, toggle } from '../components/base.js';
+import { badge, button, code, codeEditor, confirm, dialogView, field, fold, input, menu, method, METHODS, miniToggle, moreMenu, note, saveBar, searchInput, select, status as statusMark, suggest, templateInput, templateSuggestions, textarea, tip, toggle } from '../components/base.js';
 import { PROVIDERS } from './lists.js';
 import { credentials } from './endpoint.js';
 import { answerText } from './how.js';
@@ -244,13 +244,13 @@ function scenarioEditor(endpoint, route, scenario, list, add) {
       sequence && field(t('Times in a row'), input(extra.times, behave('times', numeric), { type: 'number', min: 1, placeholder: '1' }), { error: errors['behavior.times'], id: 'sc-times' }),
       random && field(t('Weight'), input(extra.weight, behave('weight', numeric), { type: 'number', min: 0, placeholder: '1' }), { error: errors['behavior.weight'], id: 'sc-weight' })),
     !extra.stream && h('div', { class: 'field' }, h('span', { class: 'label' }, t('Response body')), codeEditor(value.body, change('body'), { key: languageOf(value.contentType), language: languageOf(value.contentType), rows: 9, label: t('Response body'), suggestions }), bareName(value.body), errors.body && h('div', { class: 'error', role: 'alert' }, t(errors.body))),
-    extra.stream && h('div', { class: 'field' }, h('span', { class: 'label' }, t('Pieces of the stream, as a JSON list')), codeEditor(extra.streamText, behave('streamText'), { key: 'stream', rows: 9, label: t('Pieces of the stream, as a JSON list'), suggestions }), errors['behavior.stream'] && h('div', { class: 'error', role: 'alert' }, errors['behavior.stream']), h('div', { class: 'hint' }, t('Each has data and, if wanted, event, id and delayMs.'))),
+    extra.stream && h('div', { class: 'field' }, h('div', { class: 'label-row' }, h('span', { class: 'label' }, t('Pieces of the stream, as a JSON list')), tip(t('Each has data and, if wanted, event, id and delayMs.'))), codeEditor(extra.streamText, behave('streamText'), { key: 'stream', rows: 9, label: t('Pieces of the stream, as a JSON list'), suggestions }), errors['behavior.stream'] && h('div', { class: 'error', role: 'alert' }, errors['behavior.stream'])),
     field(t('Headers'), textarea(value.headersText, change('headersText'), { mono: true, rows: 3, placeholder: 'X-Example: value' }), { error: errors.headers, id: 'sc-headers', hint: t('One per line') }),
     fold(t('Failures, streaming and memory'), h('div', { class: 'stack' },
       h('div', { class: 'grid2' }, field(t('Fail like this'), select(extra.fault, [['', t('Do not fail')], ...Object.entries(FAULTS).map(([id, label]) => [id, t(label)])], behave('fault')), { id: 'sc-fault' }), field(t('Random delay up to (ms)'), input(extra.delayMax, behave('delayMax', numeric), { type: 'number', min: 0, max: 60000 }), { id: 'sc-delaymax', error: errors['behavior.delayMax'], hint: t('Between the delay above and this') })),
       toggle(t('Answer in pieces, as a stream'), extra.stream, () => edit(entry, (f) => { f.behavior.stream = !f.behavior.stream; }), { hint: t('Server-sent events, or lines of JSON.') }),
       toggle(t('Send exactly as written'), extra.raw, () => edit(entry, (f) => { f.behavior.raw = !f.behavior.raw; }), { hint: t('Text between {{ }} is not replaced.') }),
-      h('div', { class: 'stack tight' }, h('h3', {}, t('Remember')), h('p', { class: 'small muted' }, t('Values kept between calls. Use them in any response as state.name.')),
+      h('div', { class: 'stack tight' }, h('div', { class: 'label-row' }, h('h3', {}, t('Remember')), tip(t('Values kept between calls. Use them in any response as state.name.'))),
         extra.actions.map((action, i) => { const set_ = (name) => (v) => edit(entry, (f) => { f.behavior.actions[i][name] = v; }); return h('div', { key: i, class: 'row wrap' },
           h('div', { style: 'flex:1 1 140px' }, select(action.op, [['set', t('Set')], ['add', t('Add to')], ['merge', t('Merge')], ['delete', t('Forget')]], set_('op'), { 'aria-label': t('Action') })()),
           h('div', { style: 'flex:1 1 120px' }, input(action.key, set_('key'), { mono: true, 'aria-label': t('Name'), placeholder: 'total' })({ id: `ac-${i}-key` })),
@@ -290,7 +290,7 @@ function matching(endpoint, route) {
     change('then', created.id);
   };
   return h('section', { class: 'card stack' },
-    h('div', { class: 'row wrap' }, h('div', { class: 'grow' }, h('h3', {}, t('Choose a response by request')), h('p', { class: 'small muted' }, t('The first rule that matches decides, whatever response is active.'), !list.length && ` ${t('For example: when the body field amount is greater than 10000, answer “Declined”.')}`)), button(t('Add rule'), add, { small: true, icon: 'plus', disabled: !route.scenarios.length })),
+    h('div', { class: 'row wrap' }, h('div', { class: 'grow' }, h('div', { class: 'label-row' }, h('h3', {}, t('Choose a response by request')), tip(t('The first rule that matches decides, whatever response is active.'))), !list.length && h('p', { class: 'small muted' }, t('For example: when the body field amount is greater than 10000, answer “Declined”.'))), button(t('Add rule'), add, { small: true, icon: 'plus', disabled: !route.scenarios.length })),
     list.map((rule, i) => {
       const read = (r) => ({ when: r.when, key: r.key === NO_FIELD && r.when === 'body' && !r.value ? '' : r.key || '', op: r.op, value: r.value || '', then: r.then, enabled: !!r.enabled, match: (r.conditions && r.conditions.match) || 'all', more: ((r.conditions && r.conditions.items) || []).map((item) => ({ when: item.when, key: item.key || '', op: item.op, value: item.value || '' })) });
       const entry = form(formKey(endpoint, route, `match-${rule.id}`), read(rule));
@@ -330,7 +330,7 @@ function recording(endpoint) {
   const { value, errors } = entry;
   const save = () => submit(entry, async (v) => { const fresh = await api.patch(base(endpoint), { record: v.target.trim() ? v : null }); state.endpoint = fresh; return read(fresh); });
   return h('form', { class: 'card stack', onsubmit: (event) => { event.preventDefault(); save(); } },
-    h('div', {}, h('h3', {}, t('Calls that fit no route')), h('p', { class: 'small muted' }, t('They get status 404. If the real API exists, they can go on to it, and its answers can become routes here. Cookies and credentials are not kept.'))),
+    h('div', { class: 'label-row' }, h('h3', {}, t('Calls that fit no route')), tip(t('They get status 404. If the real API exists, they can go on to it, and its answers can become routes here. Cookies and credentials are not kept.'))),
     h('div', { class: 'grid2' }, field(t('Address of the real API'), input(value.target, (v) => edit(entry, (f) => { f.target = v; }), { mono: true, placeholder: 'https://api.example.com' }), { id: 'rec-target', error: errors['record.target'] || errors.record }), field(t('Pass on'), select(value.mode, [['off', t('Nothing')], ['fallback', t('Only calls that fit no route')], ['record', t('Every call, and keep the answers as routes')]], (v) => edit(entry, (f) => { f.mode = v; })), { id: 'rec-mode' })),
     saveBar(entry, save));
 }
@@ -357,7 +357,7 @@ async function openMemory(endpoint) {
 function callbacks(endpoint, scenario, others = []) {
   const list = visible([...(scenario.events || [])].sort((a, b) => a.position - b.position));
   return h('section', { class: 'card stack' },
-    h('div', { class: 'row wrap' }, h('div', { class: 'grow' }, h('h3', {}, t('Callbacks')), h('p', { class: 'small muted' }, t('Requests sent to your app after this response, in this order.'), !list.length && ` ${t('For example: a payment API answers “processing”, and two seconds later sends a webhook that says “paid”.')}`)),
+    h('div', { class: 'row wrap' }, h('div', { class: 'grow' }, h('div', { class: 'label-row' }, h('h3', {}, t('Callbacks')), tip(t('Requests sent to your app after this response, in this order.'))), !list.length && h('p', { class: 'small muted' }, t('For example: a payment API answers “processing”, and two seconds later sends a webhook that says “paid”.'))),
       list.length > 0 && button(t('Run now'), () => testCallbacks(endpoint, scenario), { small: true, icon: 'play' }), button(t('Add callback'), () => editCallback(endpoint, scenario, null, others), { small: true, icon: 'plus' })),
     list.length > 0 && h('div', { class: 'card inset flush' }, list.map((event, i) => h('div', { key: event.id, class: 'list-row' },
       h('div', { class: 'grow' }, h('button', { type: 'button', class: 'link strong', onclick: () => editCallback(endpoint, scenario, event) }, event.name), h('div', { class: 'mono muted ellipsis' }, `${event.request.method} ${event.request.url}`),

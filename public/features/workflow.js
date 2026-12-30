@@ -408,7 +408,7 @@ function rowView(node, item, chosen) {
     return h('button', { key: item.id, type: 'button', tabindex: '-1', class: `board-row ${chosen ? 'on' : ''} ${item.off ? 'off' : ''}`, 'data-row': item.id }, h('span', { class: `mono strong ${methodTone(item.methods[0])}` }, item.methods[0] || t('ANY')), h('span', { class: 'grow ellipsis mono' }, item.path), active && h('span', { class: `mono ${statusTone(active.status)}`, title: active.name }, active.status));
   }
   const status = stepStatus(node, item.id);
-  return h('button', { key: item.id, type: 'button', tabindex: '-1', class: `board-row ${chosen ? 'on' : ''} ${item.off ? 'off' : ''} ${status === 'running' ? 'now' : ''}`, 'data-row': item.id, style: item.depth ? `padding-left:${12 + Math.min(item.depth, 4) * 12}px` : undefined, title: item.name }, h('span', { class: 'sign muted' }, icon((STEP_TYPES[item.type] || STEP_TYPES.check).icon, { w: 14 })), h('span', { class: 'grow ellipsis' }, item.name), status && !['not_run', 'queued'].includes(status) && statusSign(status, { size: 13 }));
+  return h('button', { key: item.id, type: 'button', tabindex: '-1', class: `board-row ${chosen ? 'on' : ''} ${item.off ? 'off' : ''} ${status === 'running' ? 'now' : ''}`, 'data-row': item.id, 'data-beside': item.beside, style: item.depth ? `--in:${12 + Math.min(item.depth, 4) * 12}px` : undefined, title: item.name }, h('span', { class: 'sign muted' }, icon(item.runs || (STEP_TYPES[item.type] || STEP_TYPES.check).icon, { w: 14 })), h('span', { class: 'grow ellipsis' }, item.name), status && !['not_run', 'queued'].includes(status) && statusSign(status, { size: 13 }));
 }
 // The lines that have no room. One that failed among them is the one to know of.
 function moreRow(node, content, from, left) {

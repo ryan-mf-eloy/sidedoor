@@ -175,10 +175,10 @@ function dataPart(entry) {
   let count = 0;
   try { count = JSON.parse(value.dataText || '[]').length || 0; } catch { /* being typed */ }
   return h('div', { class: 'stack' },
-    h('section', { class: 'card stack' }, h('div', {}, h('h2', {}, t('Variables')), h('p', { class: 'small muted' }, t('Write {{name}} anywhere in a step to use one. These are defaults: a variable of the environment with the same name takes their place.'))),
+    h('section', { class: 'card stack' }, h('div', { class: 'label-row' }, h('h2', {}, t('Variables')), tip(t('Write {{name}} anywhere in a step to use one. These are defaults: a variable of the environment with the same name takes their place.'))),
       pairsEditor(value.variables, (work) => edit(entry, (f) => work(f.variables)), { id: 'tv', suggestions: made() }),
       covered.length > 0 && note('', t('In {environment}, these come from the environment instead: {names}', { environment: environment.name, names: covered.join(', ') }))),
-    h('section', { class: 'card stack' }, h('div', { class: 'row wrap' }, h('div', { class: 'grow' }, h('h2', {}, t('Data')), h('p', { class: 'small muted' }, t('Optional. The test runs once for each row, and the columns are variables. A column called “name” names the row. A CSV file can be loaded.'))),
+    h('section', { class: 'card stack' }, h('div', { class: 'row wrap' }, h('div', { class: 'grow label-row' }, h('h2', {}, t('Data')), tip(t('Optional. The test runs once for each row, and the columns are variables. A column called “name” names the row. A CSV file can be loaded.'))),
       table && segmented(t('View'), mode, [['table', t('Table')], ['json', 'JSON']], (v) => { state.busy.dataMode = v; update(); }), fileInput(load, '.csv,.tsv,.json,.txt'), value.dataText && button(t('Remove data'), () => put(''), { small: true, kind: 'ghost' })),
     !value.dataText ? h('div', {}, button(t('Add rows'), () => put(JSON.stringify([{ name: 'small', amount: 100 }, { name: 'large', amount: 999900 }], null, 2)), { small: true, icon: 'plus' }))
       : mode === 'table' ? [tableEditor(table, put, latest), h('div', {}, button(t('Add row'), () => { const { columns, rows } = latest(); put(textFromTable({ columns, rows: [...rows, columns.map(() => '')] })); }, { small: true, icon: 'plus' }))]
@@ -338,7 +338,7 @@ function checksCard(ctx, latest, known) {
   const save = () => change((s) => { s.save.push({ name: '', on: sources[0] === 'status' ? 'body' : sources[0], path: '', match: '' }); });
   const saves = !['set', 'check', 'group'].includes(step.type);
   return h('section', { class: 'card stack', key: 'checks' },
-    headed('h2', t('Checks'), step.type === 'expect' ? t('What must be true for the last call that matched. How often it came is checked above.') : answer ? t('What must be true for the answer. Without a check of the status, 400 and above count as a failure. Click a name in the answer to check its value.') : t('What must be true.'), button('', add, { small: true, icon: 'plus', label: t('Add check') })),
+    headed('h2', t('Checks'), step.type === 'expect' ? t('What must be true for the last call that matched. How often it came is checked above.') : step.type === 'check' ? t('Compares variables: values that earlier steps saved, or that come from the environment.') : answer ? t('What must be true for the answer. Without a check of the status, 400 and above count as a failure. Click a name in the answer to check its value.') : t('What must be true.'), button('', add, { small: true, icon: 'plus', label: t('Add check') })),
     step.checks.length > 0 && h('div', { class: 'stack tight' }, step.checks.map((check, i) => checkRow(check, i, ctx, { outcome: known, sources, result: latest ? ownResults(step, latest)[i] : null, change: (key, v) => change((s) => { s.checks[i][key] = v; if (key === 'on') s.checks[i].path = ''; }), remove: () => change((s) => { s.checks.splice(i, 1); }) }))),
     saves && headed('h2', t('Save for later'), t('Keeps a value in a variable for the steps that follow.'), button('', save, { small: true, icon: 'plus', label: t('Save a value') })),
     saves && step.save.map((item, i) => {
@@ -446,15 +446,15 @@ const EDITORS = {
       step.action === 'remember' && pairsEditor(step.values, (work) => change((s) => work(s.values)), { id: `${id}-values`, add: t('Add value'), suggestions }),
       step.action === 'reset' && h('p', { class: 'small muted' }, t('Forgets what it remembers and begins its sequences again. Its history of requests is kept.')));
   },
-  wait: ({ step, put, E, id }) => h('div', { class: 'stack' }, seconds(t('Time'), step.ms, put('ms'), { id: `${id}-ms`, error: E('ms') }), h('p', { class: 'small muted' }, t('To wait for something to happen, “Expect a call” or “Try again until it passes” are faster and more reliable.'))),
+  wait: ({ step, put, E, id }) => h('div', { class: 'stack' }, seconds(t('Time'), step.ms, put('ms'), { id: `${id}-ms`, error: E('ms'), hint: t('To wait for something to happen, “Expect a call” or “Try again” are faster and more reliable.') })),
   set: ({ step, change, suggestions, id }) => pairsEditor(step.values, (work) => change((s) => work(s.values)), { id: `${id}-values`, suggestions }),
-  check: () => h('p', { class: 'small muted' }, t('Compares variables: values that earlier steps saved, or that come from the environment.')),
+  check: () => null,
   websocket({ step, put, change, E, suggestions, id }) {
     const sockets = state.endpoints.filter((ep) => ep.protocol === 'websocket');
     return h('div', { class: 'stack' },
       field(t('Address'), suggest(step.url, put('url'), sockets.map((ep) => ({ id: ep.slug, label: ep.slug, hint: ep.name })), { mono: true, placeholder: 'ws://localhost:3000/live' }), { id: `${id}-url`, error: E('url'), hint: t('An address, or the slug of a WebSocket mock.') }),
       step.messages.map((message, i) => h('div', { key: i, class: 'card inset stack tight' }, h('div', { class: 'row' }, h('h3', { class: 'grow' }, t('Message {n}', { n: i + 1 })), button('', () => change((s) => { s.messages.splice(i, 1); }), { small: true, kind: 'ghost', icon: 'x', label: t('Remove message {n}', { n: i + 1 }) })),
-        h('div', { class: 'field' }, h('span', { class: 'label' }, t('Send')), codeEditor(message.send, (v) => change((s) => { s.messages[i].send = v; }), { key: `${id}-send-${i}`, rows: 3, label: t('Send'), suggestions })), h('div', { class: 'field' }, h('span', { class: 'label' }, t('Then expect')), codeEditor(message.expect, (v) => change((s) => { s.messages[i].expect = v; }), { key: `${id}-expect-${i}`, rows: 3, label: t('Then expect'), suggestions }), h('p', { class: 'hint' }, t('Text that it contains, or JSON it must have. Leave out what you do not need.'))), message.expect && seconds(t('Wait up to'), message.withinMs, (v) => change((s) => { s.messages[i].withinMs = v; }), { id: `${id}-within-${i}` }))),
+        h('div', { class: 'field' }, h('span', { class: 'label' }, t('Send')), codeEditor(message.send, (v) => change((s) => { s.messages[i].send = v; }), { key: `${id}-send-${i}`, rows: 3, label: t('Send'), suggestions })), h('div', { class: 'field' }, h('div', { class: 'label-row' }, h('span', { class: 'label' }, t('Then expect')), tip(t('Text that it contains, or JSON it must have. Leave out what you do not need.'))), codeEditor(message.expect, (v) => change((s) => { s.messages[i].expect = v; }), { key: `${id}-expect-${i}`, rows: 3, label: t('Then expect'), suggestions })), message.expect && seconds(t('Wait up to'), message.withinMs, (v) => change((s) => { s.messages[i].withinMs = v; }), { id: `${id}-within-${i}` }))),
       h('div', {}, button(t('Add message'), () => change((s) => { s.messages.push({ send: '', expect: '', withinMs: 5000 }); }), { small: true, icon: 'plus' })),
       fold(t('Headers'), field(t('Headers'), textarea(step.headersText, put('headersText'), { mono: true, rows: 3 }), { id: `${id}-headers`, hint: t('One per line'), error: E('headers') })));
   },

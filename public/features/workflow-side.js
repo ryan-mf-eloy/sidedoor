@@ -8,13 +8,14 @@ import { href } from '../core/data.js';
 import { finished } from '../core/tests.js';
 import { after } from '../core/board-plan.js';
 import { ask, canLink, cardOf, change, connect, contentOf, editCard, editLink, edges, isApp, isMissing, nameOf, pick, pickLink, picked, pickedLink, reloadBoard, resultOf, runWorkflow, showRun, statusOf } from '../core/workflows.js';
-import { asTyped, badge, button, copyIcon, field, icon, input, linkButton, loading, menu, method, note, select, status as httpStatus, statusTone, suggest, textarea } from '../components/base.js';
+import { asTyped, badge, button, copyIcon, field, icon, input, linkButton, loading, menu, method, note, select, status as httpStatus, statusTone, suggest, textarea, tip, toggle } from '../components/base.js';
 import { statusBadge, statusSign, statusText } from './test-result.js';
 import { testBeside } from './test-editor.js';
 import { every } from './tests.js';
 import { WHEN, stepItems, takeAway } from './workflow.js';
 
-const section = (title, ...content) => h('section', { class: 'side-part', key: title }, title && h('h3', {}, title), content);
+// title: a text, or that and what explains it.
+const section = (title, ...content) => { const [name, about] = [title].flat(); return h('section', { class: 'side-part', key: name }, name && h('div', { class: 'label-row' }, h('h3', {}, name), tip(about)), content); };
 const heading = (name, title, ...more) => h('div', { class: 'row top' }, h('span', { class: 'flow-icon' }, icon(name, { w: 17 })), h('h2', { class: 'grow break' }, title), more);
 const close = () => button('', () => { state.board.side = false; update(); }, { small: true, kind: 'ghost', icon: 'x', label: t('Close the panel') });
 
@@ -40,13 +41,13 @@ function workflowSide(board) {
   const minutes = draft.everyMinutes || 0;
   const kinds = new Set(edges().map((edge) => KIND[edge.how] || edge.how));
   return [
-    h('div', { class: 'row' }, h('h2', { class: 'grow' }, t('This workflow')), close()),
+    h('div', { class: 'row' }, h('h2', {}, t('This workflow')), tip([t('Drag from the dot below a test to what runs next, or to a webhook or mock to add a step.'), t('Double-click on the canvas to add something there.'), t('Hold Shift and drag to choose several cards.'), t('Ctrl and the wheel zooms, the wheel alone moves.')].join('\n')), h('span', { class: 'grow' }), close()),
     field(t('What it is for'), textarea(draft.description, (value) => change((item) => { item.description = value; }, { together: 'about' }), { rows: 2, maxlength: 5000, placeholder: t('Optional') }), { id: 'flow-about' }),
     field(t('Run by itself'), select(minutes, known.some(([n]) => n === minutes) ? known : [...known, [minutes, every(minutes)]], (value) => change((item) => { item.everyMinutes = Number(value) || null; })), { id: 'flow-every', hint: t('While Sidegate is running, in the active environment.') }),
+    toggle(t('Branches at the same time'), !!draft.parallel, () => change((item) => { item.parallel = !item.parallel; }), { hint: t('Tests that do not wait for each other run together. Leave it off when they change the same mocks.') }),
     section(t('Latest runs'), !board.runs ? loading() : board.runs.length ? h('ul', { class: 'card flush' }, board.runs.map((run) => h('li', { key: run.id }, h('button', { type: 'button', class: 'list-row side-row', 'aria-current': board.run && board.run.id === run.id ? 'true' : undefined, title: stamp(run.startedAt), onclick: () => showRun(run.id) }, statusSign(run.status), h('span', { class: 'grow' }, relative(run.startedAt)), h('span', { class: 'small muted' }, run.finishedAt ? t('{passed} passed, {failed} failed', { passed: run.passed, failed: run.failed }) : statusText(run.status)))))) : h('p', { class: 'small muted' }, t('It has not run yet.')),
       board.run && finished(board.run) && h('div', {}, button(t('Clear the results from the canvas'), () => showRun(null), { small: true, kind: 'ghost' }))),
-    section(t('What the lines mean'), h('ul', { class: 'legend small' }, h('li', {}, h('i', { class: 'swatch then' }), t('runs after; the values it saved go along')), HOW().filter(([kind]) => kinds.has(kind)).map(([kind, text]) => h('li', { key: kind }, h('i', { class: `swatch ${kind}` }), text)))),
-    section(t('Good to know'), h('ul', { class: 'tips small muted' }, [t('Drag from the dot below a test to what runs next, or to a webhook or mock to add a step.'), t('Double-click on the canvas to add something there.'), t('Hold Shift and drag to choose several cards.'), t('Ctrl and the wheel zooms, the wheel alone moves.')].map((text) => h('li', { key: text }, text)))),
+    section(t('Lines'), h('ul', { class: 'legend small' }, h('li', {}, h('i', { class: 'swatch then' }), t('runs after; the values it saved go along')), HOW().filter(([kind]) => kinds.has(kind)).map(([kind, text]) => h('li', { key: kind }, h('i', { class: `swatch ${kind}` }), text)))),
   ];
 }
 
@@ -60,7 +61,7 @@ function conditions(node) {
   const line = (link, other) => h('li', { key: `${link.from}-${link.to}`, class: 'row' }, h('button', { type: 'button', class: 'link grow ellipsis side-name', onclick: () => pick([other]) }, nameOf(cardOf(other))), when(link, t('When')), button('', () => editLink(link, null), { small: true, kind: 'ghost', icon: 'x', label: t('Remove the arrow') }));
   const adder = (label, list, run) => list.length > 0 && h('div', {}, menu((props) => h('button', { type: 'button', class: 'btn sm ghost', ...props }, icon('plus', { w: 14 }), label), list.slice(0, 40).map((other) => ({ label: nameOf(other), icon: 'flask', run: () => run(other.id) }))));
   return [
-    section(t('Runs after'), into.length ? h('ul', { class: 'stack tight' }, into.map((link) => line(link, link.from))) : h('p', { class: 'small muted' }, t('Nothing: it runs at the beginning.')),
+    section(t('Runs after'), into.length ? h('ul', { class: 'stack tight' }, into.map((link) => line(link, link.from))) : h('p', { class: 'small muted' }, t('It runs at the beginning.')),
       into.length > 1 && field(t('With several arrows'), select(node.needs || 'all', [['all', t('All of them must agree')], ['any', t('One of them is enough')]], (value) => editCard(node.id, (item) => { if (value === 'any') item.needs = 'any'; else delete item.needs; })), { id: 'side-needs' }),
       adder(t('Run it after…'), tests.filter((other) => canLink(other.id, node.id)), (id) => connect(id, node.id))),
     section(t('Then'), next.length > 0 && h('ul', { class: 'stack tight' }, next.map((link) => line(link, link.to))), adder(t('Then run…'), tests.filter((other) => canLink(node.id, other.id)), (id) => connect(node.id, id))),
@@ -87,7 +88,7 @@ function values(node, test) {
   };
   const names = Object.keys(test.variables || {});
   const list = (work) => { const next = current().map((row) => ({ ...row })); work(next); put(next); };
-  return section(t('Values for this card'), h('p', { class: 'small muted' }, t('Used here instead of the test’s own variables. What earlier tests saved is there as {name}.', { name: '{{name}}' })),
+  return section([t('Values for this card'), t('Used here instead of the test’s own variables. What earlier tests saved is there as {name}.', { name: '{{name}}' })],
     rows.length > 0 && h('div', { class: 'pairs' }, rows.map((row, i) => h('div', { key: i, class: 'row' }, suggest(row.name, (value) => list((next) => { next[i].name = value; }), names, { mono: true, placeholder: t('name'), 'aria-label': t('Name {n}', { n: i + 1 }) })({ id: `side-value-${i}` }), input(row.value, (value) => list((next) => { next[i].value = value; }), { mono: true, placeholder: t('value'), 'aria-label': t('Value {n}', { n: i + 1 }) })({}), button('', () => list((next) => { next.splice(i, 1); }), { small: true, kind: 'ghost', icon: 'x', label: t('Remove {name}', { name: row.name || i + 1 }) })))),
     h('div', {}, button(t('Add value'), () => { list((next) => { next.push({ name: '', value: '' }); }); requestAnimationFrame(() => requestAnimationFrame(() => { const el = document.getElementById(`side-value-${rows.length}`); if (el) el.focus(); })); }, { small: true, kind: 'ghost', icon: 'plus' })));
 }
@@ -152,7 +153,7 @@ function endpointSide(node) {
     heading(content.type === 'inspector' ? 'webhook' : 'mock', content.name, close()),
     h('div', { class: 'row' }, h('code', { class: 'small break grow' }, url), copyIcon(url, `side-${node.id}`, t('Copy the address'))),
     h('div', { class: 'row wrap' }, linkButton(t('Open it'), href('endpoint', { id: node.ref, tab: 'overview' }), { small: true, icon: 'arrowRight' }), linkButton(t('Traffic'), href('endpoint', { id: node.ref, tab: 'traffic' }), { small: true }), testMenu(node)),
-    route ? section(t('Answer of {route}', { route: `${route.methods[0] || t('ANY')} ${route.path}` }), route.mode && route.mode !== 'single' ? h('p', { class: 'small muted' }, t('It changes by itself: the responses are used in turn or at random.')) : h('p', { class: 'small muted' }, t('The active one is sent, unless a rule or a test decides otherwise.')), answers(route), content.routes.length > 1 && h('div', {}, button(t('All routes'), () => pick([node.id]), { small: true, kind: 'ghost', icon: 'chevLeft' })))
+    route ? section([t('Answer of {route}', { route: `${route.methods[0] || t('ANY')} ${route.path}` }), route.mode && route.mode !== 'single' ? t('It changes by itself: the responses are used in turn or at random.') : t('The active one is sent, unless a rule or a test decides otherwise.')], answers(route), content.routes.length > 1 && h('div', {}, button(t('All routes'), () => pick([node.id]), { small: true, kind: 'ghost', icon: 'chevLeft' })))
       : content.routes.length > 0 && section(t('Routes'), h('ul', { class: 'card flush' }, content.routes.map((item) => { const active = item.responses.find((response) => response.active) || item.responses[0]; return h('li', { key: item.id }, h('button', { type: 'button', class: 'list-row side-row', onclick: () => pick([node.id], { line: item.id }) }, method(item.methods[0] || t('ANY')), h('span', { class: 'grow mono break' }, item.path), active && h('span', { class: 'small muted ellipsis' }, `${active.status} ${active.name}`), icon('chevRight', { w: 14 }))); }))),
     section(t('Latest requests'), !requests ? loading() : requests.length ? h('ul', { class: 'card flush' }, requests.map((item) => h('li', { key: item.id }, h('a', { class: 'list-row side-row', href: href('request', { id: node.ref, request: item.id }) }, method(item.method), h('span', { class: 'grow ellipsis mono' }, content.type === 'inspector' ? item.event || item.path : item.path), httpStatus(item.status), h('span', { class: 'small muted nowrap' }, relative(item.receivedAt)))))) : h('p', { class: 'small muted' }, t('Nothing has arrived yet.'))),
     usedBy(node), cardActions(node),

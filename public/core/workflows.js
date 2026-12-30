@@ -12,7 +12,7 @@ import { after, combine, inOrder } from './board-plan.js';
 const SAVE_AFTER = 350;
 const UNDO = 100;
 const copy = (value) => JSON.parse(JSON.stringify(value));
-const draftOf = ({ name, description, everyMinutes, nodes, links }) => copy({ name, description, everyMinutes, nodes: nodes.map(({ missing: _missing, ...node }) => node), links });
+const draftOf = ({ name, description, everyMinutes, parallel, nodes, links }) => copy({ name, description, everyMinutes, parallel: !!parallel, nodes: nodes.map(({ missing: _missing, ...node }) => node), links });
 
 // ---------------- the list ----------------
 export async function loadWorkflows() {
@@ -355,7 +355,7 @@ export function stepStatus(node, id) {
   const result = resultOf(node);
   if (live && result && result.status === 'running') return null;
   const found = result && (result.steps || []).find((step) => step.id === id);
-  return found ? found.status : null;
+  return found ? (found.excused ? 'excused' : found.status) : null;
 }
 
 // ---------------- requests that arrive while one watches ----------------

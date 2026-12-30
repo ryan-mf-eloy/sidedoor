@@ -46,7 +46,7 @@ function card(item) {
 function startHere() {
   const items = ways();
   return h('div', { class: 'stack' },
-    h('div', { class: 'card stack way-empty' }, h('div', {}, h('h2', {}, t('See the whole flow, and run it in order')), h('p', { class: 'muted' }, t('A workflow is a canvas with your tests in the order they run, the webhooks, mocks and servers they call, and what happened in each run. Each test can wait for another one, and gets the values it saved.'))),
+    h('div', { class: 'card stack way-empty' }, h('div', {}, h('h2', {}, t('See the whole flow, and run it in order')), h('p', { class: 'small muted' }, t('Your tests in order, with everything they call.'))),
       flow([{ icon: 'flask', title: t('Tests'), text: t('Put them on the canvas') }, { icon: 'link', title: t('Order'), text: t('Connect what runs after what') }, { icon: 'play', title: t('Run'), text: t('Watch every step as it happens') }], { label: t('How a workflow comes about'), plain: true })),
     h('h2', {}, t('Begin with')),
     h('ul', { class: 'cards' }, items.map((item) => h('li', { key: item.label }, h('button', { type: 'button', class: 'choice', style: 'height:100%', onclick: item.run }, h('span', { class: 'sign muted' }, icon(item.icon, { w: 20 })), h('span', {}, h('span', { class: 'strong' }, item.label), h('span', { class: 'small muted', style: 'display:block' }, item.hint)))))));

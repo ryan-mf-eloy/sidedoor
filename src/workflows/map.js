@@ -75,7 +75,19 @@ export class Connections {
       if (step.name || !to || to.missing || !step.url) return fill(titleOf(step)).slice(0, 200);
       return `${step.type === 'request' ? step.method : 'WebSocket'} ${fill(step.url).trim().replace(/^(\w+:\/\/[^/?#]+|\{\{[^{}]*\}\})/, '') || '/'}`.slice(0, 200);
     };
-    const visit = (list, depth, cleanup) => { for (const step of list) { const to = target(step); steps.push({ id: step.id, type: step.type, name: says(step, to), depth, ...(step.enabled === false ? { off: true } : {}), ...(cleanup ? { cleanup } : {}), ...(to ? { to } : {}) }); if (step.steps) visit(step.steps, depth + 1, cleanup); } };
+    // beside: this step runs at the same time as others, and where its lane begins and ends.
+    // A lane with several steps is shown as these, without a line of its own.
+    const repeats = (step) => !!step.each || step.times > 1;
+    const laneOf = (step) => (step.type === 'group' && !step.parallel && !step.name && !repeats(step) && step.enabled !== false ? step.steps : [step]);
+    const visit = (list, depth, cleanup, beside) => {
+      for (const [i, step] of list.entries()) {
+        const to = target(step);
+        const side = beside && { beside: list.length === 1 ? 'only' : i === 0 ? 'first' : i === list.length - 1 ? 'last' : 'middle' };
+        steps.push({ id: step.id, type: step.type, name: says(step, to), depth, ...side, ...(step.type === 'group' ? { runs: repeats(step) ? 'loop' : step.parallel ? 'together' : 'inorder' } : {}), ...(step.enabled === false ? { off: true } : {}), ...(cleanup ? { cleanup } : {}), ...(to ? { to } : {}) });
+        if (!step.steps) continue;
+        if (step.parallel && !repeats(step)) for (const lane of step.steps) visit(laneOf(lane), depth + 1, cleanup, true); else visit(step.steps, depth + 1, cleanup);
+      }
+    };
     visit(test.steps, 0, false);
     visit(test.cleanup, 0, true);
     const view = { id: test.id, name: test.name, suite: test.suite, version: test.version, enabled: test.enabled, rows: test.data ? test.data.length : 0, byAgent: !!test.limits, variables: Object.keys(test.variables), steps };

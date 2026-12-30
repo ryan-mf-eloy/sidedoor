@@ -5,7 +5,7 @@ import { plural, t } from '../core/i18n.js';
 import { edit, form, mutate, state, submit, update } from '../core/store.js';
 import { href, refreshLists } from '../core/data.js';
 import { headersFromText, headersToText, numeric } from '../core/drafts.js';
-import { badge, button, check, code, codeEditor, copyButton, empty, field, fold, input, linkButton, loading, miniToggle, note, protocolName, saveBar, secret, segmented, select, templateSuggestions, textarea, toggle, urlBox } from '../components/base.js';
+import { badge, button, check, code, codeEditor, copyButton, empty, field, fold, input, linkButton, loading, miniToggle, note, protocolName, saveBar, secret, segmented, select, templateSuggestions, textarea, tip, toggle, urlBox } from '../components/base.js';
 import { endpointMenu, needsSignature, PROVIDERS, sampleCurl } from './lists.js';
 import { clearHistory, traffic } from './traffic.js';
 import { conversations, openConversationTest, realtimeLimits, schemaAndFixtures, sessions } from './realtime.js';
@@ -128,7 +128,7 @@ function rules(endpoint) {
   const change = (index) => (key, v) => edit(entry, (f) => { f.rules[index][key] = v; });
   const actions = [['forward', t('Forward')], ['drop', t('Keep, but do not forward')], ['tag', t('Tag and keep')], ['respond', t('Answer directly')], ['transform', t('Change the body, then forward')]];
   return h('section', { class: 'card stack' },
-    h('div', { class: 'row wrap' }, h('div', { class: 'grow' }, h('h2', {}, t('Rules')), h('p', { class: 'small muted' }, t('Without rules every request is forwarded unchanged. Rules run from top to bottom.'))),
+    h('div', { class: 'row wrap' }, h('div', { class: 'grow label-row' }, h('h2', {}, t('Rules')), tip(t('Without rules every request is forwarded unchanged. Rules run from top to bottom.'))),
       value.rules.length > 1 && segmented(t('Conditions'), value.ruleMatch, [['all', t('All must match')], ['any', t('Any may match')]], (v) => edit(entry, (f) => { f.ruleMatch = v; }))),
     value.rules.map((rule, i) => h('div', { key: rule.id || `new${i}`, class: 'card inset stack' },
       h('div', { class: 'row' }, h('h3', { class: 'grow' }, t('Rule {n}', { n: i + 1 })), miniToggle(t('Rule {n} is on', { n: i + 1 }), rule.enabled !== false, () => change(i)('enabled', rule.enabled === false)), button('', () => edit(entry, (f) => { f.rules.splice(i, 1); }), { small: true, kind: 'ghost', icon: 'trash', label: t('Remove rule {n}', { n: i + 1 }) })),

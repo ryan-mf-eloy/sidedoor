@@ -5,7 +5,7 @@ import { duration, number, plural, relative, stamp, t } from '../core/i18n.js';
 import { closeDialog, edit, form, isDirty, mutate, openDialog, set, state, submit, toast, update } from '../core/store.js';
 import { go, href, loadEndpoints, loadState } from '../core/data.js';
 import { chooseEnvironment, deleteRun, environmentOf, finished, loadTests, pickResult, runTests, stopRun } from '../core/tests.js';
-import { badge, button, check, code, confirm, dialogView, empty, field, icon, input, linkButton, loading, longText, menu, moreMenu, note, progressBar, saveBar, searchInput, segmented, select } from '../components/base.js';
+import { badge, button, check, code, confirm, dialogView, empty, field, headed, icon, input, linkButton, loading, longText, menu, moreMenu, note, progressBar, saveBar, searchInput, segmented, select } from '../components/base.js';
 import { fileInput } from './import.js';
 import { history, resultView, statusBadge, statusSign, statusText } from './test-result.js';
 import { newId } from '../core/test-drafts.js';
@@ -71,7 +71,7 @@ const EXAMPLE_ICON = { api: 'send', webhook: 'webhook', provider: 'mock' };
 const useExample = async (id) => { const made = await mutate(() => api.post(`/tests/examples/${id}`, { workspaceId: state.workspace })); if (made) { const before = new Set(state.endpoints.map((item) => item.id)); await Promise.all([loadTests(), loadEndpoints(), loadState()]); const added = state.endpoints.find((item) => !before.has(item.id)); if (added) toast(t('The mock “{name}” was added for this test.', { name: added.name }), { kind: 'success', action: { label: t('Look at it'), run: () => go('endpoint', { id: added.id, tab: 'overview' }) } }); go('test', { test: made.id, part: '' }); } };
 function startHere() {
   return h('div', { class: 'stack' },
-    h('div', { class: 'card stack' }, h('div', {}, h('h2', {}, t('Check your app from end to end')), h('p', { class: 'muted' }, t('A test calls your API, sends webhooks, watches what reaches your mocks, and compares everything with what you expect. Run it here, on a schedule or in CI.'))),
+    h('div', { class: 'card stack' }, h('div', {}, h('h2', {}, t('Check your app from end to end')), h('p', { class: 'small muted' }, t('It calls your API, sends webhooks, and watches what comes back.'))),
       h('div', { class: 'row wrap' }, button(t('Start with an empty test'), () => newTest(), { kind: 'primary', icon: 'plus' }), button(t('Import tests'), () => openTestImport(), { icon: 'upload' }))),
     examples.length > 0 && h('h2', {}, t('Or start with an example')),
     h('ul', { class: 'cards' }, examples.map((item) => h('li', { key: item.id }, h('button', { type: 'button', class: 'choice', style: 'height:100%', onclick: () => useExample(item.id) }, h('span', { class: 'sign muted' }, icon(EXAMPLE_ICON[item.id] || 'flask', { w: 20 })), h('span', {}, h('span', { class: 'strong' }, item.title), h('span', { class: 'small muted', style: 'display:block' }, item.text)))))));
@@ -196,8 +196,8 @@ export function environmentsScreen() {
   if (!state.tests) return loading();
   const { environments } = state.tests;
   return h('div', { class: 'page' }, h('div', { class: 'page-head' }, h('h1', { class: 'grow' }, t('Tests')), environments.length > 0 && button(t('New environment'), addEnvironment, { kind: 'primary', icon: 'plus' })), tabs('test-environments'),
-    h('p', { class: 'muted', style: 'max-width:75ch' }, t('The same tests can run against your computer, a staging server or anything else. Keep what differs, such as addresses and keys, in an environment and write {{name}} in the tests. Secrets are never shown again, nor written into results.')),
-    environments.length ? h('div', { class: 'stack', style: 'max-width:900px' }, environments.map(environmentCard)) : h('div', { class: 'card' }, empty(t('No environments yet'), t('Without one, tests use only their own variables.'), button(t('New environment'), addEnvironment, { kind: 'primary', icon: 'plus' }))));
+    environments.length > 0 && headed('h2', t('Environments'), t('The same tests can run against your computer, a staging server or anything else. Keep what differs, such as addresses and keys, in an environment and write {{name}} in the tests. Secrets are never shown again, nor written into results.')),
+    environments.length ? h('div', { class: 'stack', style: 'max-width:900px' }, environments.map(environmentCard)) : h('div', { class: 'card' }, empty(t('No environments yet'), t('Keep what differs from place to place, such as addresses and keys, and run the same tests on your computer and on a server.'), button(t('New environment'), addEnvironment, { kind: 'primary', icon: 'plus' }))));
 }
 
 // ---------------- import ----------------
@@ -225,7 +225,7 @@ export function openTestImport() {
     return dialogView({
       id, size: 'wide', title: t('Import tests'), dirty: () => !!value.text && isDirty(entry),
       body: h('form', { class: 'stack', onsubmit: (event) => { event.preventDefault(); if (plan) create(); else read(); } },
-        h('p', { class: 'small muted' }, t('Postman, Insomnia, Hoppscotch and Bruno collections, OpenAPI descriptions, HAR recordings of a browser, .http files and curl commands. Common assertions become checks. Scripts are never run.')),
+        h('p', { class: 'small muted' }, t('From Postman, Insomnia, Hoppscotch, Bruno, OpenAPI, HAR, .http or curl.')),
         field(t('Paste it here'), longText(value.text, (v) => { entry.plan = null; edit(entry, (f) => { f.text = v; }); }, { rows: plan ? 4 : 10, placeholder: 'curl https://api.example.com/orders' }), { id: 'ti-text', error: errors.text }),
         h('div', { class: 'row wrap' }, fileInput(load, ACCEPT), !plan && button(entry.saving ? t('Reading…') : t('Read it'), read, { kind: 'primary', small: true, disabled: entry.saving || !value.text.trim() })),
         plan && [

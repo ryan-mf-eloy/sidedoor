@@ -3,7 +3,7 @@ import { h } from '../core/vdom.js';
 import { number, plural, relative, t } from '../core/i18n.js';
 import { state } from '../core/store.js';
 import { href } from '../core/data.js';
-import { icon, linkButton } from '../components/base.js';
+import { icon, linkButton, tip } from '../components/base.js';
 import { flow } from '../components/flow.js';
 
 const bare = (url) => String(url || '').replace(/^\w+:\/\//, '');
@@ -74,7 +74,7 @@ function liveStops(endpoint, at) {
 export function endpointFlow(endpoint, routes) {
   const at = (tab, query) => href('endpoint', { id: endpoint.id, tab }, query);
   const stops = endpoint.protocol !== 'http' ? liveStops(endpoint, at) : endpoint.type === 'mock' ? mockStops(endpoint, routes.filter((route) => route.enabled), at) : webhookStops(endpoint, at);
-  return h('section', { class: 'card stack' }, h('div', {}, h('h2', {}, t('What happens to a call')), h('p', { class: 'small muted' }, t('Click a part to change it.'))), flow(stops));
+  return h('section', { class: 'card stack' }, h('div', { class: 'label-row' }, h('h2', {}, t('What happens to a call')), tip(t('Click a part to change it.'))), flow(stops));
 }
 
 // ---------------- one that is being created ----------------
@@ -156,7 +156,7 @@ export const shortcutList = () => h('div', { class: 'stack' }, SHORTCUTS().map((
 const DOCS = 'https://github.com/ryan-mf-eloy/sidegate/tree/main/docs';
 export function helpScreen() {
   const local = String(state.baseUrls.local || '');
-  return h('div', { class: 'page' }, h('div', { class: 'page-head' }, h('div', { class: 'grow' }, h('h1', {}, t('How Sidegate works')), h('p', { class: 'muted', style: 'max-width:75ch' }, t('Sidegate runs on this computer and stands between your app and the services it talks to. Your endpoints answer at {address}.', { address: local }))),
+  return h('div', { class: 'page' }, h('div', { class: 'page-head' }, h('div', { class: 'grow label-row' }, h('h1', {}, t('How Sidegate works')), tip(t('Sidegate runs on this computer and stands between your app and the services it talks to. Your endpoints answer at {address}.', { address: local }))),
     h('a', { class: 'btn', href: DOCS, target: '_blank', rel: 'noreferrer' }, t('Documentation'), icon('arrowRight', { w: 14 }))),
   h('div', { class: 'ways' }, ['webhook', 'mock', 'test', 'flow'].map(wayCard)),
   h('div', { class: 'help-split' },
