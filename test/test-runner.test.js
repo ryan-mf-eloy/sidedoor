@@ -227,6 +227,8 @@ test('what runs at the same time is written as lanes', () => {
   assert.match(wrong({ group: [{ wait: 1 }], passes: 1 })['steps.0.passes'], /at the same time/);
   assert.match(wrong({ together: [{ wait: 1 }], passes: 1, until: 'first' })['steps.0.until'], /all of them have to end/);
   assert.match(wrong({ together: [{ wait: 1 }], passes: 'any', until: 'failure' })['steps.0.until'], /all of them have to pass/);
+  assert.match(wrong({ together: [{ wait: 1 }, { wait: 1 }], passes: 3 })['steps.0.passes'], /Only 2 run here/);
+  assert.match(wrong({ group: [{ wait: 1 }], times: 3, parallel: true, passes: 4 })['steps.0.passes'], /Only 3 run here/);
   assert.match(wrong({ together: [{ wait: 1 }], passes: 'some' })['steps.0.passes'], /all, any or a number/);
 });
 

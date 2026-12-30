@@ -167,6 +167,8 @@ function checkStep(step, at, problems, depth) {
     const own = ['passes', 'until', 'concurrency', 'staggerMs'].filter((key) => value[key] !== undefined && value[key] !== 'all');
     if (!value.parallel) for (const key of own) fail(key, 'Only for what runs at the same time');
     else if (value.passes !== undefined && value.passes !== 'all' && (value.until === 'failure' || (value.until === 'first' && value.passes !== 'any'))) fail('until', value.until === 'failure' ? 'Only when all of them have to pass' : 'To know how many pass, all of them have to end');
+    const most = value.each ? Infinity : value.times > 1 ? value.times : value.steps.length;
+    if (value.parallel && value.passes > most) fail('passes', `Only ${most} run here`);
     value.steps = value.steps.map((child, i) => checkStep(child, `${at}.steps.${i}`, problems, depth + 1));
   }
   return value;
