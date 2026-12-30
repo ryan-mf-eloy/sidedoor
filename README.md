@@ -198,7 +198,10 @@ sidegate mcp install --client claude-code
 import { startSidegate } from 'sidegate';
 
 const sg = await startSidegate();              // in memory, on free ports
-const api = await sg.mock({ method: 'POST', path: '/charges', status: 402, body: { error: 'card_declined' } });
+const api = await sg.mock({
+  method: 'POST', path: '/charges',
+  status: 402, body: { error: 'card_declined' },
+});
 
 await checkout({ paymentsUrl: api.url });      // your code
 await api.verify({ method: 'POST' }, { exactly: 1 });
