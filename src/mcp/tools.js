@@ -707,12 +707,13 @@ async function simulationTargets({ endpointId: ep, target }, api) {
 
 const slugFrom = (name) => name.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'endpoint';
 
+const isOwnOrigin = (origin, api) => !!origin && !!ownAddress(origin, api);
 async function replayDestination({ requestId, target }, api) {
   const request = await api.call('GET', `/requests/${requestId}`);
   const ep = await api.call('GET', `/endpoints/${request.endpointId}`);
   const to = target || ep.forwardTarget || ep.urls.local;
   const outside = reaches(to, api);
-  const unknown = crosses(outside) || (to !== ep.forwardTarget && outside.some((o) => !api.agent.destinations.includes(o)));
+  const unknown = crosses(outside) || (to !== ep.forwardTarget && (!ownAddress(to, api) || outside.length > 0) && ![originOf(to), ...outside].every((o) => api.agent.destinations.includes(o) || isOwnOrigin(o, api)));
   return { request, target: to, outside, unknown };
 }
 
