@@ -7,6 +7,7 @@ import { go, href, loadDashboard, loadEndpoints, loadState } from '../core/data.
 import { badge, button, code, codeEditor, confirm, copyButton, copyIcon, dialogView, empty, field, icon, input, linkButton, method, moreMenu, outcome, protocolName, saveBar, segmented, select, status, toggle } from '../components/base.js';
 import { importScreen, mockStart, packScreen } from './import.js';
 import { sdlCheck } from './realtime.js';
+import { bareName, examplePath, paramsOf, pathHint, suggestionsFor } from './mock.js';
 import { WORKSPACE_COLORS, WORKSPACE_ICONS, workspaceColor, workspaceIcon } from '../components/icons.js';
 
 export const endpointHref = (endpoint) => href('endpoint', { id: endpoint.id, tab: '' });
@@ -40,16 +41,18 @@ function onboarding() {
   const first = endpoints[0];
   const step = (done, title, ...content) => h('li', { class: done ? 'done' : '' }, h('div', { class: 'stack tight grow' }, h('h3', {}, title), content));
   return h('section', { class: 'card stack' },
-    h('div', {}, h('h2', {}, t('Start in three steps')), h('p', { class: 'muted small' }, t('Everything stays on this computer. '), !first && h('button', { type: 'button', class: 'link', disabled: state.busy.sample, onclick: loadSample }, state.busy.sample ? t('Adding…') : t('Load sample data')))),
+    h('div', {}, h('h2', {}, t('Start in three steps')), h('p', { class: 'muted small' }, t('Sidedoor receives webhooks and imitates APIs, so that you can build an integration before the real service is ready. Everything stays on this computer. '), !first && h('button', { type: 'button', class: 'link', disabled: state.busy.sample, onclick: loadSample }, state.busy.sample ? t('Adding…') : t('Load sample data')))),
     h('ol', { class: 'steps' },
       step(!!first, t('Create an endpoint'), !first && h('div', { class: 'grid2' },
         h('a', { class: 'choice', href: href('new', { kind: 'webhook' }) }, icon('webhook', { w: 20 }), h('span', {}, h('span', { class: 'strong' }, t('Receive webhooks')), h('br', {}), h('span', { class: 'muted small' }, t('See what a provider sends you, and forward it to your app.')))),
         h('a', { class: 'choice', href: href('new', { kind: 'mock' }) }, icon('mock', { w: 20 }), h('span', {}, h('span', { class: 'strong' }, t('Imitate an API')), h('br', {}), h('span', { class: 'muted small' }, t('Answer like the real service, with errors and delays on demand.'))))) ),
-      step(activity.length > 0, t('Send it a request'), first && !activity.length && [code(sampleCurl(first), { language: 'shell', id: 'onboarding' }), h('div', {}, copyButton(sampleCurl(first), 'onb', { label: t('Copy command') }))]),
-      step(false, t('Look at the result'), first && h('div', {}, linkButton(t('Open {name}', { name: first.name }), endpointHref(first), { small: true })))));
+      step(activity.length > 0, t('Send it a request'), !first && h('p', { class: 'muted small' }, t('With one click, from a terminal, or from the provider itself.')), first && !activity.length && needsSignature(first) && h('div', {}, linkButton(t('Open {name}', { name: first.name }), endpointHref(first), { small: true })), first && !activity.length && !needsSignature(first) && [code(sampleCurl(first), { language: 'shell', id: 'onboarding' }), h('div', {}, copyButton(sampleCurl(first), 'onb', { label: t('Copy command') }))]),
+      step(false, t('Look at the result'), !first && h('p', { class: 'muted small' }, t('Every request appears at once, with its content and what happened to it.')), first && h('div', {}, linkButton(t('Open {name}', { name: first.name }), endpointHref(first), { small: true })))));
 }
+// A command typed by hand cannot sign a request.
+export const needsSignature = (endpoint) => !!(endpoint.config.hmac.enabled && endpoint.config.hmac.reject);
 export function sampleCurl(endpoint) {
-  const url = endpoint.type === 'mock' && endpoint.protocol === 'http' ? `${endpoint.urls.local}${endpoint.path === '/' ? '' : endpoint.path}` : endpoint.urls.local;
+  const url = endpoint.type === 'mock' && endpoint.protocol === 'http' ? `${endpoint.urls.local}${endpoint.path === '/' ? '' : examplePath(endpoint.path)}` : endpoint.urls.local;
   if (endpoint.protocol === 'graphql') return `curl -X POST ${url} \\\n  -H 'content-type: application/json' \\\n  -d '{"query":"{ __typename }"}'`;
   if (endpoint.protocol === 'websocket') return `npx wscat -c ${endpoint.urls.websocket.local}`;
   if (endpoint.protocol === 'socketio') return `// npm install socket.io-client\nio('${endpoint.urls.socketio.local}${endpoint.urls.socketio.namespace}', { path: '${endpoint.urls.socketio.path}' })`;
@@ -85,8 +88,9 @@ export function dashboard() {
 export function endpointMenu(endpoint, extra = []) {
   return moreMenu(`ep-${endpoint.id}`, t('More actions for {name}', { name: endpoint.name }), [
     { label: t('Edit name and address'), icon: 'edit', run: () => editEndpoint(endpoint) },
+    { label: t('Download its configuration'), icon: 'download', run: () => mutate(() => api.download(`/config?workspace=${endpoint.workspaceId}&endpoint=${endpoint.slug}`, `${endpoint.slug}.yaml`), { done: t('Downloaded') }) },
     ...extra, null,
-    { label: t('Delete…'), icon: 'trash', danger: true, run: () => deleteEndpoint(endpoint) },
+    { label: endpoint.type === 'mock' ? t('Delete this mock…') : t('Delete this webhook…'), icon: 'trash', danger: true, run: () => deleteEndpoint(endpoint) },
   ]);
 }
 function deleteEndpoint(endpoint) {
@@ -129,7 +133,7 @@ function endpointCard(endpoint) {
     h('div', { class: 'row wrap' },
       endpoint.type === 'mock' && badge(protocolName(endpoint)),
       endpoint.type === 'mock' && endpoint.protocol === 'http' && badge(endpoint.routes && endpoint.routes.length ? plural(endpoint.routes.length + 1, '{n} route', '{n} routes') : `${endpoint.method} ${endpoint.path}`),
-      endpoint.config.auth.enabled && badge(t('Authentication'), 'success'), endpoint.signed && badge(t('Signed · {provider}', { provider: t((PROVIDERS.find(([id]) => id === endpoint.provider) || [0, endpoint.provider])[1]) }), 'success'),
+      endpoint.config.auth.enabled && badge(t('Authentication'), 'success'), endpoint.signed && badge(t('Signature · {provider}', { provider: t((PROVIDERS.find(([id]) => id === endpoint.provider) || [0, endpoint.provider])[1]) }), 'success'),
       endpoint.forwardTarget && badge(t('Forwards'), 'info')),
     h('div', { class: 'small muted' }, endpoint.requestCount ? `${plural(endpoint.requestCount, '{n} request', '{n} requests')} · ${relative(endpoint.lastActivity)}` : endpoint.lastActivity ? relative(endpoint.lastActivity) : t('No traffic yet')));
 }
@@ -172,7 +176,7 @@ export function createScreen() {
   if (state.route.params.kind === 'import') return importScreen();
   if (state.route.params.kind === 'pack') return packScreen();
   const mock = state.route.params.kind === 'mock';
-  const entry = form(`new-${mock ? 'mock' : 'webhook'}`, { name: '', slug: '', touched: false, projectName: '', protocol: 'http', method: 'POST', path: '/', pathMode: 'exact', status: 200, body: '{\n  "ok": true\n}', auth: 'none', authToken: '', authUser: '', authPass: '', validate: false, provider: 'stripe', hmacSecret: '', forwardTarget: '', sdl: DEFAULT_SDL });
+  const entry = form(`new-${mock ? 'mock' : 'webhook'}`, { name: '', slug: '', touched: false, projectName: '', protocol: 'http', method: 'GET', path: '/', pathMode: 'exact', status: 200, body: '{\n  "ok": true\n}', auth: 'none', authToken: '', authUser: '', authPass: '', validate: false, provider: 'stripe', hmacSecret: '', forwardTarget: '', sdl: DEFAULT_SDL });
   const { value, errors } = entry;
   const change = (key) => (v) => edit(entry, (f) => { f[key] = v; });
   const http = value.protocol === 'http';
@@ -201,9 +205,9 @@ export function createScreen() {
       field(t('Name'), input(value.name, change('name'), { autofocus: true, placeholder: mock ? t('e.g. Payments API') : t('e.g. Stripe'), mount: (el) => el.focus() }), { error: errors.name }),
       field(t('Address'), input(value.touched ? value.slug : slug, (v) => edit(entry, (f) => { f.slug = v; f.touched = true; }), { mono: true, onblur: () => edit(entry, (f) => { if (f.touched) f.slug = slugify(f.slug); }) }), { error: errors.slug, hint: address }),
       mock && http && [
-        h('div', { class: 'grid2' }, field(t('Method'), select(value.method, ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS', 'QUERY'], change('method'))), field(t('Path'), input(value.path, change('path'), { mono: true }), { error: errors.path, hint: t('Use :name for a part that changes. It is available as params.name.') })),
+        h('div', { class: 'grid2' }, field(t('Method'), select(value.method, ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS', 'QUERY'], change('method'))), field(t('Path'), input(value.path, change('path'), { mono: true }), { error: errors.path, hint: pathHint(value.path) })),
         field(t('Status'), input(value.status, change('status'), { type: 'number', min: 200, max: 599 }), { error: errors.status }),
-        h('div', { class: 'field' }, h('span', { class: 'label' }, t('Response body')), codeEditor(value.body, change('body'), { label: t('Response body') }), errors.body && h('div', { class: 'error', role: 'alert' }, t(errors.body))),
+        h('div', { class: 'field' }, h('span', { class: 'label' }, t('Response body')), codeEditor(value.body, change('body'), { key: `nb-${paramsOf(value.path).join()}`, label: t('Response body'), suggestions: suggestionsFor(value.path) }), bareName(value.body), errors.body && h('div', { class: 'error', role: 'alert' }, t(errors.body))),
         h('details', { open: value.auth !== 'none' || value.pathMode !== 'exact' }, h('summary', {}, t('Authentication and path options')), h('div', { class: 'stack', style: 'margin-top:12px' },
           h('div', { class: 'grid2' }, field(t('Authentication'), select(value.auth, [['none', t('None')], ['bearer', 'Bearer'], ['apikey', 'API key'], ['basic', 'Basic']], change('auth'))),
             field(t('Path matches'), select(value.pathMode, [['exact', t('Exactly this path')], ['prefix', t('This path and everything below it')]], change('pathMode')))),

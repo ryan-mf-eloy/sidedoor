@@ -183,6 +183,8 @@ export function render(template, context, { json = false, strict = false, warnin
     if (!json) return asText(value);
     if (!quoted) { const body = parsedBody(expression, context); if (body) return body.text; }
     if (quoted) return JSON.stringify(asText(value)).slice(1, -1);
+    // Written without quotes, a number from the address is meant as a number.
+    if (typeof value === 'string' && /^\s*(params|request\.(query|params|headers))\.[\w-]+\s*$/.test(expression) && /^-?(0|[1-9]\d{0,14})(\.\d+)?$/.test(value)) return value;
     return value === undefined ? 'null' : JSON.stringify(value);
   });
   if (strict && /\{\{|\}\}/.test(source.replace(TOKEN, ''))) throw new TemplateError('Invalid template syntax');

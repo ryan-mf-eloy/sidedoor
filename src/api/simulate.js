@@ -25,7 +25,7 @@ export async function simulateDeliveries(ctx, { copies = 1, duplicates = 0, shuf
       if (Date.now() >= until) { if (attempt === 1) unsent.push(item); return; }
       const sent = await sendProviderEvent(ctx, { ...event, tamper: item.tamper, body: bodies[item.event], literal: true });
       const accepted = sent.ok && sent.status >= 200 && sent.status < 300;
-      attempts.push({ order: attempts.length + 1, event: item.event, duplicate: item.copy > 0 && !item.tamper, badSignature: !!item.tamper, attempt, status: sent.status, error: sent.error, durationMs: sent.durationMs, requestId: sent.requestId });
+      attempts.push({ order: attempts.length + 1, event: item.event, duplicate: item.copy > 0 && !item.tamper, badSignature: !!item.tamper, attempt, status: sent.status, error: sent.error, durationMs: sent.durationMs, requestId: sent.requestId, outcome: sent.outcome });
       if (accepted || item.tamper || attempt > retries) return;
       await sleep(Math.min(retryDelayMs * 2 ** (attempt - 1), Math.max(0, until - Date.now())));
     }

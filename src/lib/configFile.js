@@ -50,10 +50,10 @@ function distinct(scenarios) {
 }
 const exportRule = (rule, scenarios) => compact({ when: rule.when, key: rule.key, op: rule.op, value: rule.value, then: (scenarios.find((s) => s.id === rule.then) || {}).name, enabled: rule.enabled ? undefined : false, conditions: rule.conditions });
 
-export function exportConfig(store, workspaceId) {
-  const endpoints = store.listEndpoints({ workspaceId }).reverse().map((ep) => {
+export function exportConfig(store, workspaceId, only = null) {
+  const endpoints = store.listEndpoints({ workspaceId }).reverse().filter((ep) => !only || ep.slug === only).map((ep) => {
     const { auth, hmac, rate, realtime, rules, ruleMatch } = ep.config;
-    const route = (r) => compact({ name: r.name, methods: r.methods, path: r.path, pathMode: r.pathMode === 'exact' ? undefined : r.pathMode, mode: r.mode === 'single' ? undefined : r.mode, selection: r.selection, validation: r.validation, enabled: r.enabled ? undefined : false, scenarios: distinct(r.scenarios).map((s) => exportScenario(s, ep.slug)), rules: r.matchRules.map((m) => exportRule(m, distinct(r.scenarios))) });
+    const route = (r) => compact({ name: r.name, methods: r.methods, path: r.path, pathMode: r.pathMode === 'exact' ? undefined : r.pathMode, mode: r.mode === 'single' ? undefined : r.mode, selection: Object.fromEntries(Object.entries(r.selection || {}).filter(([, v]) => v)), validation: r.validation, enabled: r.enabled ? undefined : false, scenarios: distinct(r.scenarios).map((s) => exportScenario(s, ep.slug)), rules: r.matchRules.map((m) => exportRule(m, distinct(r.scenarios))) });
     const out = {
       slug: ep.slug, name: ep.name, type: ep.type, protocol: ep.protocol === 'http' ? undefined : ep.protocol, project: ep.project ? ep.project.name : undefined,
       auth: auth.enabled ? hideSecrets(changed(auth, defaultAuth()), 'auth', ep.slug) : undefined, signature: hmac.enabled ? hideSecrets(changed(hmac, defaultHmac()), 'signature', ep.slug) : undefined,

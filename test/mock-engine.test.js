@@ -133,7 +133,8 @@ test('conditions combine, and faults and streams behave like broken servers', as
   assert.equal(await sse.text(), 'event: delta\ndata: {"t":"sse"}\n\ndata: [DONE]\n\n');
   const { items } = await ok(app, 'GET', `/endpoints/${mock.id}/requests/page`);
   assert.equal(items.length, 5);
-  assert.equal(items.find((r) => r.event === 'closed').note, 'fault: close');
+  const closed = items.find((r) => r.event === 'closed');
+  assert.deepEqual([closed.note, closed.status], ['fault: close', 0]);
 });
 
 test('webhooks answer as configured and complete provider handshakes', async (t) => {

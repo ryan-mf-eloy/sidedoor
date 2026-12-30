@@ -42,6 +42,11 @@ export async function loadFeed({ more = false } = {}) {
     const known = new Set(more ? feed.items.map((item) => item.id) : []);
     Object.assign(feed, { items: more ? [...feed.items, ...page.items.filter((item) => !known.has(item.id))] : page.items, total: page.total, cursor: page.nextCursor, error: null });
     if (!more) feed.fresh = 0;
+    // A search must not leave something else open beside its results.
+    if (!more && feed.previewId && Object.values(feed.filters).some(Boolean) && !page.items.some((item) => item.id === feed.previewId)) {
+      Object.assign(feed, { preview: null, previewId: null });
+      if (page.items.length) showPreview(page.items[0].id);
+    }
   } catch (error) { feed.error = describe(error); }
   finally { if (feed.ticket === ticket) { feed.loading = false; update(); } }
 }
@@ -62,7 +67,8 @@ const matches = (request, filters) => !filters.search
 
 function onRequest(request) {
   const endpoint = state.endpoints.find((item) => item.id === request.endpointId);
-  if (endpoint) Object.assign(endpoint, { requestCount: endpoint.requestCount + 1, lastActivity: request.receivedAt });
+  for (const one of new Set([endpoint, state.endpoint && state.endpoint.id === request.endpointId ? state.endpoint : null])) if (one) Object.assign(one, { requestCount: one.requestCount + 1, lastActivity: request.receivedAt });
+  state.counts = { ...state.counts, totalRequests: (state.counts.totalRequests || 0) + 1 };
   const { feed } = state;
   if (feed.endpointId === request.endpointId && !feed.items.some((item) => item.id === request.id)) {
     if (feed.paused || feed.scrolled || feed.filters.search) feed.fresh++;
@@ -161,7 +167,7 @@ const TRAFFIC_ENTITIES = new Set(['request', 'replay', 'run', 'session', 'storag
 function onChange(change) {
   if (change.actor && change.actor.client === api.clientId) return;
   if (['agent', 'approval', 'audit'].includes(change.entity)) { refreshAgents(); return; }
-  if (change.entity === 'request' && change.action !== 'created' && state.feed.endpointId === change.endpointId) loadFeed();
+  if (change.entity === 'request' && change.action !== 'created') { if (state.feed.endpointId === change.endpointId) loadFeed(); refreshLists(); }
   if (TRAFFIC_ENTITIES.has(change.entity)) return;
   refreshLists();
   if (state.endpoint && change.endpointId === state.endpoint.id) {
@@ -212,7 +218,7 @@ export async function enter(route) {
   if (!route.params.id) Object.assign(state, { endpoint: null, session: null, run: null, request: null, selection: [] });
   state.missing = false;
   try {
-    if (route.name === 'dashboard') await loadDashboard();
+    if (route.name === 'dashboard') await Promise.all([loadDashboard(), loadState()]);
     if (route.name === 'access') await loadAccess();
     if (route.name === 'settings') await loadStorage();
     if (route.name === 'agents') await Promise.all([loadAgents(), loadApprovals(), loadAudit()]);

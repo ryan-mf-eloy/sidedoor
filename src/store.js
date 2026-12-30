@@ -40,7 +40,7 @@ function plain(row) {
 
 const MAX_INTERRUPTIONS = 20;
 const SUMMARY_COLUMNS = `id, endpoint_id, seq, method, path, status, ip, size, received_at, event_label, scenario_id, content_type,
-  response_status, signature, outcome, note, duration_ms, replay_of, rule_id, forwarded_to, pinned, query_raw,
+  response_status, signature, outcome, note, duration_ms, replay_of, rule_id, forwarded_to, pinned, annotation, query_raw,
   substr(body, 1, 200) AS body_preview, body_raw IS NOT NULL AS has_raw`;
 function hydrateMatchRule(r) {
   return { id: r.id, when: r.when_field, key: r.key, op: r.op, value: r.value, then: r.then_scenario_id, position: r.position, enabled: !!r.enabled, routeId: r.route_id, conditions: r.conditions ? safeParse(r.conditions, null) : null };
@@ -50,7 +50,7 @@ function hydrateSummary(r) {
     id: r.id, endpointId: r.endpoint_id, seq: r.seq, method: r.method, path: r.path, status: r.status, ip: r.ip, size: r.size,
     receivedAt: r.received_at, event: r.event_label, scenarioId: r.scenario_id, contentType: r.content_type,
     responseStatus: r.response_status, signature: r.signature, outcome: r.outcome, note: r.note, durationMs: r.duration_ms,
-    replayOf: r.replay_of, ruleId: r.rule_id, forwardedTo: r.forwarded_to, pinned: !!r.pinned, rawQuery: r.query_raw || '', bodyPreview: r.body_preview,
+    replayOf: r.replay_of, ruleId: r.rule_id, forwardedTo: r.forwarded_to, pinned: !!r.pinned, annotation: r.annotation || '', rawQuery: r.query_raw || '', bodyPreview: r.body_preview,
   };
 }
 
@@ -574,6 +574,7 @@ export class Store {
     const jobs = this.db.prepare('SELECT * FROM event_jobs WHERE run_id=? ORDER BY sequence_index').all(row.id);
     const run = {
       id: row.id, endpointId: row.endpoint_id, scenarioId: row.scenario_id, requestId: row.request_id,
+      request: row.request_id ? plain(this.db.prepare('SELECT method, path, status FROM requests WHERE id=?').get(row.request_id)) : null,
       source: row.source, status: row.status, createdAt: row.created_at, startedAt: row.started_at, finishedAt: row.finished_at,
       jobs: jobs.map((job) => this.hydrateEventJob(job, { details })),
     };

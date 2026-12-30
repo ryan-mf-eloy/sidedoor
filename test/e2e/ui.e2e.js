@@ -188,7 +188,7 @@ test('script drafts survive live traffic and saving one card keeps the others', 
 
 test('a change made elsewhere never overwrites a draft', options, async (t) => {
   const ep = await create({ type: 'mock', name: 'Shared', slug: 'shared', method: 'GET', path: '/a', status: 200, body: '{}' });
-  const page = await open(t, `#/endpoints/${ep.id}/behavior`);
+  const page = await open(t, `#/endpoints/${ep.id}/behavior?part=route`);
   const path = page.locator('#ad-path');
   await path.fill('/mine');
   await api(app, 'PATCH', `/endpoints/${ep.id}`, { path: '/theirs' });
@@ -313,14 +313,19 @@ test('the whole path from creating to comparing works with the keyboard alone', 
   const menu = page.getByRole('button', { name: 'More actions', exact: true });
   await menu.focus();
   await page.keyboard.press('Enter');
-  await page.keyboard.press('End');
-  await page.keyboard.press('Enter');
-  await page.getByText('Delete this request?').waitFor();
-  assert.equal(await page.evaluate(() => document.activeElement.textContent), 'Cancel');
   await page.keyboard.press('Escape');
-  await page.waitForFunction(() => !document.querySelector('dialog') && document.activeElement.getAttribute('aria-label') === 'More actions');
+  await page.waitForFunction(() => document.activeElement.getAttribute('aria-label') === 'More actions');
   await page.keyboard.press('?');
   await page.getByRole('dialog', { name: 'Shortcuts' }).waitFor();
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => !document.querySelector('dialog') && document.activeElement.getAttribute('aria-label') === 'More actions');
+  // A deleted request can be brought back.
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('End');
+  await page.keyboard.press('Enter');
+  await tabTo(page, 'Undo');
+  await page.keyboard.press('Enter');
+  await page.waitForFunction(() => document.querySelectorAll('#feed [role=option]').length > 0 || document.querySelector('main h1'));
 });
 
 test('small deletions can be undone, large ones are counted and confirmed', options, async (t) => {
@@ -351,7 +356,7 @@ test('a burst of 500 requests keeps the page quick and the list bounded', option
   await row(page, 'before').waitFor();
   await page.evaluate(() => { window.worst = 0; new PerformanceObserver((list) => { for (const entry of list.getEntries()) window.worst = Math.max(window.worst, entry.duration); }).observe({ entryTypes: ['longtask'] }); });
   for (let i = 0; i < 10; i++) await Promise.all(Array.from({ length: 50 }, (_, n) => send('burst', { type: 'burst', n: i * 50 + n })));
-  await page.getByText(/of 501$/).waitFor({ timeout: 15_000 });
+  await page.getByText('501 requests', { exact: true }).waitFor({ timeout: 15_000 });
   const rows = await page.locator('#feed [role=option]').count();
   assert.ok(rows < 80, `${rows} rows in the page`);
   assert.ok(await page.evaluate(() => window.worst) < 1500, 'the page never freezes');
@@ -489,7 +494,7 @@ test('a mock grows routes, conditions, failures and memory in the browser', opti
   const page = await open(t, `#/endpoints/${mock.id}/behavior`);
   await page.getByRole('button', { name: 'Add route' }).click();
   const dialog = page.getByRole('dialog');
-  await dialog.getByRole('button', { name: 'POST', exact: true }).click();
+  for (const verb of ['GET', 'POST']) await dialog.getByRole('button', { name: verb, exact: true }).click();
   await field(dialog, 'Path').fill('/');
   await dialog.getByRole('button', { name: 'Add route' }).click();
   await dialog.getByText(/already answered|Already in use/).first().waitFor();
@@ -516,6 +521,7 @@ test('a mock grows routes, conditions, failures and memory in the browser', opti
   await page.locator('#sc-status').fill('404');
   await page.locator('#sc-status').press('Enter');
   await page.waitForFunction(() => [...document.querySelectorAll('.list-row .mono')].some((el) => el.textContent === '404'));
+  await page.getByRole('tab', { name: /^Rules/ }).click();
   await page.getByRole('button', { name: 'Add rule' }).click();
   await page.getByRole('button', { name: 'Add condition' }).click();
   const rule = page.locator('form', { has: page.getByRole('heading', { name: 'Rule 1' }) });
@@ -524,7 +530,6 @@ test('a mock grows routes, conditions, failures and memory in the browser', opti
   await rule.getByLabel('Value').nth(0).fill('9');
   await rule.getByLabel('Name').nth(1).fill('x-lost');
   await rule.getByRole('combobox', { name: 'Comparison' }).nth(1).selectOption('exists');
-  await rule.getByRole('switch').click();
   await rule.getByRole('button', { name: 'Save changes' }).click();
   await rule.getByText(/^Saved at/).waitFor();
   assert.equal((await fetch(`${app.ingestUrl}/many/orders/9`)).status, 201);
@@ -536,6 +541,7 @@ test('a mock grows routes, conditions, failures and memory in the browser', opti
   // The first route keeps its own settings.
   await page.locator('.route-list button').first().click();
   await page.getByRole('heading', { name: 'GET /', exact: true }).waitFor();
+  await page.getByRole('tab', { name: /^Address/ }).click();
   await field(page, 'Path').fill('/start');
   await field(page, 'Path').press('Enter');
   await page.getByRole('heading', { name: 'GET /start' }).waitFor();
@@ -577,7 +583,7 @@ test('events are sent as the provider would, once or as on a bad day', options, 
   await page.waitForFunction(() => document.getElementById('se-provider') && document.getElementById('se-provider').value === 'stripe');
   await dialog.getByRole('button', { name: 'Send', exact: true }).click();
   await dialog.getByText('Valid signature').waitFor();
-  await dialog.getByText('Simulate real deliveries').click();
+  await dialog.getByText('Test repeats and order').click();
   await dialog.getByRole('button', { name: 'Send', exact: true }).click();
   await dialog.getByText(/5 of 5 events were accepted/).waitFor();
   await dialog.getByText('Every wrong signature was refused').waitFor();
@@ -882,6 +888,51 @@ async function tabTo(page, name) {
   }
   assert.fail(`Tab never reached ${name}`);
 }
+test('what confused first-time users stays fixed', options, async (t) => {
+  const mock = await create({ type: 'mock', name: 'First use', slug: 'first-use', method: 'GET', path: '/orders/:id', body: '{"id": {{params.id}}}' });
+  await api(app, 'POST', `/endpoints/${mock.id}/routes`, { methods: ['POST'], path: '/orders', name: 'New order', scenarios: [{ name: 'Made', status: 201, body: '{"v":"{{request.body.valor}}"}' }] });
+  const page = await open(t, `#/endpoints/${mock.id}/behavior`);
+  // Calling follows the route that is open, with something to send.
+  await page.locator('.route-list button').nth(1).click();
+  await page.locator('#part-panel').waitFor();
+  await page.getByRole('button', { name: 'Call it' }).last().click();
+  assert.equal(await page.locator('#se-path').inputValue(), '/orders');
+  assert.match(await page.locator('dialog textarea').first().inputValue(), /"valor": 10/);
+  await page.locator('#se-route').selectOption({ label: 'GET /orders/:id' });
+  await page.waitForFunction(() => document.querySelector('#se-path').value === '/orders/123');
+  await page.getByRole('dialog').getByRole('button', { name: 'Send', exact: true }).click();
+  await page.getByRole('dialog').getByText('Answered').waitFor();
+  await page.keyboard.press('Escape');
+  assert.equal(await (await fetch(`${app.ingestUrl}/first-use/orders/7`)).text(), '{"id": 7}');
+  // An old answer is not shown as the answer to the next call.
+  await page.getByRole('button', { name: 'Call it' }).first().click();
+  await page.locator('#se-path').waitFor();
+  assert.equal(await page.getByRole('dialog').getByText('Answered').count(), 0);
+  await page.keyboard.press('Escape');
+  // A new rule works once saved, with a response made on the spot.
+  await page.locator('#part-rules').click();
+  await page.getByRole('button', { name: 'Add rule' }).click();
+  const rule = page.locator('form', { has: page.getByRole('heading', { name: 'Rule 1' }) });
+  await rule.getByLabel('Name').fill('valor');
+  await rule.getByRole('combobox', { name: 'Comparison' }).selectOption('>');
+  await rule.getByLabel('Value').fill('1000');
+  await rule.getByLabel('Answer with').selectOption('+');
+  await page.waitForFunction(() => [...document.querySelectorAll('[id$="-then"] option')].some((el) => el.textContent === 'Error' && el.selected));
+  await rule.getByRole('button', { name: 'Save changes' }).click();
+  await rule.getByText(/^Saved at/).waitFor();
+  const order = (valor) => fetch(`${app.ingestUrl}/first-use/orders`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ valor }) }).then((r) => r.status);
+  assert.deepEqual([await order(1000), await order(1001)], [201, 422]);
+  // A search never leaves another request open beside its results.
+  const hook = await webhook('beside');
+  await send('beside', { type: 'one', customer: 'cus_1' });
+  await send('beside', { type: 'two', customer: 'cus_2' });
+  await page.evaluate((id) => { location.hash = `#/endpoints/${id}/traffic`; }, hook.id);
+  await row(page, 'two').click();
+  await page.locator('.preview h2', { hasText: 'two' }).waitFor();
+  await page.locator('#feed-search').fill('cus_1');
+  await page.locator('.preview h2', { hasText: 'one' }).waitFor();
+});
+
 test('a menu covers the card it belongs to, and pages start at the same edge', options, async (t) => {
   const hook = await webhook('covered');
   const page = await open(t, '#/webhooks');
@@ -920,7 +971,7 @@ test('adding a route works with the keyboard alone', options, async (t) => {
   await page.keyboard.press('Control+a');
   await page.keyboard.type('/typed/:id');
   await page.keyboard.press('Enter');
-  await page.getByRole('heading', { name: 'GET, DELETE /typed/:id' }).waitFor();
+  await page.getByRole('heading', { name: 'DELETE /typed/:id' }).waitFor();
   assert.equal((await fetch(`${app.ingestUrl}/route-keys/typed/1`, { method: 'DELETE' })).status, 200);
 });
 test('importing a document works with the keyboard alone', options, async (t) => {
@@ -1007,10 +1058,10 @@ test('dialogs can be read and named as well, in both themes and on a phone', opt
   const dialogs = [
     [at('/traffic'), async (page) => { await more(page); await page.getByRole('menuitem', { name: 'Edit name and address' }).click(); }],
     [at('/traffic'), async (page) => { await more(page); await page.getByRole('menuitem', { name: 'Clear history…' }).click(); }],
-    [at('/traffic'), async (page) => { await page.getByRole('button', { name: 'Send an event' }).click(); await page.locator('#se-provider').waitFor(); await page.getByText('Simulate real deliveries').click(); await page.locator('dialog .btn.primary').click(); await page.getByText('Every send, in order').click(); }],
+    [at('/traffic'), async (page) => { await page.getByRole('button', { name: 'Send an event' }).click(); await page.locator('#se-provider').waitFor(); await page.getByText('Test repeats and order').click(); await page.locator('dialog .btn.primary').click(); await page.getByText('Every send, in order').click(); }],
     [at('behavior?route='), async (page) => { await page.getByRole('button', { name: 'Add route' }).click(); }],
     [at('behavior?route='), async (page) => { await page.getByRole('button', { name: 'Remembered values' }).click(); }],
-    [at('behavior?route='), async (page) => { await page.getByRole('button', { name: 'Add callback' }).click(); await page.getByRole('switch', { name: 'Send credentials' }).click(); await page.getByRole('switch', { name: 'Sign the body' }).click(); await page.getByText('Preview with sample values').click(); }],
+    [at('behavior?route='), async (page) => { await page.getByRole('tab', { name: /^Callbacks/ }).click(); await page.getByRole('button', { name: 'Add callback' }).click(); await page.getByRole('switch', { name: 'Send credentials' }).click(); await page.getByRole('switch', { name: 'Sign the body' }).click(); await page.getByText('Preview with sample values').click(); }],
     ['#/public-access', async (page) => { await page.getByRole('button', { name: 'Turn on…' }).click(); }],
     ['', async (page) => { await page.keyboard.press('Control+k'); await page.keyboard.type('a.b'); await page.waitForTimeout(350); }],
     ['', async (page) => { await page.keyboard.press('?'); }],

@@ -740,7 +740,7 @@ export function createApiRouter() {
     return { ...presentEndpoint(ctx, ctx.store.getEndpoint(created.id)), imported: routes.length - skipped.length, skipped, warnings: plan.warnings };
   });
   r.get('/config', ({ ctx, query, res }) => {
-    const doc = exportConfig(ctx.store, workspaceOf(ctx, query.workspace));
+    const doc = exportConfig(ctx.store, workspaceOf(ctx, query.workspace), query.endpoint);
     if (query.format === 'json') return doc;
     res.writeHead(200, { 'Content-Type': 'application/yaml; charset=utf-8', 'Content-Disposition': 'attachment; filename="sidedoor.yaml"' });
     res.end(toYaml(doc));

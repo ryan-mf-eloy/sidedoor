@@ -36,6 +36,11 @@ All notable changes are listed here. The format follows
 - Socket.IO acknowledgement payloads and abrupt disconnects in scripts.
 
 ### Changed
+- The mock editor has one tab each for responses, rules, callbacks and the
+  address; new rules work as soon as they are saved.
+- Deleting a request can be undone. Dropped connections are no longer recorded as
+  successful, and network errors say what to do.
+- The Pix pack has Portuguese names.
 - Approvals show what would happen apart from what the agent sent, and offer a
   15-minute permission only where one applies.
 - Requests are stored before they are answered.

@@ -228,7 +228,7 @@ export function toasts() {
 export const methodTone = (method) => ({ GET: 't-info', POST: 't-success', DELETE: 't-danger', PUT: 't-warning', PATCH: 't-warning' }[method] || 't-purple');
 export const statusTone = (status) => (!status ? 'muted' : status < 300 ? 't-success' : status < 400 ? 't-info' : status < 500 ? 't-warning' : 't-danger');
 export const method = (value) => h('span', { class: `mono strong ${methodTone(value)}` }, value);
-export const status = (value) => h('span', { class: `mono strong ${statusTone(value)}` }, value || '…');
+export const status = (value) => h('span', { class: `mono strong ${statusTone(value)}` }, value || '—');
 export const protocolName = (endpoint) => (endpoint.type === 'inspector' && endpoint.protocol === 'http' ? t('Webhook') : { http: 'HTTP', websocket: 'WebSocket', socketio: 'Socket.IO', graphql: 'GraphQL' }[endpoint.protocol]);
 
 const OUTCOMES = {
@@ -238,6 +238,7 @@ const OUTCOMES = {
 export const OUTCOME_LIST = Object.entries(OUTCOMES).map(([id, [label]]) => [id, label]);
 export function outcomeInfo(request) {
   if (request.outcome === 'unauthorized' && request.signature === 'invalid') return ['Invalid signature', 'danger'];
+  if (/^fault: (close|reset|hang)/.test(request.note || '')) return ['Failed on purpose', 'warning'];
   return OUTCOMES[request.outcome] || [request.outcome, ''];
 }
 export function outcome(request) { const [label, tone] = outcomeInfo(request); return badge(t(label), tone); }

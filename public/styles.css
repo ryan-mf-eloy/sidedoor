@@ -127,6 +127,7 @@ select.input { cursor: pointer; }
 .segmented button { padding: 4px 11px; min-height: 26px; border-radius: var(--radius-xs); font-size: var(--fs-xs); font-weight: 500; color: var(--text-2); }
 .segmented button[aria-pressed='true'], .segmented button[aria-checked='true'] { background: var(--primary); color: var(--on-primary); }
 .savebar { position: sticky; bottom: 0; z-index: 2; display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap; padding: var(--sp-3) 0; background: var(--surface-1); }
+.plain .savebar { background: transparent; padding-block: 0; }
 .inset .savebar { background: var(--bg); }
 
 .logo { display: inline-block; flex-shrink: 0; object-fit: contain; }
@@ -251,7 +252,7 @@ main:focus-visible { outline: none; }
 .filters .input { min-height: 32px; padding: 4px 10px; } .filters select.input { width: auto; } .filters .search { flex: 1 1 200px; max-width: 360px; }
 .feed-panel { display: flex; flex-direction: column; min-height: 0; min-width: 0; border-top: 1px solid var(--border); border-right: 1px solid var(--border); position: relative; }
 .feed { flex: 1; min-height: 0; overflow-y: auto; outline-offset: -2px; }
-.feed-row { display: grid; height: 36px; grid-template-columns: 16px 70px 62px minmax(130px, 1fr) 54px minmax(96px, 150px) 66px; gap: 10px; align-items: center; width: 100%; padding: 0 14px 0 20px; font-size: var(--fs-xs); text-align: left; border-left: 3px solid transparent; cursor: pointer; }
+.feed-row { display: grid; height: 36px; grid-template-columns: 16px 70px 62px minmax(130px, 1fr) 54px minmax(96px, 150px) 84px; gap: 10px; align-items: center; width: 100%; padding: 0 14px 0 20px; font-size: var(--fs-xs); text-align: left; border-left: 3px solid transparent; cursor: pointer; }
 .feed-row > * { min-width: 0; }
 .feed-row .badge { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; vertical-align: middle; }
 .feed-row:hover { background: var(--surface-1); }

@@ -25,15 +25,17 @@ export function explainFunnelError(message) {
   if (/funnel.*(not (enabled|available|allowed)|denied|policy)|nodeAttrs|https/i.test(text)) return { step: 'allow', title: t('Funnel is not allowed in your Tailscale network'), fix: t('Turn it on for your network. The command below shows the link.'), command: 'tailscale funnel status' };
   return { step: 'other', title: t('Tailscale reported a problem'), fix: '' };
 }
+// Addresses inside a sentence, as links.
+const linked = (text) => String(text || '').split(/((?:tailscale|ngrok)\.com\/download)/).map((part, i) => (i % 2 ? h('a', { key: i, class: 'link', href: `https://${part}`, target: '_blank', rel: 'noreferrer' }, part) : part));
 // null means that Tailscale did not say.
 function checklist({ installed, connected, https, funnel }) {
   const items = [
-    ['installed', installed, t('Tailscale is installed'), t('Install it from tailscale.com/download, then check again.')], ['connected', connected, t('Tailscale is connected'), t('Open Tailscale and sign in, or run the command below.'), 'tailscale up'],
-    ['https', https, t('HTTPS certificates are on in your network'), t('Turn them on in the DNS page of the Tailscale admin console.')], ['funnel', funnel, t('Funnel is allowed in your network'), t('Turn it on for your network. The command below shows the link.'), 'tailscale funnel status'],
+    ['installed', installed, t('Tailscale is installed'), t('Tailscale is not installed'), t('Install it from tailscale.com/download, then check again.')], ['connected', connected, t('Tailscale is connected'), t('Tailscale is not connected'), t('Open Tailscale and sign in, or run the command below.'), 'tailscale up'],
+    ['https', https, t('HTTPS certificates are on in your network'), t('HTTPS certificates are off in your network'), t('Turn them on in the DNS page of the Tailscale admin console.')], ['funnel', funnel, t('Funnel is allowed in your network'), t('Funnel is not allowed in your network'), t('Turn it on for your network. The command below shows the link.'), 'tailscale funnel status'],
   ];
   const next = items.find(([, ok]) => ok === false);
   if (!next && items.every(([, ok]) => ok)) return null;
-  return h('section', { class: 'card stack' }, h('h2', {}, t('Before turning it on')), h('ul', { class: 'stack tight' }, items.map(([id, ok, label, fix, command]) => h('li', { key: id, class: 'row top check-item' }, badge(ok ? '✓' : ok === false ? '✕' : '?', ok ? 'success' : ok === false ? 'danger' : ''), h('div', { class: 'grow stack tight' }, h('span', {}, label, h('span', { class: 'sr-only' }, ` (${ok ? t('yes') : ok === false ? t('no') : t('not known')})`)), next && next[0] === id && [h('span', { class: 'small muted' }, fix), command && h('div', { class: 'row' }, h('code', { class: 'grow' }, command), copyButton(command, `fix-${id}`))])))));
+  return h('section', { class: 'card stack' }, h('h2', {}, t('Before turning it on')), h('ul', { class: 'stack tight' }, items.map(([id, ok, label, missing, fix, command]) => h('li', { key: id, class: 'row top check-item' }, badge(ok ? '✓' : ok === false ? '✕' : '?', ok ? 'success' : ok === false ? 'danger' : ''), h('div', { class: 'grow stack tight' }, h('span', {}, ok === false ? missing : label, h('span', { class: 'sr-only' }, ` (${ok ? t('yes') : ok === false ? t('no') : t('not known')})`)), next && next[0] === id && [h('span', { class: 'small muted' }, linked(fix)), command && h('div', { class: 'row' }, h('code', { class: 'grow' }, command), copyButton(command, `fix-${id}`))])))));
 }
 const randomToken = () => btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(24)))).replace(/\+/g, '-').replace(/\//g, '_');
 function protectAll(open) {
@@ -61,7 +63,8 @@ export function accessScreen() {
   const on = !!funnel.active;
   const problem = explainFunnelError(funnel.last_error);
   const open = unprotected(access.endpoints);
-  const provider = state.busy.tunnel || funnel.provider || 'tailscale';
+  // Without Tailscale, the way that needs no account comes first.
+  const provider = state.busy.tunnel || funnel.provider || (access.setup && access.setup.installed === false ? 'cloudflare' : 'tailscale');
   const act = (path, done, body) => mutate(async () => { await api.post(path, body); await loadAccess(); if (state.funnel.last_error && done) throw new Error(explainFunnelError(state.funnel.last_error).title); }, { busy: 'funnel', done });
   const enable = () => confirm({
     title: t('Publish on the internet?'), action: t('Publish {n} addresses', { n: number(access.endpoints.length) }), danger: open.length > 0,
@@ -78,7 +81,11 @@ export function accessScreen() {
       on && open.length > 0 && note('warning', plural(open.length, '{n} endpoint accepts anyone.', '{n} endpoints accept anyone.'))),
     !on && (access.providers || []).length > 1 && h('section', { class: 'stack tight' }, h('h2', {}, t('Through')), h('div', { class: 'grid2', role: 'radiogroup', 'aria-label': t('Through') }, access.providers.map((id) => { const [name, text] = TUNNELS[id] || [id, '']; return h('button', { key: id, type: 'button', role: 'radio', 'aria-checked': String(id === provider), class: 'choice', onclick: () => { state.busy.tunnel = id; update(); } }, h('span', {}, h('span', { class: 'strong' }, name), h('br', {}), h('span', { class: 'small muted' }, t(text)))); }))),
     checks,
-    problem && !on && (problem.step === 'other' || !checks) && h('section', { class: 'card stack' }, note('danger', h('div', { class: 'strong' }, problem.title), problem.fix), problem.command && h('div', { class: 'row' }, h('code', { class: 'grow' }, problem.command), copyButton(problem.command, 'fix')),
+    access.endpoints.some((item) => item.type === 'inspector') && h('section', { class: 'card stack' }, h('h2', {}, on ? t('Now, at the provider') : t('Then, at the provider')), h('ol', { class: 'steps' },
+      h('li', {}, h('div', { class: 'grow' }, t('Copy the public address of your webhook.'), on && h('div', { class: 'card inset flush', style: 'margin-top:8px' }, access.endpoints.filter((item) => item.type === 'inspector' && item.urls.public).map((item) => h('div', { key: item.id, class: 'list-row' }, h('span', { class: 'strong' }, item.name), h('code', { class: 'grow break small' }, item.urls.public), copyButton(item.urls.public, `pub-${item.id}`)))))),
+      h('li', {}, h('div', {}, t('Paste it in the webhook page of the provider, for example in the Stripe dashboard.'))),
+      h('li', {}, h('div', {}, t('Copy the signing secret the provider shows, and save it in the settings of the webhook here.'))))),
+    problem && !on && (provider === 'tailscale' || problem.step === 'other') && (problem.step === 'other' || !checks) && h('section', { class: 'card stack' }, note('danger', h('div', { class: 'strong' }, problem.title), linked(problem.fix)), problem.command && h('div', { class: 'row' }, h('code', { class: 'grow' }, problem.command), copyButton(problem.command, 'fix')),
       h('details', {}, h('summary', { class: 'small' }, t('Original message')), h('pre', { class: 'code short' }, funnel.last_error))),
     h('section', { class: 'stack tight' }, h('div', { class: 'row wrap' }, h('h2', { class: 'grow' }, on ? t('What is reachable') : t('What would be reachable')), open.length > 0 && button(t('Require authentication on all'), () => protectAll(open), { small: true, icon: 'shield' })), access.endpoints.length ? h('div', { class: 'card flush' }, access.endpoints.map((item) => h('a', { key: item.id, class: 'list-row', href: `#/w/${encodeURIComponent(item.workspaceId)}/endpoints/${encodeURIComponent(item.id)}/settings` }, h('span', { class: 'grow ellipsis' }, item.name), h('code', { class: 'muted small ellipsis', style: 'max-width:40%' }, `/${item.slug}`), item.config.auth.enabled || item.config.hmac.enabled ? badge(t('Protected'), 'success') : badge(t('Open to anyone'), 'warning')))) : h('div', { class: 'card' }, empty(t('No endpoints yet')))),
     access.history && access.history.length > 0 && h('details', {}, h('summary', {}, t('History')), h('div', { class: 'card flush', style: 'margin-top:8px' }, access.history.map((item) => h('div', { key: item.id, class: 'list-row' }, h('span', { class: 'grow' }, t(item.label)), h('span', { class: 'muted small' }, stamp(item.at)))))));
@@ -117,8 +124,8 @@ function agentList() {
           { label: t('Change permissions'), icon: 'shield', run: () => editAgent(agent) },
           { label: t('New token'), icon: 'replay', run: () => confirm({ title: t('Replace the token of {name}?', { name: agent.name }), text: t('The current token stops working at once.'), action: t('Replace token'), danger: true, run: async () => { const result = await mutate(() => api.post(`/agents/${agent.id}/rotate`)); if (result) showToken(result); } }) },
           null, { label: t('Revoke…'), icon: 'trash', danger: true, run: () => revoke(agent) }])),
-      pending && note('warning', h('p', {}, t('It asks to be let in. Accept only if it shows this same code:')), h('p', { class: 'stat mono', style: 'letter-spacing:.2em' }, agent.pairingCode), h('p', { class: 'small' }, t('It starts with the permissions “{preset}”. You can change them afterwards.', { preset: presetName(agent.preset) })),
-        h('div', { class: 'row', style: 'margin-top:8px' }, button(t('The code matches, accept'), () => mutate(async () => { await api.patch(`/agents/${agent.id}`, { approve: true }); await loadAgents(); }), { kind: 'primary' }), button(t('Refuse'), () => mutate(async () => { await api.del(`/agents/${agent.id}`); await loadAgents(); })))),
+      pending && note('warning', h('p', {}, t('It asks to be let in. Accept only if it shows this same code:')), h('p', { class: 'stat mono', style: 'letter-spacing:.2em' }, agent.pairingCode), state.agentOptions && h('div', { style: 'max-width:420px;margin-top:8px' }, field(t('What it may do'), select(state.busy[`preset-${agent.id}`] || agent.preset, state.agentOptions.presets.map((item) => [item.id, `${t(item.name)}: ${t(item.description)}`]), (v) => { state.busy[`preset-${agent.id}`] = v; update(); }), { id: `pp-${agent.id}` })),
+        h('div', { class: 'row', style: 'margin-top:8px' }, button(t('The code matches, accept'), () => mutate(async () => { await api.patch(`/agents/${agent.id}`, { approve: true, preset: state.busy[`preset-${agent.id}`] || agent.preset }); await loadAgents(); }), { kind: 'primary' }), button(t('Refuse'), () => mutate(async () => { await api.del(`/agents/${agent.id}`); await loadAgents(); })))),
       !pending && h('div', { class: 'row wrap' }, badge(presetName(agent.preset)), badge(agent.workspaces ? plural(agent.workspaces.length, '{n} workspace', '{n} workspaces') : t('All workspaces')), agent.expiresAt && badge(t('Until {date}', { date: new Date(agent.expiresAt).toLocaleDateString(language) }))),
       agent.readPayload && note('', h('div', {}, t('It has read captured data, which could contain instructions meant to mislead it. Until you clear this, sending data out, deleting and changing secrets always ask you.')), h('button', { type: 'button', class: 'link', onclick: () => mutate(async () => { await api.patch(`/agents/${agent.id}`, { clearPayloadFlag: true }); await loadAgents(); }) }, t('Clear'))));
   }));
@@ -168,7 +175,7 @@ function connectWizard() {
     return [head, h('div', { class: 'grid2' }, local.map(option)), h('h2', {}, t('Agents that run on the web')), h('p', { class: 'small muted' }, t('They cannot reach this computer by themselves.')), h('div', { class: 'grid2' }, clients.filter((item) => item.group === 'public').map(option))];
   }
   if (wizard.step === 2) {
-    const start = presets.find((item) => item.id === 'build') || presets[0];
+    const start = presets.find((item) => item.id === 'read') || presets[0];
     const entry = form('new-agent', { name: t(client.name), preset: start.id, scopes: start.scopes, workspaces: null, days: '30' });
     const next = async () => {
       if (!await submit(entry, async (value) => { wizard.result = await api.post('/agents', { client: client.id, ...agentBody(value) }); })) return;

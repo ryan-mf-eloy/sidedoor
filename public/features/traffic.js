@@ -2,10 +2,10 @@
 import { h, memo } from '../core/vdom.js';
 import * as api from '../core/api.js';
 import { bytes, clock, day, duration, language, number, plural, relative, stamp, t } from '../core/i18n.js';
-import { isDirty, closeDialog, copyText, edit, form, mutate, openDialog, set, state, submit, throttle, toast, update } from '../core/store.js';
-import { go, href, loadFeed, openRequest, openSession, replaceQuery, showPreview } from '../core/data.js';
+import { isDirty, removeWithUndo, visible, closeDialog, copyText, edit, form, mutate, openDialog, set, state, submit, throttle, toast, update } from '../core/store.js';
+import { go, href, refreshLists, loadFeed, openRequest, openSession, replaceQuery, showPreview } from '../core/data.js';
 import { button, code, confirm, copyButton, copyIcon, dialogView, empty, field, icon, input, linkButton, loading, menu, method, moreMenu, note, outcome, OUTCOME_LIST, saveBar, select, status, textarea } from '../components/base.js';
-import { sampleCurl } from './lists.js';
+import { needsSignature, sampleCurl } from './lists.js';
 import { openSendEvent } from './events.js';
 import { sessionBadge, transcript } from './realtime.js';
 import { layout, visibleLines } from '../core/window.js';
@@ -19,16 +19,32 @@ const REASONS = {
   'missing-basic': 'The user and password are missing.', 'bad-basic': 'The Basic credentials cannot be read.', 'bad-credentials': 'The user or password is wrong.', 'unsupported-method': 'The authentication method is not supported.',
 };
 
+// Why an address did not answer, in words, with the technical name after it.
+export function whyNoAnswer(reason, target) {
+  let host = target || '';
+  try { host = new URL(target).host; } catch { /* as it is */ }
+  if (/ECONNREFUSED/.test(reason)) return t('Nothing is running at {host}. Start your app and replay the request.', { host });
+  if (/ENOTFOUND|EAI_AGAIN/.test(reason)) return t('The name {host} does not exist. Check the address.', { host });
+  if (/^no response in|TimeoutError|ETIMEDOUT/.test(reason)) return t('{host} took too long to answer.', { host });
+  if (/ECONNRESET|UND_ERR_SOCKET/.test(reason)) return t('{host} closed the connection without answering.', { host });
+  return '';
+}
+function unreachable(request) {
+  const reason = String(request.note || '').replace(/^forward error: /, '');
+  const plain = whyNoAnswer(reason, request.forwardedTo);
+  return plain ? `${plain} (${request.forwardedTo} — ${reason})` : `${request.forwardedTo || ''} — ${reason}`;
+}
+
 // What happened, in a sentence: { tone, title, text, fix }.
 export function diagnose(request, endpoint) {
   const reason = REASONS[request.note] ? t(REASONS[request.note]) : request.note || '';
   const settings = endpoint && { label: t('Open settings'), href: href('endpoint', { id: endpoint.id, tab: 'settings' }) };
-  const behavior = endpoint && { label: t('Open behavior'), href: href('endpoint', { id: endpoint.id, tab: 'behavior' }) };
+  const behavior = endpoint && { label: endpoint.type === 'inspector' ? t('Open “Forward and answer”') : t('Open behavior'), href: href('endpoint', { id: endpoint.id, tab: 'behavior' }) };
   switch (request.outcome) {
     case 'pending': return { tone: 'info', title: t('Still being answered'), text: request.forwardedTo ? t('Waiting for {target}', { target: request.forwardedTo }) : t('The mock is waiting for its delay.') };
     case 'unauthorized': return { tone: 'danger', title: request.signature === 'invalid' ? t('Refused: invalid signature') : t('Refused: authentication failed'), text: reason, fix: settings };
     case 'rate_limited': return { tone: 'warning', title: t('Refused: rate limit reached'), text: t('The body was not stored.'), fix: settings };
-    case 'forward_failed': return { tone: 'danger', title: t('Your app did not answer'), text: `${request.forwardedTo || ''} — ${String(request.note || '').replace(/^forward error: /, '')}`, fix: behavior };
+    case 'forward_failed': return { tone: 'danger', title: t('Your app did not answer'), text: unreachable(request), fix: behavior };
     case 'unmatched': return { tone: 'warning', title: request.status === 405 ? t('This mock does not answer {method}', { method: request.method }) : t('This mock has no such path'), text: endpoint && endpoint.path ? t('It answers {method} {path}', { method: endpoint.method, path: endpoint.path }) : '', fix: behavior };
     case 'too_large': case 'error': case 'interrupted': return { tone: 'danger', title: { too_large: t('Refused: too large'), error: t('Sidedoor could not process this request'), interrupted: t('Sidedoor stopped before answering') }[request.outcome], text: request.note || '' };
     case 'invalid': return { tone: 'danger', title: t('Refused: the body does not fit the schema'), text: String(request.note || '').replace(/^schema: /, ''), fix: behavior };
@@ -95,9 +111,15 @@ function copyMenu(request, endpoint) {
 function setFilter(key, value) { state.feed.filters[key] = value; replaceQuery({ ...state.feed.filters }); state.feed.fresh = 0; update(); reload(); }
 const reload = throttle(() => loadFeed(), 200);
 // Both kinds of GraphQL traffic are in one list: calls and connections.
+// Without the ones just deleted, which can still be brought back.
+function shownItems(feed) {
+  if (!state.hidden.size) return feed.items;
+  if (!feed.kept || feed.kept.items !== feed.items || feed.kept.size !== state.hidden.size) feed.kept = { items: feed.items, size: state.hidden.size, list: visible(feed.items) };
+  return feed.kept.list;
+}
 function entriesOf(endpoint) {
   const { feed, sessions } = state;
-  if (!endpoint || endpoint.protocol !== 'graphql' || !sessions.length || Object.values(feed.filters).some(Boolean)) return feed.items;
+  if (!endpoint || endpoint.protocol !== 'graphql' || !sessions.length || Object.values(feed.filters).some(Boolean)) return shownItems(feed);
   if (feed.merged && feed.merged.items === feed.items && feed.merged.sessions === sessions) return feed.merged.list;
   const oldest = feed.cursor && feed.items.length ? feed.items.at(-1).receivedAt : 0;
   const list = [...feed.items, ...sessions.filter((item) => item.connectedAt >= oldest).map((session) => ({ id: session.id, session, receivedAt: session.connectedAt }))].sort((x, y) => y.receivedAt - x.receivedAt);
@@ -156,6 +178,8 @@ function deleteSelection(endpoint) {
     await loadFeed();
   } });
 }
+// Tells apart rows of the same event.
+const idOf = (entry) => { const found = /"id"\s*:\s*"?([\w-]{3,60})/.exec(entry.bodyPreview || ''); return found ? found[1] : ''; };
 function feedRow(entry, position, total) {
   const selected = state.feed.previewId === entry.id;
   const chosen = state.selection.includes(entry.id);
@@ -167,8 +191,8 @@ function feedRow(entry, position, total) {
   return memo(entry.id, [entry, selected, chosen, position, total, language], () => h('div', { ...common, 'aria-checked': String(chosen), onclick: (event) => (event.shiftKey || event.ctrlKey || event.metaKey ? mark(entry.id, { range: event.shiftKey }) : select_(entry)), ondblclick: () => go('request', { id: entry.endpointId, request: entry.id }) },
     h('span', { class: 'tick', title: t('Select'), onclick: (event) => { event.stopPropagation(); mark(entry.id, { range: event.shiftKey }); } }, chosen && icon('check', { w: 11 })),
     h('span', { class: 'time mono muted' }, clock(entry.receivedAt)), method(entry.method),
-    h('span', { class: 'ellipsis' }, entry.pinned && [icon('pin', { w: 12 }), ' '], entry.event || entry.path),
-    status(entry.status), h('span', { class: 'outcome ellipsis' }, outcome(entry)), h('span', { class: 'size mono muted' }, bytes(entry.size))));
+    h('span', { class: 'ellipsis' }, entry.pinned && [icon('pin', { w: 12 }), ' '], entry.annotation && [icon('edit', { w: 12 }), ' '], entry.event || entry.path),
+    status(entry.status), h('span', { class: 'outcome ellipsis' }, outcome(entry)), h('span', { class: 'size mono muted', title: idOf(entry) || bytes(entry.size) }, idOf(entry) ? `…${idOf(entry).slice(-7)}` : bytes(entry.size))));
 }
 function feedRows(entries) {
   const { feed } = state;
@@ -216,7 +240,7 @@ export function traffic(endpoint) {
       select(feed.filters.method, [['', t('Any method')], 'GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'QUERY'], (v) => setFilter('method', v), { 'aria-label': t('Method') })(),
       select(feed.filters.outcome, [['', t('Any result')], ...OUTCOME_LIST.map(([id, label]) => [id, t(label)])], (v) => setFilter('outcome', v), { 'aria-label': t('Result') })(),
       select(feed.filters.status, [['', t('Any status')], '2xx', '3xx', '4xx', '5xx'], (v) => setFilter('status', v), { 'aria-label': t('Status') })(),
-      h('span', { class: 'small muted nowrap', role: 'status' }, t('{shown} of {total}', { shown: number(feed.items.length), total: number(feed.total) })),
+      h('span', { class: 'small muted nowrap', role: 'status' }, filtered ? plural(feed.total, '{n} found', '{n} found') : plural(feed.total, '{n} request', '{n} requests')),
       h('span', { class: 'grow' }), savedSearches(endpoint, filtered),
       state.selection.length > 0 && [
         h('span', { class: 'small strong', role: 'status' }, plural(state.selection.length, '{n} selected', '{n} selected')),
@@ -226,14 +250,14 @@ export function traffic(endpoint) {
       button(feed.paused ? t('Resume') : t('Pause'), () => { feed.paused = !feed.paused; if (!feed.paused) loadFeed(); update(); }, { small: true, icon: feed.paused ? 'play' : 'pause' })),
     h('div', { class: `traffic ${feed.previewId ? 'open' : ''}`, key: 'traffic' },
       h('div', { class: 'feed-panel' },
-        h('div', { class: 'feed-row feed-head', 'aria-hidden': 'true' }, h('span', {}), h('span', { class: 'time' }, t('Time')), h('span', {}, t('Method')), h('span', {}, t('Event')), h('span', {}, t('Status')), h('span', {}, t('Result')), h('span', { class: 'size' }, t('Size'))),
+        h('div', { class: 'feed-row feed-head', 'aria-hidden': 'true' }, h('span', {}), h('span', { class: 'time' }, t('Time')), h('span', {}, t('Method')), h('span', {}, t('Event')), h('span', {}, t('Status')), h('span', {}, t('Result')), h('span', { class: 'size' }, t('Id or size'))),
         feed.fresh > 0 && button(plural(feed.fresh, '{n} new request', '{n} new requests'), () => { feed.paused = false; feed.scrolled = false; feed.top = 0; const list = document.getElementById('feed'); if (list) list.scrollTop = 0; loadFeed(); }, { small: true, kind: 'primary fresh', icon: 'up' }),
         h('div', { id: 'feed', class: 'feed', role: 'listbox', tabindex: '0', 'aria-label': t('Captured requests'), 'aria-activedescendant': feed.previewId ? `r-${feed.previewId}` : undefined, 'aria-multiselectable': 'true', onkeydown: feedKeys, onscroll: onScroll, mount: watchSize, unmount: (el) => el._watch.disconnect() },
           entries.length > 0 && feedRows(entries),
           feed.cursor && h('div', { key: 'more', style: 'padding:14px;text-align:center' }, button(feed.loading ? t('Loading…') : t('Load older requests'), () => loadFeed({ more: true }), { small: true, disabled: feed.loading })),
           !entries.length && h('div', { key: 'empty' }, feed.loading ? loading() : feed.error ? empty(t('The requests could not be loaded'), feed.error, button(t('Try again'), () => loadFeed())) : filtered
             ? empty(t('No request matches these filters'), null, button(t('Clear filters'), clearFilters))
-            : h('div', { class: 'empty' }, h('div', { class: 'strong' }, t('Waiting for the first request')), h('p', { class: 'small' }, t('Send one from a terminal, or point the provider at the address above.')), h('div', { style: 'text-align:left;width:min(560px,100%)' }, code(sampleCurl(endpoint), { language: 'shell', id: 'sample' })), h('div', { class: 'row wrap' }, copyButton(() => sampleCurl(endpoint), 'sample', { label: t('Copy command'), small: false }), endpoint.protocol === 'http' && button(t('Send a test request'), () => openSendEvent(endpoint), { kind: 'primary', icon: 'play' })))))),
+            : h('div', { class: 'empty' }, h('div', { class: 'strong' }, t('Waiting for the first request')), h('p', { class: 'small' }, t('Send one from a terminal, or point the provider at the address above.')), needsSignature(endpoint) ? h('p', { class: 'small' }, t('Only signed requests are accepted here, so a plain command would get 401.')) : h('div', { style: 'text-align:left;width:min(560px,100%)' }, code(sampleCurl(endpoint), { language: 'shell', id: 'sample' })), h('div', { class: 'row wrap' }, !needsSignature(endpoint) && copyButton(() => sampleCurl(endpoint), 'sample', { label: t('Copy command'), small: false }), endpoint.protocol === 'http' && button(t('Send a test request'), () => openSendEvent(endpoint), { kind: 'primary', icon: 'play' })))))),
       preview(endpoint)),
   ];
 }
@@ -250,10 +274,16 @@ function preview(endpoint) {
 function requestMenu(request, endpoint) {
   return moreMenu(`req-${request.id}`, t('More actions'), [
     { label: state.selection.includes(request.id) ? t('Unselect') : t('Select'), icon: 'check', run: () => mark(request.id) },
+    { label: request.annotation ? t('Edit the note') : t('Add a note'), icon: 'edit', run: () => { state.busy.note = request.id; if (state.route.name !== 'request') go('request', { id: endpoint.id, request: request.id }); else update(); } },
     { label: request.pinned ? t('Unpin') : t('Pin: never clean up'), icon: 'pin', run: async () => { const fresh = await mutate(() => api.patch(`/requests/${request.id}`, { pinned: !request.pinned })); if (!fresh) return; state.feed.items = state.feed.items.map((item) => (item.id === fresh.id ? { ...item, pinned: fresh.pinned } : item)); if (state.feed.previewId === fresh.id) state.feed.preview = fresh; if (state.request && state.request.id === fresh.id) state.request = fresh; update(); } },
     { label: t('Download'), icon: 'download', run: () => mutate(() => api.download(`/requests/${request.id}/export`, 'request.json')) },
     null,
-    { label: t('Delete…'), icon: 'trash', danger: true, run: () => confirm({ title: t('Delete this request?'), text: t('This cannot be undone.'), action: t('Delete request'), danger: true, run: async () => { if (!await mutate(() => api.del(`/requests/${request.id}`), { done: t('Request deleted') })) return; Object.assign(state.feed, { preview: null, previewId: null }); if (state.route.name === 'request') go('endpoint', { id: endpoint.id, tab: 'traffic' }); else await loadFeed(); } }) },
+    { label: t('Delete this request'), icon: 'trash', danger: true, run: () => {
+      removeWithUndo(request.id, `/requests/${request.id}`, t('Request deleted'), async () => { if (state.feed.endpointId === endpoint.id) await loadFeed(); refreshLists(); });
+      state.selection = state.selection.filter((id) => id !== request.id);
+      if (state.route.name === 'request') go('endpoint', { id: endpoint.id, tab: 'traffic' });
+      else { Object.assign(state.feed, { preview: null, previewId: null }); replaceQuery({ ...state.feed.filters }); update(); }
+    } },
   ]);
 }
 export function clearHistory(endpoint) {
@@ -332,7 +362,7 @@ function annotation(request) {
   // The content matters more than an empty box, so the note opens on demand.
   if (!request.annotation && !isDirty(entry) && state.busy.note !== request.id) return h('div', {}, button(t('Add a note'), () => { state.busy.note = request.id; update(); requestAnimationFrame(() => { const el = document.getElementById('rq-note'); if (el) el.focus(); }); }, { small: true, icon: 'edit' }));
   const save = () => submit(entry, async (value) => { const fresh = await api.patch(`/requests/${request.id}`, value); state.request = fresh; return { annotation: fresh.annotation || '' }; });
-  return h('form', { class: 'stack tight', onsubmit: (event) => { event.preventDefault(); save(); } }, field(t('Your note'), textarea(entry.value.annotation, (v) => edit(entry, (f) => { f.annotation = v; }), { rows: 2, style: 'min-height:58px', placeholder: t('What is special about this request?') }), { id: 'rq-note' }), saveBar(entry, save, { label: t('Save note') }));
+  return h('form', { class: 'stack tight plain', onsubmit: (event) => { event.preventDefault(); save(); } }, field(t('Your note'), textarea(entry.value.annotation, (v) => edit(entry, (f) => { f.annotation = v; }), { rows: 2, style: 'min-height:58px', placeholder: t('What is special about this request?') }), { id: 'rq-note' }), saveBar(entry, save, { label: t('Save note') }));
 }
 export function requestScreen(endpoint) {
   const { request } = state;

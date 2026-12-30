@@ -95,7 +95,11 @@ import { t } from './core/i18n.js';
   }
 
   // Validity is authoritative from JSON.parse; the scanner pinpoints the spot.
-  function lint(src) {
+  // A template stands for a value, inside quotes or not. Same length, so that
+  // positions stay right.
+  function withoutTemplates(src) { return src.replace(/\{\{[^{}]*\}\}/g, function (m) { return '0' + ' '.repeat(m.length - 1); }); }
+  function lint(raw) {
+    var src = withoutTemplates(raw || '');
     if (!src || !src.trim()) return null;
     try { JSON.parse(src); return null; }
     catch (_) {
@@ -298,7 +302,7 @@ import { t } from './core/i18n.js';
     this._hl.innerHTML = highlightCode(v, language, { format: false }) || '&nbsp;';
     if (v.charAt(v.length - 1) === '\n') this._hl.innerHTML += '\n';
     var err = lintLanguage(v, language);
-    var checked = codeStatus(v, language);
+    var checked = codeStatus(!err && language === 'json' ? withoutTemplates(v) : v, language);
     var external = this._externalValidation && this._externalValidation.source === v ? this._externalValidation : null;
     if (!err && external && external.valid === false) {
       var externalLine = Math.max(1, Number(external.line) || 1);

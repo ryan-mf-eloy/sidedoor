@@ -196,7 +196,8 @@ export async function handleMock(ctx, ep, rc, respond) {
     captured = answered(status, headers, sent, { ...saved, responseBody: sent });
   } else if (behavior.fault) {
     await misbehave(behavior.fault, rc, status, headers, body);
-    captured = answered(status, headers, body, { ...saved, note: `fault: ${behavior.fault}` });
+    const nothing = ['close', 'reset', 'hang'].includes(behavior.fault);
+    captured = answered(nothing ? 0 : status, nothing ? {} : headers, nothing ? '' : body, { ...saved, ...(nothing ? { responseHeaders: {}, responseBody: '' } : {}), note: `fault: ${behavior.fault}` });
   } else captured = record(status, headers, body, saved);
   if (!captured) return;
 

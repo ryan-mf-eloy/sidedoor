@@ -6,7 +6,7 @@ import { edit, form, mutate, state, submit, update } from '../core/store.js';
 import { href, refreshLists } from '../core/data.js';
 import { headersFromText, headersToText, numeric } from '../core/drafts.js';
 import { badge, button, code, codeEditor, copyButton, empty, field, icon, input, linkButton, loading, miniToggle, note, protocolName, saveBar, secret, segmented, select, templateSuggestions, textarea, toggle, urlBox } from '../components/base.js';
-import { endpointMenu, PROVIDERS, sampleCurl } from './lists.js';
+import { endpointMenu, needsSignature, PROVIDERS, sampleCurl } from './lists.js';
 import { clearHistory, traffic } from './traffic.js';
 import { conversations, openConversationTest, realtimeLimits, schemaAndFixtures, sessions } from './realtime.js';
 import { deliveries } from './deliveries.js';
@@ -29,16 +29,16 @@ const errorAt = (errors, ...names) => names.map((name) => errors[name]).find(Boo
 export function endpointTabs(endpoint) {
   return [
     ['overview', t('Overview')],
-    !(isWebhook(endpoint) && endpoint.protocol !== 'http') && ['behavior', t('Behavior')],
+    !(isWebhook(endpoint) && endpoint.protocol !== 'http') && ['behavior', isWebhook(endpoint) ? t('Forward and answer') : t('Behavior')],
     ['traffic', t('Traffic')],
-    isHttpMock(endpoint) && ['deliveries', t('Callbacks')],
+    isHttpMock(endpoint) && ['deliveries', t('Sent callbacks')],
     ['settings', t('Settings')],
   ].filter(Boolean);
 }
 export const currentTab = (endpoint) => { const { tab } = state.route.params; return tab || (isWebhook(endpoint) ? 'traffic' : endpoint.requestCount || state.sessions.length ? 'traffic' : 'overview'); };
 
 function runTest(endpoint) {
-  if (endpoint.protocol === 'http') openSendEvent(endpoint);
+  if (endpoint.protocol === 'http') openSendEvent(endpoint, endpoint.type === 'mock' ? routesOf(endpoint).find((route) => route.id && route.id === state.route.query.route) : null);
   else openConversationTest(endpoint);
 }
 export function endpointScreen(endpoint) {
@@ -49,7 +49,7 @@ export function endpointScreen(endpoint) {
   const http = endpoint.protocol === 'http' || endpoint.protocol === 'graphql';
   const head = [
     h('div', { class: 'page-head', key: 'head' },
-      h('div', { class: 'grow row wrap' }, h('h1', {}, endpoint.name), badge(protocolName(endpoint)), endpoint.signed && badge(t('Signed'), 'success'), endpoint.config.auth.enabled && badge(t('Authentication'), 'success')),
+      h('div', { class: 'grow row wrap' }, h('h1', {}, endpoint.name), badge(protocolName(endpoint)), endpoint.signed && badge(t('Checks signatures'), 'success'), endpoint.config.auth.enabled && badge(t('Authentication'), 'success')),
       testable && button(endpoint.protocol === 'http' ? (isWebhook(endpoint) ? t('Send an event') : t('Call it')) : t('Try it'), () => runTest(endpoint), { kind: 'primary', icon: 'play' }),
       endpointMenu(endpoint, http ? [
         !isHttpMock(endpoint) && endpoint.protocol === 'http' && { label: endpoint.failNext ? t('Cancel the ordered failures') : t('Make the next call fail'), icon: 'warning', run: () => mutate(() => patchOpen(endpoint, { failNext: endpoint.failNext ? 0 : 1 })) },
@@ -92,17 +92,17 @@ function overview(endpoint) {
   const settingsLink = href('endpoint', { id: endpoint.id, tab: 'settings' });
   const fact = (label, value, to) => h('a', { class: 'list-row', href: to }, h('span', { class: 'muted', style: 'width:130px;flex-shrink:0' }, label), h('span', { class: 'grow break' }, value), icon('chevRight'));
   return [
-    h('section', { class: 'card stack' }, h('div', {}, h('h2', {}, isWebhook(endpoint) ? t('Register this address with the provider') : t('Call this mock')), !urls.public && h('p', { class: 'small muted' }, t('Only this computer can reach it. '), h('a', { class: 'link', href: href('access') }, t('Turn on public access')))),
+    h('section', { class: 'card stack' }, h('div', {}, h('h2', {}, isWebhook(endpoint) ? (urls.public ? t('Register this address with the provider') : t('The address of this webhook')) : t('Call this mock')), !urls.public && h('p', { class: 'small muted' }, t('Only this computer can reach it. '), h('a', { class: 'link', href: href('access') }, t('Turn on public access')))),
       isHttpMock(endpoint) && routeSummary(endpoint),
       addresses.filter(Boolean).map(([label, url]) => h('div', { key: label }, urlBox(url, `ov-${label}`, label)))),
     urls.public && open && note('warning', t('Anyone with the public address can use this endpoint. '), h('a', { class: 'link', href: settingsLink }, t('Require authentication or a signature'))),
-    h('section', { class: 'card stack' }, h('div', { class: 'row' }, h('h2', { class: 'grow' }, t('Try it')), copyButton(sample, 'sample-ov')), code(sample, { language: 'shell', id: 'sample-ov' })),
+    h('section', { class: 'card stack' }, h('div', { class: 'row' }, h('h2', { class: 'grow' }, t('Try it')), needsSignature(endpoint) ? button(t('Send an event'), () => runTest(endpoint), { small: true, icon: 'play' }) : copyButton(sample, 'sample-ov')), needsSignature(endpoint) ? h('p', { class: 'small muted' }, t('Only signed requests are accepted here, so a plain command would get 401.')) : code(sample, { language: 'shell', id: 'sample-ov' })),
     h('section', { class: 'card flush' },
       fact(t('Traffic'), endpoint.requestCount ? `${plural(endpoint.requestCount, '{n} request', '{n} requests')} · ${relative(endpoint.lastActivity)}` : t('No traffic yet'), href('endpoint', { id: endpoint.id, tab: 'traffic' })),
       isWebhook(endpoint) && endpoint.protocol === 'http' && fact(t('Forward to'), endpoint.forwardTarget || t('Nowhere, only captured'), href('endpoint', { id: endpoint.id, tab: 'behavior' })),
       fact(t('Authentication'), config.auth.enabled ? { bearer: 'Bearer', apikey: 'API key', basic: 'Basic', none: t('None') }[config.auth.method] : t('None'), settingsLink),
       (isWebhook(endpoint) || endpoint.protocol === 'graphql' || config.hmac.enabled) && fact(t('Signature'), config.hmac.enabled ? t((PROVIDERS.find(([id]) => id === config.hmac.provider) || [0, 'Custom'])[1]) : t('Not verified'), settingsLink),
-      fact(t('Rate limit'), config.rate.enabled ? t('{n} per {window}', { n: number(config.rate.limit), window: t(config.rate.window) }) : t('None'), settingsLink)),
+      fact(t('Rate limit'), config.rate.enabled ? t('{n} per {window}', { n: number(config.rate.limit), window: t(config.rate.window) }) : t('No limit'), settingsLink)),
   ];
 }
 

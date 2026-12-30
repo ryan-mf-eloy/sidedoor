@@ -57,7 +57,8 @@ messages.
 Filters follow a bar: `default`, `upper`, `lower`, `json`, `base64`, `hash`,
 `slice`, `length`, `get "path"`, `string`, `number`, `raw`. In JSON, text is escaped
 for you. `"{{request.body.items | raw}}"`, alone in its quotes, becomes the value
-itself rather than text; `number` does the same for numbers.
+itself rather than text; `number` does the same for numbers. Written without
+quotes, `{{params.id}}` gives a number when the address has one.
 
 Templates only read values. They cannot run code, and the host of a callback
 cannot come from a request.

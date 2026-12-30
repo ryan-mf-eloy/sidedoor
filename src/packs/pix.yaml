@@ -12,17 +12,17 @@ endpoints:
     type: mock
     project: Pix
     routes:
-      - name: Token
+      - name: Token de acesso
         methods: [POST]
         path: /oauth/token
         scenarios:
-          - name: Token
+          - name: Token de acesso
             body: { access_token: "{{uuid}}", token_type: Bearer, expires_in: 3600, scope: cob.write cob.read pix.write pix.read webhook.write webhook.read }
-      - name: Create a charge
+      - name: Criar cobrança
         methods: [PUT]
         path: /v2/cob/{txid}
         scenarios:
-          - name: Created
+          - name: Cobrança criada
             status: 201
             active: true
             behavior:
@@ -41,37 +41,37 @@ endpoints:
                     location: "pix.example.com/qr/v2/{{uuid}}"
                     pixCopiaECola: "{{fake.pixCode}}"
             body: '{{stateOf "cob:" params.txid}}'
-          - name: Invalid txid
+          - name: txid inválido
             status: 400
             body: { type: "https://pix.bcb.gov.br/api/v2/error/CobOperacaoInvalida", title: Cobrança inválida., status: 400, detail: "O txid deve ter de 26 a 35 letras e números.", violacoes: [{ razao: "O campo txid não respeita o formato.", propriedade: txid }] }
-          - name: Missing value
+          - name: Valor inválido
             status: 400
-            body: { type: "https://pix.bcb.gov.br/api/v2/error/CobOperacaoInvalida", title: Cobrança inválida., status: 400, detail: "A requisição não respeita o schema.", violacoes: [{ razao: "O campo valor.original é obrigatório.", propriedade: valor.original }] }
+            body: { type: "https://pix.bcb.gov.br/api/v2/error/CobOperacaoInvalida", title: Cobrança inválida., status: 400, detail: "A requisição não respeita o schema.", violacoes: [{ razao: "O campo valor.original é obrigatório e deve ser um texto com duas casas decimais, por exemplo \"10.00\".", propriedade: valor.original }] }
         rules:
-          - { when: params, key: txid, op: not_regex, value: "^[a-zA-Z0-9]{26,35}$", then: Invalid txid }
-          - { when: body, key: valor.original, op: not_regex, value: '^\d{1,10}\.\d{2}$', then: Missing value }
-      - name: Read a charge
+          - { when: params, key: txid, op: not_regex, value: "^[a-zA-Z0-9]{26,35}$", then: txid inválido }
+          - { when: body, key: valor.original, op: not_regex, value: '^\d{1,10}\.\d{2}$', then: Valor inválido }
+      - name: Consultar cobrança
         methods: [GET]
         path: /v2/cob/{txid}
         scenarios:
-          - { name: Not found, status: 404, active: true, body: { type: "https://pix.bcb.gov.br/api/v2/error/NaoEncontrado", title: Não Encontrado, status: 404, detail: Entidade não encontrada. } }
-          - { name: Found, body: '{{stateOf "cob:" params.txid}}' }
+          - { name: Não encontrada, status: 404, active: true, body: { type: "https://pix.bcb.gov.br/api/v2/error/NaoEncontrado", title: Não Encontrado, status: 404, detail: Entidade não encontrada. } }
+          - { name: Encontrada, body: '{{stateOf "cob:" params.txid}}' }
         rules:
-          - { when: state, key: "cob:{{params.txid}}", op: exists, then: Found }
-      - name: Change a charge
+          - { when: state, key: "cob:{{params.txid}}", op: exists, then: Encontrada }
+      - name: Alterar cobrança
         methods: [PATCH]
         path: /v2/cob/{txid}
         scenarios:
-          - { name: Not found, status: 404, active: true, body: { type: "https://pix.bcb.gov.br/api/v2/error/NaoEncontrado", title: Não Encontrado, status: 404, detail: Entidade não encontrada. } }
-          - { name: Changed, behavior: { actions: [{ op: merge, key: "cob:{{params.txid}}", value: "{{request.body}}" }] }, body: '{{stateOf "cob:" params.txid}}' }
+          - { name: Não encontrada, status: 404, active: true, body: { type: "https://pix.bcb.gov.br/api/v2/error/NaoEncontrado", title: Não Encontrado, status: 404, detail: Entidade não encontrada. } }
+          - { name: Cobrança alterada, behavior: { actions: [{ op: merge, key: "cob:{{params.txid}}", value: "{{request.body}}" }] }, body: '{{stateOf "cob:" params.txid}}' }
         rules:
-          - { when: state, key: "cob:{{params.txid}}", op: exists, then: Changed }
-      - name: The customer pays (simulation)
+          - { when: state, key: "cob:{{params.txid}}", op: exists, then: Cobrança alterada }
+      - name: Cliente paga (simulação)
         methods: [POST]
         path: /simular/pagar/{txid}
         scenarios:
-          - { name: Not found, status: 404, active: true, body: { title: Não Encontrado, status: 404 } }
-          - name: Paid
+          - { name: Não encontrada, status: 404, active: true, body: { title: Não Encontrado, status: 404 } }
+          - name: Paga
             behavior:
               actions:
                 - op: set
@@ -80,40 +80,40 @@ endpoints:
                 - { op: merge, key: "cob:{{params.txid}}", value: { status: CONCLUIDA, pix: ['{{stateOf "pix:" params.txid}}'] } }
             body: '{{stateOf "cob:" params.txid}}'
             callbacks:
-              - name: Pix received
+              - name: Pix recebido
                 request:
                   # Change this to the address of your own webhook. The address
                   # cannot come from a request: it would let callers pick a host.
                   url: "${SIDEDOOR_INGEST}/pix-webhook/pix"
                   payload: '{"pix":[{{stateOf "pix:" params.txid}}]}'
                 schedule: { delayMs: 300, retryCount: 3 }
-          - { name: Already paid, status: 409, body: { title: Cobrança já paga, status: 409 } }
+          - { name: Já paga, status: 409, body: { title: Cobrança já paga, status: 409 } }
         rules:
-          - { when: state, key: "pix:{{params.txid}}", op: exists, then: Already paid }
-          - { when: state, key: "cob:{{params.txid}}", op: exists, then: Paid }
-      - name: Refund
+          - { when: state, key: "pix:{{params.txid}}", op: exists, then: Já paga }
+          - { when: state, key: "cob:{{params.txid}}", op: exists, then: Paga }
+      - name: Solicitar devolução
         methods: [PUT]
         path: /v2/pix/{e2eid}/devolucao/{id}
         scenarios:
-          - { name: In progress, status: 201, active: true, behavior: { actions: [{ op: set, key: "dev:{{params.id}}", value: { id: "{{params.id}}", rtrId: "D{{randomInt 10000000 99999999}}{{now.unix}}", valor: "{{request.body.valor}}", horario: { solicitacao: "{{now}}" }, status: DEVOLVIDO } }] }, body: { id: "{{params.id}}", rtrId: '{{stateOf "dev:" params.id | get "rtrId"}}', valor: "{{request.body.valor}}", horario: { solicitacao: "{{now}}" }, status: EM_PROCESSAMENTO } }
-      - name: Read a refund
+          - { name: Em processamento, status: 201, active: true, behavior: { actions: [{ op: set, key: "dev:{{params.id}}", value: { id: "{{params.id}}", rtrId: "D{{randomInt 10000000 99999999}}{{now.unix}}", valor: "{{request.body.valor}}", horario: { solicitacao: "{{now}}" }, status: DEVOLVIDO } }] }, body: { id: "{{params.id}}", rtrId: '{{stateOf "dev:" params.id | get "rtrId"}}', valor: "{{request.body.valor}}", horario: { solicitacao: "{{now}}" }, status: EM_PROCESSAMENTO } }
+      - name: Consultar devolução
         methods: [GET]
         path: /v2/pix/{e2eid}/devolucao/{id}
         scenarios:
-          - { name: Not found, status: 404, active: true, body: { title: Não Encontrado, status: 404 } }
-          - { name: Found, body: '{{stateOf "dev:" params.id}}' }
+          - { name: Não encontrada, status: 404, active: true, body: { title: Não Encontrado, status: 404 } }
+          - { name: Encontrada, body: '{{stateOf "dev:" params.id}}' }
         rules:
-          - { when: state, key: "dev:{{params.id}}", op: exists, then: Found }
-      - name: Set the webhook
+          - { when: state, key: "dev:{{params.id}}", op: exists, then: Encontrada }
+      - name: Configurar webhook
         methods: [PUT]
         path: /v2/webhook/{chave}
         scenarios:
-          - { name: Saved, behavior: { actions: [{ op: set, key: "webhook:{{params.chave}}", value: { webhookUrl: "{{request.body.webhookUrl}}", chave: "{{params.chave}}", criacao: "{{now}}" } }] }, body: "" }
-      - name: Read the webhook
+          - { name: Webhook salvo, behavior: { actions: [{ op: set, key: "webhook:{{params.chave}}", value: { webhookUrl: "{{request.body.webhookUrl}}", chave: "{{params.chave}}", criacao: "{{now}}" } }] }, body: "" }
+      - name: Consultar webhook
         methods: [GET]
         path: /v2/webhook/{chave}
         scenarios:
-          - { name: Not found, status: 404, active: true, body: { title: Não Encontrado, status: 404 } }
-          - { name: Found, body: '{{stateOf "webhook:" params.chave}}' }
+          - { name: Não encontrada, status: 404, active: true, body: { title: Não Encontrado, status: 404 } }
+          - { name: Encontrada, body: '{{stateOf "webhook:" params.chave}}' }
         rules:
-          - { when: state, key: "webhook:{{params.chave}}", op: exists, then: Found }
+          - { when: state, key: "webhook:{{params.chave}}", op: exists, then: Encontrada }
