@@ -66,12 +66,18 @@ function conditions(node) {
     section(t('Then'), next.length > 0 && h('ul', { class: 'stack tight' }, next.map((link) => line(link, link.to))), adder(t('Then run…'), tests.filter((other) => canLink(node.id, other.id)), (id) => connect(node.id, id))),
   ];
 }
-// Values of the card, for the variables of its test. A row that is being typed has no name yet.
+// Values of the card, for the variables of its test. A row that is being typed has no name
+// yet, so the rows are kept as long as they say the same as the card. What was not touched
+// stays what it was: a number stays a number.
+const textOf = (value) => (typeof value === 'object' ? JSON.stringify(value) : String(value));
+const valuesOf = (rows) => Object.fromEntries(rows.filter((row) => row.name.trim()).map(({ name, value, was }) => [name.trim(), was !== undefined && textOf(was) === value ? was : value]));
 function values(node, test) {
-  const rows = state.busy[`values-${node.id}`] || Object.entries(node.values || {}).map(([name, value]) => ({ name, value: typeof value === 'object' ? JSON.stringify(value) : String(value) }));
+  const key = `values-${node.id}`;
+  const typed = state.busy[key];
+  const rows = typed && JSON.stringify(valuesOf(typed)) === JSON.stringify(node.values || {}) ? typed : Object.entries(node.values || {}).map(([name, value]) => ({ name, value: textOf(value), was: value }));
   const put = (next) => {
-    state.busy[`values-${node.id}`] = next;
-    editCard(node.id, (item) => { const named = next.filter((row) => row.name.trim()); if (named.length) item.values = Object.fromEntries(named.map(({ name, value }) => [name.trim(), value])); else delete item.values; }, { together: `values-${node.id}` });
+    state.busy[key] = next;
+    editCard(node.id, (item) => { const named = valuesOf(next); if (Object.keys(named).length) item.values = named; else delete item.values; }, { together: key });
     update();
   };
   const names = Object.keys(test.variables || {});
