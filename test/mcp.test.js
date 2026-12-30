@@ -132,7 +132,8 @@ test('credentials never reach an agent, wherever they are', async (t) => {
   assert.ok(seen[5].includes('[redacted:'));
   // Hidden characters used to smuggle instructions are removed.
   await fetch(`${app.ingestUrl}/m`, { method: 'POST', body: '{"echo":"a\u200b\u202e\u{e0041}b"}' });
-  const last = (await call('search_requests', { endpointId: mock.id })).requests[0].id;
+  // The oldest: this mock also calls itself back, and that may already have arrived.
+  const last = (await call('search_requests', { endpointId: mock.id })).requests.at(-1).id;
   assert.ok((await call('get_request', { requestId: last })).untrusted.body.text.includes('"ab"'));
 });
 
