@@ -30,7 +30,7 @@
 
 | Option | Used with | Purpose |
 | --- | --- | --- |
-| `--port <n>` | `start` | Port of the interface and API (4600) |
+| `--port <n>` | `start`, `test` | Port of the interface and API (4600) |
 | `--ingest-port <n>` | `start`, `test --file` | Port of webhooks and mocks (4601) |
 | `--db <path>` | `start`, `seed`, `backup` | Database file, or `:memory:` |
 | `--config <file>` | `start` | Apply this file before reporting ready |
@@ -228,6 +228,8 @@ in place of the database.
 | <kbd>Enter</kbd> | Open the selected request |
 | <kbd>X</kbd> | Choose a request to compare |
 | <kbd>P</kbd> | Pause or resume the list |
+| <kbd>Ctrl</kbd> <kbd>Enter</kbd> | Run the open test |
+| <kbd>Ctrl</kbd> <kbd>S</kbd> | Save the open test |
 | <kbd>?</kbd> | Show this list |
 | <kbd>Esc</kbd> | Close |
 

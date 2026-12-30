@@ -28,21 +28,26 @@ run it by hand, on a schedule, or in CI.
    Nothing has to be saved first.
 3. The answer appears under **What happened**. Click the name of a value to check it, or
    to save it for a later step.
-4. Add the next step with **Add step**.
+4. Add the next step with **Add step**. Drag steps to change their order; **Run up to here**
+   in the menu of a step tries only the part before it.
 
 ![A test with its steps on the left and the answer of one of them](screenshots/test-editor.webp)
 
-There are examples to start from, and captured requests can become a test: select them in
+<kbd>Ctrl</kbd> <kbd>Enter</kbd> runs the test and <kbd>Ctrl</kbd> <kbd>S</kbd> saves it. A run of
+changes that are not saved says nothing about the stored test, so it does not change its
+state in the list.
+
+There are examples under **New test**, and captured requests can become a test: select them in
 the traffic of a webhook or mock and choose **Make a test**.
 
 ## Steps
 
 | Step | What it does |
 | --- | --- |
-| **Send a request** | Calls any HTTP address with a JSON, form, file, GraphQL or text body. Cookies carry over to the next request, redirects are followed, and it can be sent many times at once |
-| **Send an event** | Sends an event of one of [11 providers](webhooks.md#send-signed-events) with a valid signature, to your app or to a webhook of Sidegate; also repeated, out of order or badly signed |
+| **Send a request** | Calls any HTTP address with a JSON, form, file, GraphQL or text body. Cookies carry over to the next request unless you turn that off, redirects are followed, and it can be sent many times at once |
+| **Send an event** | Sends an event of one of [11 providers](webhooks.md#send-signed-events) with a valid signature, to your app or to a webhook of Sidegate; also repeated, out of order, badly signed or signed long ago |
 | **Expect a call** | Waits until a mock or webhook was called with certain content, and counts how often. It also makes sure that something was *not* called |
-| **Change a mock** | Chooses its response, makes its next calls fail, gives it values to remember, or starts it over |
+| **Change a mock** | Chooses its response, makes its next calls fail with any status, gives it values to remember, or starts it over |
 | **Talk over WebSocket** | Sends messages and expects others |
 | **Wait**, **Set variables**, **Check values** | Small helpers |
 | **Use another test** | Runs its steps here, for what several tests share, such as signing in |
@@ -59,11 +64,13 @@ after the step. If nothing matches in time, the result lists the closest calls a
 they differ.
 
 - *At least* and *between* stop waiting as soon as there are enough calls.
-- *Exactly* waits a moment longer, to see whether one too many arrives.
+- *Exactly* then watches for one more second, or as long as you say, because one call too
+  many often comes a little later.
 - *Not at all* and *at most* watch for the whole time.
 
-A mock that a test has changed is as before when the test ends. Its saved setup is never
-touched.
+The response a test chose and the failures it ordered end with the test; the saved setup of
+the mock is never touched. What a mock *remembers* stays, as after any call, until a step
+starts it over.
 
 ## Checks
 
@@ -81,14 +88,18 @@ touched.
 ## Variables and saved values
 
 Write `{{name}}` anywhere in a step. A value comes, in this order, from the command line
-or the one who started the run, a saved value, the row of data, the test, and the
-environment.
+or whoever started the run, a saved value, the row of data, the environment, and the test.
+What a test says is a default, so choosing another environment is enough to point it
+somewhere else.
 
 Save a value under **Save for later**: `orderId` from `body.order.id`, or from the text of
 an answer with a pattern such as `code=(\d+)`. The same generators as in
 [mocks](mocks.md#templates) are there, for example `{{uuid}}`, `{{now "+1d"}}`,
 `{{randomInt 1 100}}` and `{{fake.email}}`. `{{sidegate}}` is the address of your mocks and
 webhooks.
+
+The id of an event that was sent is `result.sent.id`: save it to look for what your app made
+of it.
 
 `{{amount | number}}` inside quotes puts a number into JSON; other filters work as in mocks.
 
@@ -97,13 +108,14 @@ webhooks.
 The same tests can run against your computer and a staging server. Keep what differs under
 **Tests → Environments** and choose one at the top. Mark a key as **Secret** and it is
 never shown again. Its value is taken out of everything that is stored: requests, answers,
-messages and reports. So are the credentials of a step and variables whose names say what
-they are, such as `token` or `password`.
+messages and reports. So are the credentials of a step and values whose names say what
+they are, such as `token` or `password`. In `sidegate.yaml` all of them are written as
+`${VARIABLES}`; one that is not set keeps the stored value, or is missing and said so.
 
 ## One test, many rows
 
-Under **Variables and data**, add rows. The test runs once for each, and every column is a
-variable. A CSV or TSV file can be loaded. A column called `name` names the row in the
+Under **Variables and data**, add rows to the table. The test runs once for each, and every
+column is a variable. A CSV or TSV file can be loaded. A column called `name` names the row in the
 results.
 
 ## Conditions, retries and loops
@@ -117,7 +129,7 @@ Open **Name, timing and conditions** in a step:
 
 A **Group** repeats its steps a number of times or for each item of a list, one after the
 other or at the same time. Inside, `{{item}}` is the current item and `{{index}}` its
-position.
+position. Rounds that run at the same time have their own values and cookies.
 
 Under **Settings**, a whole test can be tried again when it fails. One that passes only
 then is marked as unstable.
@@ -244,10 +256,10 @@ steps:
 
 | Step | Written as |
 | --- | --- |
-| Request | `request: POST {{url}}/x` with `headers`, `query`, `body`, `form`, `multipart` or `graphql: { query, variables }`, `auth: { type: bearer, token }` (also `basic`, `apikey`), `timeout`, `followRedirects`, `times`, `concurrency` |
-| Event | `event: stripe charge.refunded` with `to`, `secret`, `body`, `headers`, `sign`, `copies`, `duplicates`, `shuffle`, `concurrency`, `retries`, `badSignatures`; `event: custom` for a body of your own |
-| Expect | `expect: slug` with `method`, `path`, `where`, `signature`, `exactly`, `atLeast`, `atMost`, `within`, `onlyNew` |
-| Mock | `mock: slug` with `respond: name` and `route`, `fail: 2`, `remember: { … }` or `reset: true` |
+| Request | `request: POST {{url}}/x` with `headers`, `query`, `body`, `form`, `multipart` or `graphql: { query, variables }`, `auth: { type: bearer, token }` (also `basic`, `apikey`), `cookies: false`, `timeout`, `followRedirects`, `times`, `concurrency` |
+| Event | `event: stripe charge.refunded` with `to`, `secret`, `body`, `headers`, `sign`, `signedAgo`, `copies`, `duplicates`, `shuffle`, `concurrency`, `retries`, `badSignatures`; `event: custom` for a body of your own |
+| Expect | `expect: slug` with `method`, `path`, `where`, `signature`, `exactly`, `atLeast`, `atMost`, `within`, `watch`, `onlyNew` |
+| Mock | `mock: slug` with `respond: name` and `route`, `fail: 2` with `status`, `remember: { … }` or `reset: true` |
 | WebSocket | `websocket: address or slug` with `messages: [{ send, expect, within }]` |
 | Others | `wait: 2s`; `set: { … }`; `check: [ … ]`; `test: name` with `values`; `group: [ … ]` with `times`, `each`, `as`, `parallel` |
 | Every step | `name`, `checks`, `save`, `when`, `delay`, `retry`, `continueOnFailure`, `enabled` |
@@ -264,14 +276,15 @@ Times are written `500ms`, `10s`, `2m` or `1h`.
 
 | From | What comes along |
 | --- | --- |
-| Postman 2.x | Requests in order, folders as tests, sign-in, variables and environments, and the assertions people write most |
+| Postman 2.x | Requests in order, a test for each folder or for all of it, sign-in, variables and environments, and the assertions people write most |
 | Insomnia, Hoppscotch, Bruno | The same; from Bruno one `.bru` file at a time |
 | OpenAPI, Swagger | One request for each operation, with example values and a check of status and schema |
-| HAR | The API calls of a browser recording, without cookies and credentials |
+| HAR | The API calls of a browser recording. Cookies, credentials and passwords are left out, as variables to fill in |
 | `.http` files, curl | Requests, variables and simple assertions |
 
-Scripts are never run. What could not be turned into a check is counted and shown before
-anything is created.
+Scripts are never run. What could not be turned into a check, assertions inside an `if`
+among it, is shown before anything is created. A test that needs a value another one
+saves, such as the token of a sign-in, begins with that other test.
 
 ## With an agent, or from code
 
