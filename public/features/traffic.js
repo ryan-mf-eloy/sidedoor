@@ -385,9 +385,7 @@ export function requestScreen(endpoint) {
   const tab = state.requestTab;
   const query = [...new URLSearchParams(request.rawQuery || '')];
   const tabs = [['body', t('Request body')], ['headers', t('Headers'), headerEntries(request).length], ['query', t('Query'), query.length], ['response', t('Response')], ['replays', t('Replays'), (state.replays || []).length]];
-  const back = state.route.query.from === 'dashboard' ? [t('Back to dashboard'), href('dashboard')] : [t('Back to traffic'), href('endpoint', { id: endpoint.id, tab: 'traffic' }, window.innerWidth > 900 ? { selected: request.id } : {})];
   return h('div', { class: 'page' },
-    h('div', {}, linkButton(back[0], back[1], { kind: 'ghost', small: true, icon: 'chevLeft' })),
     h('div', { class: 'page-head' }, h('div', { class: 'grow stack tight' }, h('h1', {}, callName(request)), h('div', { class: 'row wrap' }, method(request.method), (!isCall(request) || request.rawQuery) && h('code', { class: 'break' }, request.path + (request.rawQuery || '')), status(request.status), outcome(request), originBadge(request))),
       copyMenu(request, endpoint), button(t('Replay'), () => set({ replay: state.replay ? null : newReplay(request, endpoint) }), { kind: 'primary', icon: 'replay', 'aria-expanded': String(!!state.replay) }), requestMenu(request, endpoint)),
     diagnosis(request, endpoint), resentLine({ status: request.status, resent: (state.replays || [])[0] || request.resent }),
@@ -443,7 +441,7 @@ export function compareScreen(endpoint) {
   const side = (request, label) => h('a', { class: 'card card-link grow', href: href('request', { id: endpoint.id, request: request.id }) }, h('div', { class: 'small muted' }, label), h('div', { class: 'strong break' }, callName(request)), h('div', { class: 'row wrap small' }, method(request.method), status(request.status), h('span', { class: 'muted' }, stamp(request.receivedAt))));
   const lines = (left, right) => { const l = new Set(left), r = new Set(right); return [...left.filter((x) => !r.has(x)).map((text) => ({ type: 'del', text })), ...right.filter((x) => !l.has(x)).map((text) => ({ type: 'add', text }))].sort((x, y) => x.text.split(':')[0].localeCompare(y.text.split(':')[0])); };
   const shown = mode === 'body' || mode === 'response' ? rows : mode === 'headers' ? lines(describeHeaders(a), describeHeaders(b)) : lines([...new URLSearchParams(a.rawQuery)].map(([k, v]) => `${k}: ${v}`), [...new URLSearchParams(b.rawQuery)].map(([k, v]) => `${k}: ${v}`));
-  return h('div', { class: 'page' }, h('div', {}, linkButton(t('Back to traffic'), href('endpoint', { id: endpoint.id, tab: 'traffic' }), { kind: 'ghost', small: true, icon: 'chevLeft' })), h('h1', {}, t('Compare')),
+  return h('div', { class: 'page' }, h('h1', {}, t('Compare')),
     h('div', { class: 'row wrap', style: 'align-items:stretch' }, side(a, t('− Older')), side(b, t('+ Newer'))),
     h('div', { class: 'row wrap' }, h('div', { class: 'segmented', role: 'group', 'aria-label': t('What to compare') }, [['body', t('Body')], ['headers', t('Headers')], ['query', t('Query')], ['response', t('Response')]].map(([id, label]) => h('button', { key: id, type: 'button', 'aria-pressed': String(mode === id), onclick: () => { state.busy.compare = id; update(); } }, label))), h('span', { class: 'small muted' }, a.status !== b.status && mode === 'response' && `${t('Status {a} and {b}', { a: a.status, b: b.status })} · `, plural(Math.max(shown.filter((row) => row.type === 'add').length, shown.filter((row) => row.type === 'del').length), '{n} line differs', '{n} lines differ'))),
     coarse && note('', t('These bodies are too different and too large for a line-by-line comparison.')),

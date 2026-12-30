@@ -4,9 +4,10 @@ import { beforeAction, h, render } from './core/vdom.js';
 import * as api from './core/api.js';
 import { connect } from './core/live.js';
 import { parseHash } from './core/router.js';
+import { arrive, distance, leave, placeOf, restoreScroll } from './core/trail.js';
 import { syncPopup } from './core/popup.js';
 import { number, plural, relative, t } from './core/i18n.js';
-import { anyDirty, closeDialog, copyText, describe, flushDeletes, forgetForms, isDirty, onUpdate, openDialog, set, settle, state, update } from './core/store.js';
+import { anyDirty, closeDialog, copyText, describe, flushDeletes, forgetForms, isDirty, onUpdate, openDialog, set, settle, state, update, updateNow } from './core/store.js';
 import { enter, go, href, loadAgents, loadApprovals, loadEndpoints, loadState, onLive, reloadEverything } from './core/data.js';
 import { button, callName, confirm, dialogView, empty, icon, input, linkButton, loading, menu, note, protocolName, toasts } from './components/base.js';
 import { createScreen, dashboard, deleteWorkspace, editWorkspace, endpointHref, endpointList, switchWorkspace, workspaceBadge } from './features/lists.js';
@@ -16,6 +17,7 @@ import { accessScreen, agentsScreen, settingsScreen } from './features/system.js
 import { environmentsScreen, newTest, testRunScreen, testRunsScreen, testsScreen } from './features/tests.js';
 import { runTests } from './core/tests.js';
 import { testScreen } from './features/test-editor.js';
+import { backLink, crumbs, levels, screenTitle, section } from './features/where.js';
 import { helpScreen, shortcutList } from './features/how.js';
 
 const root = document.getElementById('app');
@@ -37,13 +39,6 @@ const NAV = () => [
   ['settings', t('Settings'), 'gear', href('settings')],
 ];
 const HELP = () => ['help', t('How it works'), 'help', href('help')];
-function section() {
-  const { route, endpoint } = state;
-  if (route.name === 'new') return route.params.kind === 'webhook' ? 'webhooks' : 'mocks';
-  if (route.name.startsWith('test')) return 'tests';
-  if (!route.params.id) return route.name;
-  return endpoint && (endpoint.type === 'mock' || endpoint.protocol !== 'http') ? 'mocks' : 'webhooks';
-}
 function navLink([id, label, name, to, count, alert, why = t('waiting for you')], current) {
   return h('a', { key: id, class: 'nav-link', href: to, title: label, 'aria-current': id === current ? 'page' : undefined }, icon(name, { w: 18 }), h('span', { class: 'text' }, label), count > 0 && h('span', { class: `count ${alert ? 'alert' : ''}` }, number(count), alert && h('span', { class: 'sr-only' }, ` ${why}`)));
 }
@@ -67,29 +62,12 @@ function sidebar(current) {
     navLink(HELP(), current),
     h('button', { type: 'button', class: 'nav-link collapse', 'aria-expanded': String(!state.sidebarCollapsed), title: state.sidebarCollapsed ? t('Expand') : t('Collapse'), onclick: () => { state.sidebarCollapsed = !state.sidebarCollapsed; update(); api.post('/prefs/sidebar', { collapsed: state.sidebarCollapsed }).catch(() => {}); } }, icon(state.sidebarCollapsed ? 'chevRight' : 'chevLeft', { w: 18 }), h('span', { class: 'text' }, t('Collapse'))));
 }
-function crumbs() {
-  const { route, endpoint } = state;
-  const current = (text) => h('span', { 'aria-current': 'page', class: 'ellipsis' }, text);
-  const single = { dashboard: t('Dashboard'), webhooks: t('Webhooks'), mocks: t('Mock servers'), access: t('Public access'), agents: t('AI agents'), settings: t('Settings'), help: t('How it works'), 'not-found': t('Not found') }[route.name];
-  if (single) return current(single);
-  if (section() === 'tests') {
-    const tests = h('a', { href: href('tests') }, t('Tests'));
-    if (route.name === 'test') return [tests, '/', current(state.test ? state.test.name : '…')];
-    if (route.name === 'test-run') return [tests, '/', h('a', { href: href('test-runs') }, t('Runs')), '/', current(state.testRun ? state.testRun.label || t('All tests') : '…')];
-    return route.name === 'tests' ? current(t('Tests')) : [tests, '/', current(route.name === 'test-runs' ? t('Runs') : t('Environments'))];
-  }
-  const mock = section() === 'mocks';
-  const list = h('a', { href: href(mock ? 'mocks' : 'webhooks') }, mock ? t('Mock servers') : t('Webhooks'));
-  if (route.name === 'new') return [list, '/', current(mock ? t('New mock') : t('New webhook'))];
-  if (!endpoint) return list;
-  if (route.name === 'endpoint') return [list, '/', current(endpoint.name)];
-  return [list, '/', h('a', { class: 'ellipsis', href: endpointHref(endpoint) }, endpoint.name), '/', current(route.name === 'compare' ? t('Compare') : t('Request'))];
-}
 function topbar() {
   const online = state.connection === 'online';
   const isPublic = !!state.funnel.active;
   const local = String(state.baseUrls.local || '');
-  return h('header', { class: 'topbar' }, h('nav', { class: 'crumbs', 'aria-label': t('You are here') }, crumbs()),
+  const path = levels();
+  return h('header', { class: 'topbar' }, backLink(path), h('nav', { class: 'crumbs', 'aria-label': t('You are here') }, crumbs(path)),
     h('button', { type: 'button', class: 'signal local', onclick: () => copyText(local, 'local'), title: t('Copy local address'), 'aria-label': `${t('Local')}: ${local}` }, h('span', { class: `dot ${online ? 'success' : 'danger'}` }), h('span', { class: 'text' }, state.copied === 'local' ? t('Copied') : `${t('Local')}: ${local.replace(/^https?:\/\//, '')}`)),
     h('a', { class: 'signal', href: href('access'), 'aria-label': isPublic ? t('Public access is on') : t('Public access is off') }, h('span', { class: `dot ${isPublic ? 'warning' : ''}` }), h('span', { class: 'text' }, isPublic ? t('Public: on') : t('Public: off'))));
 }
@@ -172,8 +150,7 @@ function app() {
     bottomNav(current));
 }
 function title() {
-  const { endpoint, route } = state;
-  const place = { dashboard: t('Dashboard'), webhooks: t('Webhooks'), mocks: t('Mock servers'), new: t('New'), access: t('Public access'), agents: t('AI agents'), settings: t('Settings'), help: t('How it works'), tests: t('Tests'), 'test-runs': t('Test runs'), 'test-environments': t('Environments'), test: state.test && state.test.name, 'test-run': state.testRun && state.testRun.label }[route.name] || (endpoint && endpoint.name) || '';
+  const place = screenTitle();
   return `${waiting() ? `(${waiting()}) ` : ''}${place ? `${place} · ` : ''}Sidegate`;
 }
 function paint() {
@@ -233,7 +210,6 @@ document.addEventListener('keydown', (event) => {
 });
 
 // ---------------- navigation ----------------
-let shownHash = location.hash;
 let returning = false;
 async function navigate() {
   if (returning) { returning = false; return; }
@@ -243,17 +219,25 @@ async function navigate() {
   const dirty = leaving && Object.entries(state.forms).some(([key, entry]) => key.startsWith(leaving) && isDirty(entry));
   if (dirty) {
     const target = location.hash;
+    const steps = distance(target);
+    const again = () => { if (steps) history.go(steps); else location.hash = target; };
     returning = true;
-    location.hash = shownHash;
-    confirm({ title: t('Leave without saving?'), text: t('Your changes to {name} have not been saved.', { name: state.endpoint ? state.endpoint.name : state.test ? state.test.name : '' }), action: t('Leave'), danger: true, run: () => { forgetForms(leaving); location.hash = target; } });
+    if (steps) history.go(-steps); else history.back();
+    confirm({ title: t('Leave without saving?'), text: t('Your changes to {name} have not been saved.', { name: state.endpoint ? state.endpoint.name : state.test ? state.test.name : '' }), action: t('Leave'), danger: true, run: () => { forgetForms(leaving); again(); } });
     return;
   }
   if (leaving) forgetForms(leaving);
-  shownHash = location.hash;
-  const moved = state.route.name !== route.name || state.route.params.id !== route.params.id || state.route.params.test !== route.params.test;
+  const moved = placeOf(state.route) !== placeOf(route);
+  if (moved) leave();
+  const back = arrive(route);
   await enter(route);
-  shownHash = location.hash;
-  if (moved && !state.dialogs.length) { const main = document.getElementById('main'); if (main) main.scrollTop = 0; if (main && !main.contains(document.activeElement)) main.focus({ preventScroll: true }); }
+  if (state.route !== route || !moved || state.dialogs.length) return;
+  updateNow();
+  const main = document.getElementById('main');
+  if (!main) return;
+  main.scrollTop = 0;
+  if (!main.contains(document.activeElement)) main.focus({ preventScroll: true });
+  if (back) { restoreScroll(); requestAnimationFrame(restoreScroll); }
 }
 addEventListener('hashchange', navigate);
 addEventListener('beforeunload', (event) => { if (anyDirty()) event.preventDefault(); });

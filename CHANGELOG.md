@@ -31,6 +31,10 @@ All notable changes are listed here. The format follows
   masked before they are cut to a part, and options that would do nothing are refused.
 
 ### Changed
+- Finding one's way: every screen has a **Back** that names where it leads and is always in the
+  same place, and a path in which every level is a link. Going back brings the screen as it was
+  left, with its filters, its tab and its position. From an endpoint or a test one can go
+  straight to another one.
 - Number fields, search, tick boxes, sections that fold and progress are our own components
   too, like the selectors. Nothing on screen is drawn by the browser any more.
 - Repeated deliveries are called that, and a connection that failed says why in words.

@@ -3,6 +3,7 @@ import * as api from './api.js';
 import { plural, t } from './i18n.js';
 import { mutate, set, state, throttle, toast, update } from './store.js';
 import { go, href, replaceQuery } from './data.js';
+import { readdress } from './trail.js';
 import { resultsById, testDraft, testForApi } from './test-drafts.js';
 
 export const finished = (run) => !!run && !['queued', 'running'].includes(run.status);
@@ -31,7 +32,7 @@ const chosen = () => ({ environmentId: (state.tests && state.tests.environmentId
 export async function openTest(id) {
   const test = await api.get(`/tests/${id}`);
   if (state.route.params.test !== id) return;
-  if (test.workspaceId !== state.workspace) { state.workspace = test.workspaceId; await loadTests(); history.replaceState(null, '', href(state.route.name, state.route.params, state.route.query)); }
+  if (test.workspaceId !== state.workspace) { state.workspace = test.workspaceId; await loadTests(); readdress(href(state.route.name, state.route.params, state.route.query)); }
   set({ test, testView: { testId: id, run: null, rows: [], result: null, live: new Map() } });
   const [last] = await api.get(`/test-runs?workspace=${test.workspaceId}&test=${id}&limit=1`);
   if (last && state.testView && state.testView.testId === id && !state.testView.run) await follow(last.id);

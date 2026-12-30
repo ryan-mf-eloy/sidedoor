@@ -4,6 +4,7 @@ import { buildHash } from './router.js';
 import { emptyFeed, forgetForms, set, state, throttle, toast, update, describe } from './store.js';
 import { t } from './i18n.js';
 import { closePopup } from './popup.js';
+import { readdress } from './trail.js';
 import { loadTestRuns, loadTests, onProgress, onRun, openTest, openTestRun, refreshTests, reloadTest } from './tests.js';
 
 const FEED_PAGE = 50;
@@ -214,7 +215,7 @@ export function onLive(type, data) {
 export const href = (name, params, q) => buildHash(name, params, q, state.workspace);
 export function go(name, params, q) { location.hash = href(name, params, q); }
 // Filters change the address without adding history entries.
-export function replaceQuery(q) { const { name, params } = state.route; state.route.query = q; history.replaceState(null, '', href(name, params, q)); }
+export function replaceQuery(q) { const { name, params } = state.route; state.route.query = q; readdress(href(name, params, q)); }
 
 export async function enter(route) {
   const before = state.route;
@@ -247,7 +248,7 @@ export async function enter(route) {
         await loadEndpoints();
         const workspace = state.workspaces.find((item) => item.id === endpoint.workspaceId);
         toast(t('Switched to the workspace {name}.', { name: workspace ? workspace.name : '' }));
-        history.replaceState(null, '', href(route.name, route.params, route.query));
+        readdress(href(route.name, route.params, route.query));
       }
       if (endpoint.protocol !== 'http') await loadRealtime(endpoint);
       if (endpoint.type === 'mock' && endpoint.protocol === 'http') await loadRuns(endpoint.id);

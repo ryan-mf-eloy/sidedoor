@@ -9,6 +9,7 @@ import { badge, button, check, code, confirm, dialogView, empty, field, icon, in
 import { fileInput } from './import.js';
 import { history, resultView, statusBadge, statusSign, statusText } from './test-result.js';
 import { newId } from '../core/test-drafts.js';
+import { readdress } from '../core/trail.js';
 
 const TABS = () => [['tests', t('Tests')], ['test-runs', t('Runs')], ['test-environments', t('Environments')]];
 const tabs = (current) => h('nav', { class: 'tabs', 'aria-label': t('Tests') }, TABS().map(([id, label]) => h('a', { key: id, href: href(id), 'aria-current': id === current ? 'page' : undefined }, label)));
@@ -138,7 +139,7 @@ export function testRunScreen() {
         h('nav', { class: 'card flush route-list', 'aria-label': t('Results') }, run.results.map((item) => h('button', { key: item.id, type: 'button', class: 'list-row', 'aria-current': chosen && chosen.id === item.id ? 'true' : undefined, disabled: ['queued', 'not_run'].includes(item.status), onclick: () => { history_(item.id); pickResult(item.id); } }, statusSign(item.status), h('span', { class: 'grow break' }, name(item), item.suite && h('span', { class: 'small muted', style: 'display:block' }, item.suite)), h('span', { class: 'small muted nowrap' }, item.durationMs == null ? '' : duration(item.durationMs))))),
         h('div', { class: 'stack', key: chosen ? chosen.id : 'none' }, chosen ? [h('div', { class: 'row wrap' }, h('h2', { class: 'grow break' }, name(chosen)), statusBadge(chosen.status), chosen.tries > 1 && badge(t('{n} tries', { n: chosen.tries }), 'warning'), chosen.testId && h('a', { class: 'link small', href: href('test', { test: chosen.testId, part: '' }) }, t('Open the test'))), resultView(chosen)] : h('p', { class: 'muted' }, statusText(run.status)))));
 }
-const history_ = (result) => window.history.replaceState(null, '', href('test-run', state.route.params, { result }));
+const history_ = (result) => readdress(href('test-run', state.route.params, { result }));
 
 // What an agent wrote does only what was agreed to, until a person says otherwise.
 export function agentNote(limits, isTest, path) {

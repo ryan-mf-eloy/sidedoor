@@ -240,7 +240,7 @@ test('environments hold addresses and secrets, and the chosen one is used', opti
   await page.getByRole('button', { name: 'Run', exact: true }).click();
   await becomes(() => signs(page), ['Passed']);
   assert.ok(!(await page.content()).includes('sk_very_secret'));
-  await pick(page.getByLabel('Environment'), 'None');
+  await pick(page.getByRole('combobox', { name: 'Environment' }), 'None');
   await page.getByRole('button', { name: 'Run', exact: true }).click();
   await page.getByText('"apiKey" has no value').first().waitFor();
 });

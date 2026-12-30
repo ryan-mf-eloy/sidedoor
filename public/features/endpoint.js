@@ -45,7 +45,6 @@ function runTest(endpoint) {
 export function endpointScreen(endpoint) {
   if (!endpoint) return loading();
   const tab = currentTab(endpoint);
-  const list = isWebhook(endpoint) && endpoint.protocol === 'http' ? ['webhooks', t('Webhooks')] : ['mocks', t('Mock servers')];
   const testable = endpoint.protocol === 'http' || endpoint.type === 'mock';
   const http = endpoint.protocol === 'http' || endpoint.protocol === 'graphql';
   const head = [
@@ -59,17 +58,16 @@ export function endpointScreen(endpoint) {
       ].filter(Boolean) : [])),
     h('nav', { class: 'tabs', key: 'tabs', 'aria-label': t('Sections of {name}', { name: endpoint.name }) }, endpointTabs(endpoint).map(([id, label]) => h('a', { key: id, href: href('endpoint', { id: endpoint.id, tab: id }), 'aria-current': id === tab ? 'page' : undefined }, label))),
   ];
-  const crumb = h('a', { class: 'sr-only', href: href(list[0]) }, list[1]);
   if (tab === 'traffic') {
     const both = endpoint.protocol === 'graphql';
     const view = both ? state.busy.transport || 'all' : endpoint.protocol === 'http' ? 'http' : 'sessions';
-    return h('div', { class: 'traffic-page' }, h('div', { class: 'page' }, crumb, head,
+    return h('div', { class: 'traffic-page' }, h('div', { class: 'page' }, head,
       both && h('div', {}, segmented(t('Transport'), view, [['all', t('Everything')], ['sessions', plural(state.sessions.length, '{n} subscription', '{n} subscriptions')]], (value) => { state.busy.transport = value; update(); })),
       endpoint.protocol === 'http' && h('div', { key: 'url' }, urlBox(endpoint.urls.public || endpoint.urls.local, 'traffic-url', endpoint.urls.public ? t('Public') : t('Local')))),
     view !== 'sessions' ? traffic(endpoint) : h('div', { class: 'page', style: 'overflow:auto;padding-bottom:40px;flex:1' }, sessions(endpoint)));
   }
   const body = { overview, behavior, deliveries, settings }[tab];
-  return h('div', { class: 'page' }, crumb, head, body && endpointTabs(endpoint).some(([id]) => id === tab) ? h('div', { key: tab, class: 'stack loose' }, body(endpoint)) : empty(t('This page does not exist'), null, linkButton(t('Open the overview'), href('endpoint', { id: endpoint.id, tab: 'overview' }))));
+  return h('div', { class: 'page' }, head, body && endpointTabs(endpoint).some(([id]) => id === tab) ? h('div', { key: tab, class: 'stack loose' }, body(endpoint)) : empty(t('This page does not exist'), null, linkButton(t('Open the overview'), href('endpoint', { id: endpoint.id, tab: 'overview' }))));
 }
 
 // ---------------- overview ----------------

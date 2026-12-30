@@ -106,7 +106,7 @@ export function dashboard() {
       h('div', { class: 'chart-axis small muted', 'aria-hidden': 'true' }, h('span', {}, { '24h': t('24 hours ago'), '7d': t('7 days ago'), '30d': t('30 days ago') }[overview.period]), h('span', {}, t('now'))),
       h('div', { class: 'row wrap small' }, h('span', { class: 'strong' }, plural(overview.total, '{n} request', '{n} requests')), badge(`2xx ${number(overview.statusBreakdown.ok)}`, 'success'), badge(`4xx ${number(overview.statusBreakdown.clientError)}`, overview.statusBreakdown.clientError ? 'warning' : ''), badge(`5xx ${number(overview.statusBreakdown.serverError)}`, overview.statusBreakdown.serverError ? 'danger' : ''))),
     activity.length > 0 && h('section', { class: 'stack tight' }, h('h2', {}, t('Latest requests')),
-      h('div', { class: 'card flush' }, activity.map((item) => h('a', { key: item.id, class: 'list-row', href: href('request', { id: item.endpointId, request: item.id }, { from: 'dashboard' }) },
+      h('div', { class: 'card flush' }, activity.map((item) => h('a', { key: item.id, class: 'list-row', href: href('request', { id: item.endpointId, request: item.id }) },
         method(item.method), h('span', { class: 'grow ellipsis' }, callName(item), isCall(item) && item.event && h('span', { class: 'muted' }, ` · ${item.event}`)), originBadge(item), h('span', { class: 'muted small ellipsis wide-only', style: 'max-width:28%' }, item.epName), outcome(item), status(item.status), h('span', { class: 'muted small nowrap wide-only' }, relative(item.receivedAt)))))));
 }
 

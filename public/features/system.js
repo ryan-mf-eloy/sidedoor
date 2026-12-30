@@ -197,7 +197,7 @@ function connectWizard() {
   const { clients, presets } = state.agentOptions;
   const restart = () => { state.wizard = null; delete state.forms['new-agent']; };
   const client = clients.find((item) => item.id === wizard.client);
-  const head = [h('div', {}, linkButton(t('Back to agents'), href('agents', { tab: 'list' }), { kind: 'ghost', small: true, icon: 'chevLeft' })), h('h1', {}, t('Connect an agent')), h('ol', { class: 'timeline' }, [t('Choose the app'), t('Decide what it may do'), t('Install')].map((label, i) => h('li', { key: i, class: i + 1 < wizard.step ? 'ok' : '', 'aria-current': i + 1 === wizard.step ? 'step' : undefined, style: i + 1 === wizard.step ? 'color:var(--text-1);font-weight:600' : '' }, `${i + 1}. ${label}`)))];
+  const head = [h('h1', {}, t('Connect an agent')), h('ol', { class: 'timeline' }, [t('Choose the app'), t('Decide what it may do'), t('Install')].map((label, i) => h('li', { key: i, class: i + 1 < wizard.step ? 'ok' : '', 'aria-current': i + 1 === wizard.step ? 'step' : undefined, style: i + 1 === wizard.step ? 'color:var(--text-1);font-weight:600' : '' }, `${i + 1}. ${label}`)))];
   if (wizard.step === 1 || !client) {
     const pick = (item) => { Object.assign(wizard, { client: item.id, step: item.group === 'public' ? 3 : 2, plan: null, result: null, error: null }); update(); };
     const option = (item) => h('button', { key: item.id, type: 'button', class: 'choice', onclick: () => pick(item) }, clientLogo(item.id, 30), h('span', { class: 'grow', style: 'align-self:center' }, h('span', { class: 'strong' }, t(item.name)), item.detected && [' ', badge(t('Found here'), 'success')]));
