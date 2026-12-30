@@ -1,9 +1,12 @@
 // Minimal method + path router with :param support.
+const ERROR_CODES = { 400: 'invalid', 401: 'unauthenticated', 403: 'forbidden', 404: 'not_found', 405: 'method_not_allowed', 409: 'conflict', 413: 'too_large', 415: 'unsupported_media_type', 503: 'unavailable' };
+
 export class ApiError extends Error {
   constructor(status, message, fields) {
     super(message);
     this.status = status;
     this.fields = fields;
+    this.code = ERROR_CODES[status] || 'error';
   }
 }
 
@@ -18,7 +21,7 @@ export class Router {
 
   add(method, pattern, handler) {
     const { regex, keys } = compile(pattern);
-    this.routes.push({ method: method.toUpperCase(), regex, keys, handler });
+    this.routes.push({ method: method.toUpperCase(), pattern, regex, keys, handler });
     return this;
   }
   get(p, h) { return this.add('GET', p, h); }
@@ -34,8 +37,9 @@ export class Router {
       if (!m) continue;
       if (r.method !== method.toUpperCase()) { methodMatched = true; continue; }
       const params = {};
-      r.keys.forEach((k, i) => { params[k] = decodeURIComponent(m[i + 1]); });
-      return { handler: r.handler, params };
+      try { r.keys.forEach((k, i) => { params[k] = decodeURIComponent(m[i + 1]); }); }
+      catch { throw new ApiError(400, 'Malformed path'); }
+      return { handler: r.handler, params, method: r.method, pattern: r.pattern };
     }
     return methodMatched ? { methodNotAllowed: true } : null;
   }

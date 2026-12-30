@@ -53,7 +53,17 @@ const event = [
   },
 ];
 
+const generated = [
+  ['now', 'Current time', 'ISO 8601. Shift it with {{now "+1d"}} or {{now "-30m"}}.'], ['now.unix', 'Unix time', 'Seconds since 1970.'], ['now.date', 'Current date', 'For example 2027-01-31.'],
+  ['randomInt 1 100', 'Random number', 'A whole number between two limits.'], ['oneOf "a" "b"', 'One of several values', 'Picks one at random.'],
+  ['fake.name', 'Name', 'A made-up person.'], ['fake.email', 'Email', 'An address at example.com.'], ['fake.cpf', 'CPF', 'With correct check digits.'], ['fake.cnpj', 'CNPJ', 'With correct check digits.'],
+  ['fake.txid', 'Pix txid', '32 letters and digits.'], ['fake.endToEndId', 'Pix endToEndId', 'In the format of the Central Bank.'], ['fake.pixCode', 'Pix copia e cola', 'With a correct checksum.'],
+].map(([name, label, description]) => ({ token: `{{${name}}}`, group: 'Generated', label, description }));
+
 const mockResponse = [
+  { token: '{{params.name}}', example: '{{params.id}}', placeholder: 'name', dynamicPrefix: 'params.', dynamicLabel: 'Path parameter', dynamicKind: 'parameter', group: 'Incoming request', label: 'Path parameter', description: 'Part of the path, for example id in /orders/:id.' },
+  { token: '{{state.name}}', example: '{{state.total}}', placeholder: 'name', dynamicPrefix: 'state.', dynamicLabel: 'Stored value', dynamicKind: 'name', group: 'State', label: 'Stored value', description: 'A value kept by the actions of a scenario.' },
+  ...event.filter((item) => item.group === 'Incoming request'),
   {
     token: '{{randomUuid}}', group: 'Generated', label: 'Random UUID',
     description: 'A new UUID generated for this mock response.',
@@ -89,13 +99,13 @@ export const TEMPLATE_CATALOG = Object.freeze({
     title: 'Event variables',
     description: 'Values available after a mock has received a request and returned its response.',
     syntax: '{{variable}}',
-    suggestions: Object.freeze(event.map((item) => Object.freeze(item))),
+    suggestions: Object.freeze([...event, ...generated].map((item) => Object.freeze(item))),
   }),
   mockResponse: Object.freeze({
     title: 'Response variables',
     description: 'Values available while Sidedoor renders a mock scenario response.',
     syntax: '{{variable}}',
-    suggestions: Object.freeze(mockResponse.map((item) => Object.freeze(item))),
+    suggestions: Object.freeze([...mockResponse, ...generated].map((item) => Object.freeze(item))),
   }),
 });
 

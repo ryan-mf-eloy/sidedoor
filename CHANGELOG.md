@@ -1,0 +1,57 @@
+# Changelog
+
+All notable changes are listed here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow
+[Semantic Versioning](https://semver.org/).
+
+## [Unreleased]
+
+### Added
+- A new interface: light and dark themes, Portuguese and English, keyboard and
+  phone support, notes, selection, saved searches and a command palette.
+- Mock servers with many routes and path parameters, stored values, sequences
+  per key, combined conditions, connection faults and event streams.
+- Mocks from OpenAPI, Swagger, Postman, HAR and curl, or recorded from the real
+  API; ready-made Pix, chat completion and unreliable servers.
+- `sidedoor.yaml`: export, compare and apply, also with `start --config` in CI.
+- Provider events with valid signatures, and simulated deliveries with
+  duplicates, retries, disorder and forged signatures.
+- `import { startSidedoor } from 'sidedoor'` for tests.
+- JSON Schema checks, notes on requests, search across endpoints, Cloudflare
+  Tunnel and ngrok, templates in realtime scripts.
+- AI agents over MCP: 38 tools, ready-made prompts, one-command setup for 13
+  clients, permission presets, approvals on screen, masking of credentials, an
+  activity record and a switch that pauses every agent.
+- `POST /endpoints/:id/requests/verify` and `/wait` for tests.
+- Exact capture: original bytes, header order and case, repeated query values,
+  duration, and decoded gzip, brotli, form and multipart bodies.
+- Signature providers: Standard Webhooks, Meta, Mercado Pago, PagBank, Woovi and
+  Discord, a previous secret for rotation, and custom signed-payload templates.
+- Retention limits, storage report, backups, and pinned requests.
+- `sidedoor` command, per-user data folder, Docker image, and `/__sd/api/v1`
+  with an OpenAPI document at `/__sd/api/v1/openapi.json`.
+- Change events with their author, and replay of events missed while offline.
+- Admin sign-in token, created automatically when the admin listener is not
+  bound to localhost.
+- Socket.IO acknowledgement payloads and abrupt disconnects in scripts.
+
+### Changed
+- The mock editor has one tab each for responses, rules, callbacks and the
+  address; new rules work as soon as they are saved.
+- Deleting a request can be undone. Dropped connections are no longer recorded as
+  successful, and network errors say what to do.
+- The Pix pack has Portuguese names.
+- Approvals show what would happen apart from what the agent sent, and offer a
+  15-minute permission only where one applies.
+- Requests are stored before they are answered.
+- Forwarding appends the path and query of the original request.
+- Credentials are write-only in API responses; `GET /endpoints/:id/secrets`
+  returns them.
+- Callbacks of different runs are delivered in parallel, in order within a run.
+- The default database moved out of the program folder. An existing
+  `sidedoor.db` next to the program is still used.
+- Node.js 24.2 or newer is required.
+
+### Fixed
+- Twilio signatures, Stripe secret rotation, and forwarded compressed responses.
+- Lost webhooks, crashes and freezes caused by unusual payloads.

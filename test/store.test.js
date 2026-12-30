@@ -122,11 +122,13 @@ test('deleting a workspace cascades to endpoints', () => {
   assert.equal(s.getEndpoint(id), null);
 });
 
-test('sequence cursor rotates', () => {
+test('positions in a sequence are counted per key and can be reset', () => {
   const s = fresh();
   const ws = s.getActiveWorkspace();
   const id = s.createEndpoint({ workspaceId: ws, type: 'mock', name: 'M', slug: 'seq', method: 'GET', path: '/x', config: {} });
-  assert.deepEqual([0, 1, 2, 0].map(() => s.advanceSeqCursor(id, 3)), [0, 1, 2, 0]);
+  assert.deepEqual(['a', 'a', 'b', 'a'].map((key) => s.nextStep(id, key)), [0, 1, 0, 2]);
+  s.resetMock(id);
+  assert.equal(s.nextStep(id, 'a'), 0);
 });
 
 test('restart recovery never requeues a cancelled in-flight delivery', () => {
@@ -254,7 +256,7 @@ test('migration v1->v2: existing match_rules rows survive, when_field widened', 
     assert.equal(db.prepare("SELECT value FROM meta WHERE key='schema_version'").get().value, SCHEMA_VERSION);
     const survived = s.listMatchRules('ep-1');
     assert.equal(survived.length, 1);
-    assert.deepEqual(survived[0], { id: 'mr-1', when: 'header', key: 'X-Test-Scenario', op: 'equals', value: 'decline', then: 'sc-1', position: 0, enabled: true });
+    assert.deepEqual(survived[0], { id: 'mr-1', when: 'header', key: 'X-Test-Scenario', op: 'equals', value: 'decline', then: 'sc-1', position: 0, enabled: true, routeId: null, conditions: null });
 
     // The widened constraint actually accepts new method/path rules post-migration.
     assert.equal(s.addMatchRule('ep-1', { when: 'method', key: '', op: 'equals', value: 'GET', then: 'sc-1' }).when, 'method');

@@ -10,10 +10,11 @@ export function uuid() {
   return randomUUID();
 }
 
-// Ported verbatim from the design's slugify(): lowercase, non-alphanumerics to
-// hyphens, trimmed of leading/trailing hyphens.
+// Accents are dropped rather than turned into hyphens: "Produção" → "producao".
 export function slugify(v) {
   return String(v || '')
+    .normalize('NFD')
+    .replace(/\p{M}/gu, '')
     .toLowerCase()
     .trim()
     .replace(/[^a-z0-9]+/g, '-')

@@ -2,7 +2,6 @@
 // { ctx, params, query, body, req, res } and returns a JSON-serializable value,
 // or writes to rc.res directly (downloads/SSE) and returns undefined.
 import { Router, ApiError } from './router.js';
-import { localBase } from '../config.js';
 import { slugify, newId } from '../lib/ids.js';
 import { presetFor } from '../lib/hmac.js';
 import { defaultAuth, defaultHmac, defaultRate } from '../store.js';
@@ -22,11 +21,38 @@ import {
   normalizeRealtimeStep,
 } from '../lib/realtime.js';
 import { compileGraphqlSchema, DEFAULT_GRAPHQL_SDL, GraphqlConfigError, validateGraphqlSdl } from '../lib/graphql.js';
+import { ownerOf } from './owner.js';
+import { callRoute } from './call.js';
+import { applyConfig } from './applyConfig.js';
+import { sendProviderEvent } from './sendEvent.js';
+import { simulateDeliveries } from './simulate.js';
+import { PACKS, packText } from '../packs/index.js';
+import { TUNNELS } from '../lib/tunnel.js';
+import { targetProblem } from '../lib/target.js';
+import { schemaProblem } from '../lib/jsonSchema.js';
+import { ImportError, planImport } from '../lib/importers.js';
+import { diffConfig, exportConfig, readConfig, toYaml } from '../lib/configFile.js';
+import { EVENT_CATALOG, eventText } from '../lib/eventCatalog.js';
+import { addAgentRoutes } from './agentRoutes.js';
+import { history, verifyRequests, waitForRequest } from '../lib/verify.js';
 import { SOCKET_IO_PATH } from '../realtime-hub.js';
+import { sendRequest } from '../lib/proxy.js';
+import { dropMasked, maskAsyncEvent, maskConfig } from '../lib/secrets.js';
+import { regexProblem } from '../lib/safeRegex.js';
+import { redactHeaders } from '../lib/eventConfig.js';
+import { buildOutboundHmacHeaders, getHeader } from '../lib/hmac.js';
+import { multiMap } from '../lib/body.js';
+import { backupDb } from '../db.js';
+import { openApiDocument } from './openapi.js';
+import { version } from '../cli.js';
 
 // ---- URL helpers ----
+function ingestBase(ctx) {
+  const host = ctx.config.ingestHost === '0.0.0.0' || ctx.config.ingestHost === '::' ? 'localhost' : ctx.config.ingestHost;
+  return `http://${host}:${ctx.ingestPort || ctx.config.ingestPort}`;
+}
 function baseUrls(ctx) {
-  const local = localBase(ctx.config);
+  const local = ingestBase(ctx);
   const f = ctx.store.getFunnel();
   const publicBase = f && f.active && f.base_url ? f.base_url : null;
   return { local, publicBase };
@@ -48,16 +74,23 @@ function presentEndpoint(ctx, ep) {
     id: ep.id, type: ep.type, protocol: ep.protocol || 'http', name: ep.name, slug: ep.slug,
     workspaceId: ep.workspace_id, projectId: ep.project_id, project: ep.project,
     method: ep.method, path: ep.path, pathMode: ep.path_mode || 'exact', allowedMethods: (() => { try { return ep.allowed_methods ? JSON.parse(ep.allowed_methods) : null; } catch { return null; } })(),
-    mode: ep.mode, forwardTarget: ep.forward_target,
-    config: ep.config, signed: !!ep.config.hmac.enabled, provider: ep.config.hmac.provider,
+    mode: ep.mode, forwardTarget: ep.forward_target, forwardOptions: ep.forwardOptions, retention: ep.retention, version: ep.version,
+    config: maskConfig(ep.config), signed: !!ep.config.hmac.enabled, provider: ep.config.hmac.provider,
     createdAt: ep.created_at, lastActivity: ep.last_activity, requestCount: ep.request_count,
-    scenarios: ep.scenarios || undefined, matchRules: ep.matchRules || undefined,
+    scenarios: ep.scenarios ? ep.scenarios.map((sc) => ({ ...sc, events: sc.events.map(maskAsyncEvent) })) : undefined, matchRules: ep.matchRules || undefined,
+    routes: ep.routes ? ep.routes.map((route) => ({ ...route, scenarios: route.scenarios.map((sc) => ({ ...sc, events: sc.events.map(maskAsyncEvent) })) })) : undefined,
+    selection: ep.type === 'mock' ? ep.selection : undefined, answer: ep.answer, record: ep.record, validation: ep.validation, failNext: ep.fail_next,
     urls: epUrls(ctx, ep),
   };
 }
 
+// Items may only refer to others in the same workspace or endpoint.
 function resolveProject(store, workspaceId, body) {
-  if (body.projectId) return body.projectId;
+  if (body.projectId) {
+    const project = store.getProject(body.projectId);
+    if (!project || project.workspace_id !== workspaceId) throw new ApiError(400, 'Unknown project', { projectId: 'Not a project of this workspace' });
+    return body.projectId;
+  }
   if (body.projectName && String(body.projectName).trim()) {
     const p = store.createProject(workspaceId, body.projectName);
     return p ? p.id : null;
@@ -135,8 +168,90 @@ function assertRealtimeEndpoint(ep) {
   return ep;
 }
 
+function forwardTargetOrThrow(ctx, value) {
+  const target = value == null ? '' : String(value).trim();
+  if (!target) return null;
+  const problem = targetProblem(target, { adminPort: ctx.adminPort });
+  if (problem) throw new ApiError(400, problem, { forwardTarget: problem });
+  return target;
+}
+
+function assertRules(rules) {
+  for (const [i, rule] of (rules || []).entries()) {
+    const problem = rule.op === 'regex' ? regexProblem(rule.value || '') : null;
+    if (problem) throw new ApiError(400, 'Invalid pattern', { [`rules.${i}.value`]: problem });
+  }
+}
+
+function assertSchema(validation) {
+  const problem = validation && schemaProblem(validation.schema);
+  if (problem) throw new ApiError(400, `The JSON Schema is not valid: ${problem}`, { validation: problem });
+}
+function assertRecord(ctx, type, record) {
+  if (!record) return;
+  if (type !== 'mock') throw new ApiError(400, 'Only mocks can record a real API', { record: 'Not a mock' });
+  const problem = targetProblem(record.target, { adminPort: ctx.adminPort });
+  if (problem) throw new ApiError(400, problem, { record: problem });
+}
+
+// A second route may not answer for the same method and path as another.
+function assertRoute(ctx, endpoint, route, exceptId) {
+  const shape = (path) => String(path).replace(/:[\w-]+|\{[^}]+\}/g, ':').replace(/\/+$/, '') || '/';
+  const others = [{ id: null, methods: endpoint.allowed_methods ? JSON.parse(endpoint.allowed_methods) : [endpoint.method], path: endpoint.path, name: 'the first route' }, ...endpoint.routes].filter((o) => o.id !== exceptId);
+  const clash = others.find((o) => shape(o.path) === shape(route.path) && o.methods.some((m) => route.methods.includes(m)));
+  if (clash) throw new ApiError(409, `${route.methods.join(', ')} ${route.path} is already answered by ${clash.name || clash.path}`, { path: 'Already in use' });
+}
+
+function assertRouteOf(ctx, endpointId, routeId) {
+  if (routeId && ownerOf(ctx.store, 'route', routeId).endpointId !== endpointId) throw new ApiError(400, 'Unknown route', { routeId: 'Not a route of this mock' });
+}
+
+function assertMatchRule(ctx, endpointId, rule) {
+  assertRouteOf(ctx, endpointId, rule.routeId);
+  if (rule.then != null) {
+    const scenario = ctx.store.getScenario(rule.then);
+    if (!scenario || scenario.endpointId !== endpointId || (rule.routeId || null) !== scenario.routeId) throw new ApiError(400, 'Unknown scenario', { then: 'Not a scenario of this mock' });
+  }
+  const when = rule.when || 'header';
+  if (!['method', 'path'].includes(when) && !String(rule.key || '').trim()) throw new ApiError(400, 'A key is required', { key: 'Required' });
+  const problem = rule.op === 'regex' ? regexProblem(rule.value || '') : null;
+  if (problem) throw new ApiError(400, 'Invalid pattern', { value: problem });
+}
+
+function assertUnmasked(patch) {
+  const field = dropMasked(patch);
+  if (field) throw new ApiError(400, 'Enter the full value', { [field]: 'Replace the whole value instead of editing the masked one' });
+}
+
+// Responses may be written as JSON values; they are stored as text. JSON is only
+// checked when it is what the response claims to be, ignoring template tokens.
+function scenarioInput(body) {
+  const out = { ...body };
+  if (body.body !== undefined && typeof body.body !== 'string') out.body = JSON.stringify(body.body, null, 2);
+  if (body.contentType && !body.headers) out.headers = { 'Content-Type': body.contentType };
+  const type = out.contentType || out.headers && getHeader(out.headers, 'content-type') || 'application/json';
+  if (typeof out.body === 'string' && /json/i.test(type)) {
+    const sample = out.body.replace(/"[^"\\]*\{\{[^{}]*\}\}[^"\\]*"/g, '""').replace(/\{\{[^{}]*\}\}/g, '0');
+    try { if (sample.trim()) JSON.parse(sample); }
+    catch { throw new ApiError(400, 'Validation failed', { body: 'Response body is not valid JSON' }); }
+  }
+  return out;
+}
+
+function applyCreateOptions(store, id, body) {
+  const extra = Object.fromEntries(['forwardOptions', 'retention', 'selection', 'answer', 'failNext', 'record', 'validation'].filter((key) => body[key] != null).map((key) => [key, body[key]]));
+  if (Object.keys(extra).length) store.updateEndpoint(id, extra);
+}
+
+function presetHmac(provider, base) {
+  const p = presetFor(provider);
+  return { ...base, provider, algo: p.algo, header: p.header, encoding: p.encoding, prefix: '' };
+}
+
 function initialAuth(body) {
-  if (body.auth && typeof body.auth === 'object' && !Array.isArray(body.auth)) return { ...defaultAuth(), ...body.auth };
+  if (body.auth && typeof body.auth === 'object' && !Array.isArray(body.auth)) {
+    return { ...defaultAuth(), ...body.auth };
+  }
   const auth = defaultAuth();
   if (!body.auth || body.auth === 'none') return auth;
   auth.enabled = true;
@@ -225,7 +340,20 @@ export function createApiRouter() {
       funnel: store.getFunnel(),
       baseUrls: baseUrls(ctx),
       templateCatalog: publicTemplateCatalog(),
+      retention: store.getRetention(),
     };
+  });
+  r.get('/version', ({ ctx }) => ({ name: 'sidedoor', version: version(), instanceId: ctx.instanceId, apiVersion: 1 }));
+  r.get('/openapi.json', () => openApiDocument(version()));
+
+  // ---------- storage ----------
+  r.get('/storage', ({ ctx }) => ({ ...ctx.store.storageStats(), retention: ctx.store.getRetention(), largestEndpoints: ctx.store.largestEndpoints() }));
+  r.patch('/storage/retention', ({ ctx, body }) => ctx.store.setRetention(body));
+  r.post('/storage/compact', ({ ctx }) => ctx.store.compact());
+  r.post('/storage/backup', ({ ctx }) => {
+    const file = backupDb(ctx.db, ctx.config.dbPath, 'manual');
+    if (!file) throw new ApiError(409, 'An in-memory database cannot be backed up');
+    return { file };
   });
 
   r.post('/prefs/sidebar', ({ ctx, body }) => {
@@ -238,7 +366,7 @@ export function createApiRouter() {
   r.post('/workspaces', ({ ctx, body }) => {
     if (!body.name || !String(body.name).trim()) throw new ApiError(400, 'Name is required', { name: 'Required' });
     const ws = ctx.store.createWorkspace(body);
-    ctx.store.setActiveWorkspace(ws.id);
+    if (body.activate !== false) ctx.store.setActiveWorkspace(ws.id);
     return ws;
   });
   r.patch('/workspaces/:id', ({ ctx, params, body }) => {
@@ -264,6 +392,7 @@ export function createApiRouter() {
   r.get('/workspaces/:id/projects', ({ ctx, params }) => ctx.store.listProjects(params.id));
   r.post('/projects', ({ ctx, body }) => {
     const workspaceId = body.workspaceId || ctx.store.getActiveWorkspace();
+    if (!ctx.store.getWorkspace(workspaceId)) throw new ApiError(400, 'Unknown workspace', { workspaceId: 'Not found' });
     const p = ctx.store.createProject(workspaceId, body.name);
     if (!p) throw new ApiError(400, 'Project name is required');
     return p;
@@ -277,7 +406,11 @@ export function createApiRouter() {
     }
     return res.project;
   });
-  r.delete('/projects/:id', ({ ctx, params }) => { ctx.store.deleteProject(params.id); return { ok: true }; });
+  r.delete('/projects/:id', ({ ctx, params }) => {
+    if (!ctx.store.getProject(params.id)) throw new ApiError(404, 'Project not found');
+    ctx.store.deleteProject(params.id);
+    return { ok: true };
+  });
 
   // ---------- endpoints ----------
   r.get('/endpoints', ({ ctx, query }) => {
@@ -293,42 +426,30 @@ export function createApiRouter() {
     const protocol = body.protocol == null ? 'http' : String(body.protocol).toLowerCase();
     if (protocol !== 'http') return createRealtimeEndpoint(ctx, body, workspaceId);
 
+    assertRules(body.rules);
+    assertUnmasked(body);
     if (body.type === 'mock') {
+      const first = scenarioInput({ name: 'Default', status: body.status || 200, delay: body.delay || 0, contentType: body.contentType || 'application/json', headers: body.headers, body: body.body === undefined ? '{}' : body.body });
+      const scenarios = body.scenarios && body.scenarios.length ? body.scenarios.map(scenarioInput) : [first];
+      if (!scenarios.some((sc) => sc.active)) scenarios[0].active = true;
       const errors = validateMock(
-        { name: body.name, path: body.path, status: body.status, body: body.body, slug: body.slug ? slugify(body.slug) : '' },
+        { name: body.name, path: body.path, slug: body.slug ? slugify(body.slug) : '' },
         store.allSlugs(),
       );
       if (!isEmpty(errors)) throw new ApiError(400, 'Validation failed', errors);
       const slug = uniqueSlug(store, body.slug ? slugify(body.slug) : slugify(body.name) || newId('mock'));
-      const auth = defaultAuth();
-      if (body.auth && body.auth !== 'none') {
-        auth.enabled = true;
-        auth.method = body.auth;
-        // Unlike a webhook's HMAC secret (issued by the third-party provider
-        // only after the endpoint is registered), a mock's credentials are
-        // invented by whoever is building the mock — so they're known up
-        // front and the create form can capture them immediately instead of
-        // leaving the endpoint enabled-but-unusable until a trip to Settings.
-        if (body.auth === 'bearer' || body.auth === 'apikey') auth.token = body.authToken ? String(body.authToken) : '';
-        if (body.auth === 'apikey') {
-          if (body.authApiKeyName) auth.apiKeyName = String(body.authApiKeyName);
-          if (body.authApiKeyLoc === 'query' || body.authApiKeyLoc === 'header') auth.apiKeyLoc = body.authApiKeyLoc;
-        }
-        if (body.auth === 'basic') {
-          auth.user = body.authUser ? String(body.authUser) : '';
-          auth.pass = body.authPass ? String(body.authPass) : '';
-        }
-      }
+      const auth = initialAuth(body);
       const projectId = resolveProject(store, workspaceId, body);
-      const id = store.createEndpoint({
+      const id = store.tx(() => {
+        const created = store.createEndpoint({
         workspaceId, projectId, type: 'mock', name: String(body.name).trim(), slug,
         method: body.method || 'POST', path: body.path, pathMode: body.pathMode || 'exact',
-        allowedMethods: body.allowedMethods || null, mode: 'single',
-        config: { auth, hmac: defaultHmac(), rate: defaultRate(), rules: [], ruleMatch: 'all' },
-      });
-      store.addScenario(id, {
-        name: 'Default', status: Number(body.status) || 200, delay: Number(body.delay) || 0,
-        contentType: body.contentType || 'application/json', body: body.body != null ? String(body.body) : '{}', active: true,
+        allowedMethods: body.allowedMethods || null, mode: body.mode || 'single',
+        config: { auth, hmac: { ...defaultHmac(), ...body.hmac }, rate: { ...defaultRate(), ...body.rate }, rules: [], ruleMatch: 'all' },
+        });
+        for (const scenario of scenarios) store.addScenario(created, scenario);
+        applyCreateOptions(store, created, body);
+        return created;
       });
       return presentEndpoint(ctx, store.getEndpoint(id));
     }
@@ -336,12 +457,11 @@ export function createApiRouter() {
     // inspector (webhook)
     const errors = validateInspector({ name: body.name, slug: body.slug ? slugify(body.slug) : body.slug }, store.allSlugs());
     if (!isEmpty(errors)) throw new ApiError(400, 'Validation failed', errors);
-    const hmac = defaultHmac();
+    const auth = initialAuth(body);
+    const forwardTarget = forwardTargetOrThrow(ctx, body.forwardTarget);
+    let hmac = { ...defaultHmac(), ...body.hmac };
     if (body.validate) {
-      hmac.enabled = true;
-      hmac.provider = body.provider || 'custom';
-      const p = presetFor(hmac.provider);
-      hmac.algo = p.algo; hmac.header = p.header; hmac.encoding = p.encoding;
+      hmac = { ...presetHmac(body.provider || 'custom', hmac), enabled: true };
       // Optional: a real provider's signing secret usually only exists after
       // you register this URL with them, so this is never required here —
       // but if the user already has it (e.g. pasted from a provider
@@ -352,9 +472,10 @@ export function createApiRouter() {
     const projectId = resolveProject(store, workspaceId, body);
     const id = store.createEndpoint({
       workspaceId, projectId, type: 'inspector', name: String(body.name).trim(), slug: slugify(body.slug),
-      forwardTarget: body.forwardTarget || null,
-      config: { auth: defaultAuth(), hmac, rate: defaultRate(), rules: [], ruleMatch: 'all' },
+      forwardTarget,
+      config: { auth, hmac, rate: { ...defaultRate(), ...body.rate }, rules: body.rules || [], ruleMatch: body.ruleMatch || 'all' },
     });
+    applyCreateOptions(store, id, body);
     return presentEndpoint(ctx, store.getEndpoint(id));
   });
 
@@ -364,11 +485,27 @@ export function createApiRouter() {
     return presentEndpoint(ctx, ep);
   });
 
+  r.get('/endpoints/:id/secrets', ({ ctx, params }) => {
+    const ep = ctx.store.getEndpoint(params.id);
+    if (!ep) throw new ApiError(404, 'Endpoint not found');
+    const { token, pass } = ep.config.auth;
+    const { secret, previousSecret = '' } = ep.config.hmac;
+    return { auth: { token, pass }, hmac: { secret, previousSecret } };
+  });
+
   r.patch('/endpoints/:id', ({ ctx, params, body }) => {
     const store = ctx.store;
     const cur = store.getEndpoint(params.id);
     if (!cur) throw new ApiError(404, 'Endpoint not found');
     const patch = { ...body };
+    assertUnmasked(patch);
+    assertRecord(ctx, cur.type, body.record);
+    assertSchema(body.validation);
+    assertRules(body.rules);
+    if (body.type) throw new ApiError(400, 'The type cannot be changed', { type: 'Create a new endpoint instead' });
+    // Choosing a provider means its algorithm and header, unless given too.
+    if (body.hmac && body.hmac.provider && body.hmac.provider !== cur.config.hmac.provider) patch.hmac = { ...presetHmac(body.hmac.provider, {}), ...body.hmac };
+    if ('forwardTarget' in body) patch.forwardTarget = forwardTargetOrThrow(ctx, body.forwardTarget);
     const nextProtocol = body.protocol == null ? cur.protocol : String(body.protocol).toLowerCase();
     if (nextProtocol !== 'http' && !REALTIME_PROTOCOLS.has(nextProtocol)) throw new ApiError(400, 'Unsupported protocol', { protocol: 'Unsupported protocol' });
     if (body.protocol != null) patch.protocol = nextProtocol;
@@ -380,12 +517,20 @@ export function createApiRouter() {
       if (store.slugExists(slug, params.id)) throw new ApiError(400, 'Slug in use', { slug: 'That slug is already in use' });
       patch.slug = slug;
     }
-    if (body.projectName && !body.projectId) patch.projectId = resolveProject(store, cur.workspace_id, body);
-    if (nextProtocol !== cur.protocol && ctx.realtime && ctx.realtime.disconnectEndpoint) ctx.realtime.disconnectEndpoint(params.id, 'protocol_changed');
-    store.updateEndpoint(params.id, patch);
-    if (nextProtocol === 'graphql' && (body.sdl != null || cur.protocol !== 'graphql')) {
-      const sdl = graphqlSchemaOrThrow(body.sdl == null ? DEFAULT_GRAPHQL_SDL : body.sdl);
-      store.setGraphqlSchema(params.id, sdl);
+    if (body.projectName || body.projectId) patch.projectId = resolveProject(store, cur.workspace_id, body);
+    if (nextProtocol !== cur.protocol && !['http', 'graphql'].includes(nextProtocol) && cur.config.hmac.enabled && !(body.hmac && body.hmac.enabled === false)) {
+      throw new ApiError(409, 'This protocol cannot verify signatures. Turn signature verification off first.', { protocol: 'Signature verification is on' });
+    }
+    const sdl = nextProtocol === 'graphql' && (body.sdl != null || cur.protocol !== 'graphql') ? graphqlSchemaOrThrow(body.sdl == null ? DEFAULT_GRAPHQL_SDL : body.sdl) : null;
+    store.tx(() => {
+      store.updateEndpoint(params.id, patch);
+      if (sdl != null) store.setGraphqlSchema(params.id, sdl);
+    });
+    // Open connections were accepted under the old rules.
+    if (ctx.realtime && cur.protocol !== 'http') {
+      if (nextProtocol !== cur.protocol) ctx.realtime.disconnectEndpoint(params.id, 'protocol_changed');
+      else if (body.auth || body.slug || body.realtime && (body.realtime.allowedOrigins || body.realtime.authSource)) ctx.realtime.disconnectEndpoint(params.id, 'config_changed');
+      else ctx.realtime.refreshEndpoint(params.id);
     }
     return presentEndpoint(ctx, store.getEndpoint(params.id));
   });
@@ -415,10 +560,12 @@ export function createApiRouter() {
       : ctx.store.closeRealtimeSession(params.id, { code: 1001, reason: 'admin_disconnect' });
     return session;
   });
-  r.delete('/endpoints/:id/realtime-sessions', ({ ctx, params }) => {
+  r.delete('/endpoints/:id/realtime-sessions', ({ ctx, params, query }) => {
+    // Clearing the history leaves clients alone unless asked to disconnect them.
+    const open = query.disconnect === '1';
     assertRealtimeEndpoint(ctx.store.getEndpoint(params.id));
-    if (ctx.realtime && ctx.realtime.disconnectEndpoint) ctx.realtime.disconnectEndpoint(params.id, 'history_cleared');
-    ctx.store.clearRealtimeSessions(params.id);
+    if (open && ctx.realtime && ctx.realtime.disconnectEndpoint) ctx.realtime.disconnectEndpoint(params.id, 'history_cleared');
+    ctx.store.clearRealtimeSessions(params.id, { open });
     return { ok: true };
   });
   r.post('/endpoints/:id/realtime-test', async ({ ctx, params, body }) => {
@@ -521,18 +668,132 @@ export function createApiRouter() {
     return fixture;
   });
 
+  // ---------- routes of a mock server ----------
+  const mockOf = (ctx, id) => {
+    const ep = ctx.store.getEndpoint(id);
+    if (!ep || ep.type !== 'mock' || ep.protocol !== 'http') throw new ApiError(400, 'Not an HTTP mock');
+    return ep;
+  };
+  const routeView = (ctx, id) => { const { endpointId } = ownerOf(ctx.store, 'route', id); return endpointId ? presentEndpoint(ctx, ctx.store.getEndpoint(endpointId)).routes.find((route) => route.id === id) : null; };
+  r.post('/endpoints/:id/routes', ({ ctx, params, body }) => {
+    const ep = mockOf(ctx, params.id);
+    if (!body.methods.length) throw new ApiError(400, 'Choose at least one method', { methods: 'Required' });
+    assertSchema(body.validation);
+    if (ep.routes.length >= 500) throw new ApiError(400, 'A mock server can have at most 500 routes');
+    assertRoute(ctx, ep, body);
+    const scenarios = (body.scenarios || [{ name: 'Default', status: 200, body: '{}' }]).map(scenarioInput);
+    if (scenarios.length && !scenarios.some((s) => s.active)) scenarios[0].active = true;
+    const id = ctx.store.tx(() => {
+      const route = ctx.store.addRoute(params.id, body);
+      for (const scenario of scenarios) ctx.store.addScenario(params.id, { ...scenario, routeId: route.id });
+      return route.id;
+    });
+    return routeView(ctx, id);
+  });
+  r.patch('/routes/:id', ({ ctx, params, body }) => {
+    const route = ctx.store.getRoute(params.id);
+    if (!route) throw new ApiError(404, 'Route not found');
+    assertSchema(body.validation);
+    assertRoute(ctx, ctx.store.getEndpoint(route.endpointId), { ...route, ...body }, route.id);
+    ctx.store.updateRoute(params.id, body);
+    return routeView(ctx, params.id);
+  });
+  r.delete('/routes/:id', ({ ctx, params }) => {
+    if (!ctx.store.deleteRoute(params.id)) throw new ApiError(404, 'Route not found');
+    return { ok: true };
+  });
+  r.get('/endpoints/:id/state', ({ ctx, params }) => { mockOf(ctx, params.id); return { values: ctx.store.getState(params.id) }; });
+  r.put('/endpoints/:id/state', ({ ctx, params, body }) => {
+    mockOf(ctx, params.id);
+    ctx.store.tx(() => {
+      for (const key of Object.keys(ctx.store.getState(params.id))) ctx.store.setState(params.id, key, undefined);
+      for (const [key, value] of Object.entries(body.values)) ctx.store.setState(params.id, key, value);
+    });
+    return { values: ctx.store.getState(params.id) };
+  });
+  r.post('/endpoints/:id/reset', ({ ctx, params, body }) => {
+    if (!ctx.store.getRawEndpoint(params.id)) throw new ApiError(404, 'Endpoint not found');
+    ctx.store.resetMock(params.id);
+    if (body.history) ctx.store.clearRequests(params.id);
+    return { ok: true };
+  });
+
+  // ---------- import, configuration files and events ----------
+  const readable = (work) => { try { return work(); } catch (error) { if (error instanceof ImportError) throw new ApiError(400, error.message, { text: error.message }); throw error; } };
+  const workspaceOf = (ctx, id) => { const chosen = id || ctx.store.getActiveWorkspace(); if (!ctx.store.getWorkspace(chosen)) throw new ApiError(400, 'Unknown workspace', { workspaceId: 'Not found' }); return chosen; };
+  const within = (rc) => (method, path, options) => callRoute(rc.ctx, method, path, { ...options, actor: rc.actor });
+  r.post('/import/preview', ({ body }) => readable(() => planImport(body.text, body)));
+  r.post('/import', async (rc) => {
+    const { ctx, body } = rc;
+    const plan = readable(() => planImport(body.text, body));
+    const wanted = body.routes && new Set(body.routes);
+    const routes = plan.routes.filter((route) => !wanted || route.methods.some((m) => wanted.has(`${m} ${route.path}`)));
+    if (!routes.length) throw new ApiError(400, 'No route was selected', { routes: 'Nothing matches' });
+    const [first, ...rest] = routes;
+    const call = within(rc);
+    const created = await call('POST', '/endpoints', { body: { type: 'mock', name: plan.name, slug: body.slug || uniqueSlug(ctx.store, plan.slug), workspaceId: workspaceOf(ctx, body.workspaceId), ...(body.projectName ? { projectName: body.projectName } : {}), method: first.methods[0], path: first.path, scenarios: first.scenarios } });
+    const skipped = [];
+    for (const route of rest) {
+      try { await call('POST', `/endpoints/${created.id}/routes`, { body: route }); }
+      catch (error) { if (!(error instanceof ApiError)) throw error; skipped.push({ route: `${route.methods[0]} ${route.path}`, reason: error.message }); }
+    }
+    return { ...presentEndpoint(ctx, ctx.store.getEndpoint(created.id)), imported: routes.length - skipped.length, skipped, warnings: plan.warnings };
+  });
+  r.get('/config', ({ ctx, query, res }) => {
+    const doc = exportConfig(ctx.store, workspaceOf(ctx, query.workspace), query.endpoint);
+    if (query.format === 'json') return doc;
+    res.writeHead(200, { 'Content-Type': 'application/yaml; charset=utf-8', 'Content-Disposition': 'attachment; filename="sidedoor.yaml"' });
+    res.end(toYaml(doc));
+  });
+  r.post('/config/diff', ({ ctx, body }) => readable(() => diffConfig(ctx.store, workspaceOf(ctx, body.workspaceId), readConfig(body.text), { prune: body.prune, env: { ...process.env, ...body.variables } })));
+  r.post('/config/apply', async (rc) => {
+    const { ctx, body } = rc;
+    const doc = readable(() => readConfig(body.text));
+    return applyConfig(within(rc), ctx.store, doc, { workspaceId: workspaceOf(ctx, body.workspaceId), prune: body.prune, env: { ...process.env, ...body.variables } });
+  });
+  r.get('/events/catalog', () => EVENT_CATALOG.map(({ events, ...provider }) => ({ ...provider, events: events.map(({ body, ...event }) => ({ ...event, body: eventText(body) })) })));
+  r.get('/packs', () => PACKS.map(({ file, ...pack }) => pack));
+  r.post('/packs/:id', async (rc) => {
+    const { ctx, params, body } = rc;
+    const pack = packText(params.id);
+    if (!pack) throw new ApiError(404, 'Pack not found');
+    const doc = readConfig(pack);
+    const taken = doc.endpoints.filter((ep) => ctx.store.getEndpointBySlug(ep.slug)).map((ep) => ep.slug);
+    if (taken.length) throw new ApiError(409, `Already in use: ${taken.join(', ')}. Delete or rename it first.`);
+    const done = await applyConfig(within(rc), ctx.store, doc, { workspaceId: workspaceOf(ctx, body.workspaceId), env: { SIDEDOOR_INGEST: `http://localhost:${ctx.ingestPort}` } });
+    if (done.problems.length) throw new Error(`Pack ${params.id}: ${JSON.stringify(done.problems)}`);
+    return { created: doc.endpoints.map((ep) => presentEndpoint(ctx, ctx.store.getEndpointBySlug(ep.slug))).map(({ id, name, slug, urls }) => ({ id, name, slug, urls })) };
+  });
+  r.get('/search', ({ ctx, query }) => {
+    if (!query.q || query.q.trim().length < 2) throw new ApiError(400, 'Type at least two characters', { q: 'Too short' });
+    return ctx.store.searchAll({ headers: query.headers !== '0', q: query.q.slice(0, 200), workspaceId: query.workspace, limit: Math.min(100, Math.max(1, Number(query.limit) || 30)) });
+  });
+  r.get('/saved-filters', ({ ctx }) => ctx.store.getSavedFilters());
+  r.put('/saved-filters', ({ ctx, body }) => ctx.store.setSavedFilters(body.filters));
+  r.post('/events/simulate', ({ ctx, body }) => simulateDeliveries(ctx, body));
+  r.post('/events/send', ({ ctx, body }) => sendProviderEvent(ctx, body));
+
   // ---------- scenarios ----------
   r.post('/endpoints/:id/scenarios', ({ ctx, params, body }) => {
     const ep = ctx.store.getRawEndpoint(params.id);
     if (!ep || ep.type !== 'mock') throw new ApiError(400, 'Not a mock endpoint');
-    return ctx.store.addScenario(params.id, body);
+    assertRouteOf(ctx, params.id, body.routeId);
+    return ctx.store.addScenario(params.id, scenarioInput(body));
   });
   r.patch('/scenarios/:id', ({ ctx, params, body }) => {
-    const sc = ctx.store.updateScenario(params.id, body);
+    const sc = ctx.store.updateScenario(params.id, scenarioInput({ ...body, contentType: body.contentType || (ctx.store.getScenario(params.id) || {}).contentType }));
     if (!sc) throw new ApiError(404, 'Scenario not found');
     return sc;
   });
-  r.delete('/scenarios/:id', ({ ctx, params }) => { ctx.store.deleteScenario(params.id); return { ok: true }; });
+  r.delete('/scenarios/:id', ({ ctx, params }) => {
+    const scenario = ctx.store.getScenario(params.id);
+    if (!scenario) throw new ApiError(404, 'Scenario not found');
+    ctx.store.deleteScenario(params.id);
+    // A mock with scenarios always has one that answers.
+    const next = ctx.store.listScenarios(scenario.endpointId).find((other) => other.routeId === scenario.routeId);
+    if (scenario.active && next) ctx.store.activateScenario(scenario.endpointId, next.id);
+    return { ok: true };
+  });
   r.post('/scenarios/:id/activate', ({ ctx, params }) => {
     const sc = ctx.store.getScenario(params.id);
     if (!sc) throw new ApiError(404, 'Scenario not found');
@@ -543,7 +804,7 @@ export function createApiRouter() {
   // ---------- scenario async events ----------
   r.get('/scenarios/:id/events', ({ ctx, params }) => {
     if (!ctx.store.getScenario(params.id)) throw new ApiError(404, 'Scenario not found');
-    return ctx.store.listScenarioEvents(params.id);
+    return ctx.store.listScenarioEvents(params.id).map(maskAsyncEvent);
   });
   r.post('/scenarios/:id/events', ({ ctx, params, body }) => {
     const scenario = ctx.store.getScenario(params.id);
@@ -551,15 +812,16 @@ export function createApiRouter() {
     if (ctx.store.listScenarioEvents(params.id).length >= EVENT_LIMITS.maxEventsPerScenario) {
       throw new ApiError(400, `A scenario can have at most ${EVENT_LIMITS.maxEventsPerScenario} async events`);
     }
-    const event = ctx.store.addScenarioEvent(params.id, normalizedEventOrThrow(body));
-    return event;
+    assertUnmasked(body.request);
+    return maskAsyncEvent(ctx.store.addScenarioEvent(params.id, normalizedEventOrThrow(body)));
   });
   r.patch('/scenario-events/:id', ({ ctx, params, body }) => {
     const current = ctx.store.getScenarioEvent(params.id);
     if (!current) throw new ApiError(404, 'Async event not found');
+    assertUnmasked(body.request);
     const event = ctx.store.updateScenarioEvent(params.id, normalizedEventOrThrow(body, current));
     if (ctx.dispatcher) ctx.dispatcher.wake();
-    return event;
+    return maskAsyncEvent(event);
   });
   r.delete('/scenario-events/:id', ({ ctx, params }) => {
     if (!ctx.store.getScenarioEvent(params.id)) throw new ApiError(404, 'Async event not found');
@@ -571,7 +833,7 @@ export function createApiRouter() {
     if (body.direction !== 'up' && body.direction !== 'down') throw new ApiError(400, 'direction must be "up" or "down"');
     const event = ctx.store.moveScenarioEvent(params.id, body.direction);
     if (!event) throw new ApiError(404, 'Async event not found');
-    return event;
+    return maskAsyncEvent(event);
   });
   r.post('/scenarios/:id/event-runs/test', ({ ctx, params, body }) => {
     const scenario = ctx.store.getScenario(params.id);
@@ -611,14 +873,22 @@ export function createApiRouter() {
   r.post('/endpoints/:id/match-rules', ({ ctx, params, body }) => {
     const ep = ctx.store.getRawEndpoint(params.id);
     if (!ep || ep.type !== 'mock') throw new ApiError(400, 'Not a mock endpoint');
+    assertMatchRule(ctx, params.id, body);
     return ctx.store.addMatchRule(params.id, body);
   });
   r.patch('/match-rules/:id', ({ ctx, params, body }) => {
+    const owner = ownerOf(ctx.store, 'match-rule', params.id).endpointId;
+    if (!owner) throw new ApiError(404, 'Rule not found');
+    assertMatchRule(ctx, owner, { ...ctx.store.listMatchRules(owner).find((item) => item.id === params.id), ...body });
     const rule = ctx.store.updateMatchRule(params.id, body);
     if (!rule) throw new ApiError(404, 'Rule not found');
     return rule;
   });
-  r.delete('/match-rules/:id', ({ ctx, params }) => { ctx.store.deleteMatchRule(params.id); return { ok: true }; });
+  r.delete('/match-rules/:id', ({ ctx, params }) => {
+    if (!ownerOf(ctx.store, 'match-rule', params.id).endpointId) throw new ApiError(404, 'Rule not found');
+    ctx.store.deleteMatchRule(params.id);
+    return { ok: true };
+  });
   r.post('/match-rules/:id/move', ({ ctx, params, body }) => {
     if (body.direction !== 'up' && body.direction !== 'down') throw new ApiError(400, 'direction must be "up" or "down"');
     const rule = ctx.store.moveMatchRule(params.id, body.direction);
@@ -633,10 +903,35 @@ export function createApiRouter() {
     return ctx.store.listRequests({
       endpointId: params.id, search: query.search, method: query.method,
       after: query.after != null ? Number(query.after) : undefined,
-      limit: query.limit != null ? Number(query.limit) : 500,
-    });
+      limit: Math.min(Math.max(1, Number(query.limit) || 500), 1000),
+    }).map(({ rawHeaders, ...request }) => request);
   });
-  r.delete('/endpoints/:id/requests', ({ ctx, params }) => { ctx.store.clearRequests(params.id); return { ok: true }; });
+  r.get('/endpoints/:id/requests/page', ({ ctx, params, query }) => {
+    if (!ctx.store.getRawEndpoint(params.id)) throw new ApiError(404, 'Endpoint not found');
+    return ctx.store.pageRequests({ ...query, endpointId: params.id });
+  });
+  r.post('/endpoints/:id/requests/delete', ({ ctx, params, body }) => {
+    if (!ctx.store.getRawEndpoint(params.id)) throw new ApiError(404, 'Endpoint not found');
+    return { deleted: ctx.store.tx(() => body.ids.filter((id) => ownerOf(ctx.store, 'request', id).endpointId === params.id && ctx.store.deleteRequest(id)).length) };
+  });
+  r.delete('/endpoints/:id/requests', ({ ctx, params }) => {
+    if (!ctx.store.getRawEndpoint(params.id)) throw new ApiError(404, 'Endpoint not found');
+    ctx.store.clearRequests(params.id);
+    return { ok: true };
+  });
+
+  r.post('/endpoints/:id/requests/verify', ({ ctx, params, body }) => {
+    if (!ctx.store.getRawEndpoint(params.id)) throw new ApiError(404, 'Endpoint not found');
+    const { criteria, afterSeq, ...count } = body;
+    return verifyRequests(history(ctx.store, params.id, afterSeq || 0), criteria, count);
+  });
+  r.post('/endpoints/:id/requests/wait', async ({ ctx, params, body, res }) => {
+    if (!ctx.store.getRawEndpoint(params.id)) throw new ApiError(404, 'Endpoint not found');
+    const gone = new AbortController();
+    if (res) res.on('close', () => gone.abort());
+    const request = await waitForRequest(ctx, { endpointId: params.id, criteria: body.criteria, afterSeq: body.afterSeq, timeoutMs: body.timeoutMs ?? 30_000, signal: gone.signal });
+    return { matched: !!request, request };
+  });
 
   // NOTE: static '/requests/diff' and '/requests/overview' must be
   // registered before '/requests/:id' (router matches in registration
@@ -646,7 +941,7 @@ export function createApiRouter() {
     const b = ctx.store.getRequest(query.b);
     if (!a || !b) throw new ApiError(400, 'Two valid request ids (a, b) are required');
     const rows = diffLines(pretty(a.body || ''), pretty(b.body || ''));
-    return { rows, summary: diffSummary(rows), a, b };
+    return { rows, coarse: !!rows.coarse, summary: diffSummary(rows), a, b };
   });
   r.get('/requests/overview', ({ ctx, query }) => {
     const workspaceId = query.workspace || ctx.store.getActiveWorkspace();
@@ -659,60 +954,96 @@ export function createApiRouter() {
     if (!req) throw new ApiError(404, 'Request not found');
     return req;
   });
-  r.delete('/requests/:id', ({ ctx, params }) => { ctx.store.deleteRequest(params.id); return { ok: true }; });
+  r.delete('/requests/:id', ({ ctx, params }) => {
+    if (!ctx.store.deleteRequest(params.id)) throw new ApiError(404, 'Request not found');
+    return { ok: true };
+  });
+  r.patch('/requests/:id', ({ ctx, params, body }) => {
+    if (!ctx.store.getRequest(params.id)) throw new ApiError(404, 'Request not found');
+    if (body.annotation !== undefined) ctx.store.setAnnotation(params.id, body.annotation.trim());
+    if (body.pinned !== undefined) ctx.store.setPinned(params.id, body.pinned);
+    return ctx.store.getRequest(params.id);
+  });
+  r.get('/requests/:id/body', ({ ctx, params, res }) => {
+    const bytes = ctx.store.requestBytes(params.id);
+    if (!bytes) throw new ApiError(404, 'Request not found');
+    // Never rendered by the browser: the content comes from strangers.
+    res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': bytes.length, 'Content-Disposition': 'attachment; filename="body.bin"' });
+    res.end(bytes);
+  });
+  r.get('/requests/:id/replays', ({ ctx, params }) => {
+    if (!ctx.store.getRequest(params.id)) throw new ApiError(404, 'Request not found');
+    return ctx.store.listReplays(params.id);
+  });
 
   r.post('/requests/:id/replay', async ({ ctx, params, body }) => {
     const req = ctx.store.getRequest(params.id);
     if (!req) throw new ApiError(404, 'Request not found');
-    const ep = ctx.store.getRawEndpoint(req.endpointId);
-    const target = (body && body.target && String(body.target).trim())
-      || (ep && ep.forward_target)
-      || `${localBase(ctx.config)}/${ep ? ep.slug : ''}`;
-    const headers = {};
-    const skip = new Set(['host', 'content-length', 'connection', 'transfer-encoding', 'accept-encoding']);
-    for (const [k, v] of Object.entries(req.headers || {})) if (!skip.has(k.toLowerCase())) headers[k] = v;
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 10000);
-    const started = Date.now();
-    try {
-      const hasBody = req.method !== 'GET' && req.method !== 'HEAD' && req.body != null;
-      const resp = await fetch(target, { method: req.method, headers, body: hasBody ? req.body : undefined, signal: controller.signal });
-      const text = await resp.text();
-      const respHeaders = {};
-      resp.headers.forEach((v, k) => { respHeaders[k] = v; });
-      return { ok: true, target, status: resp.status, statusText: resp.statusText, durationMs: Date.now() - started, headers: respHeaders, body: text.slice(0, 40000) };
-    } catch (e) {
-      return { ok: false, target, error: String(e && e.message || e), durationMs: Date.now() - started };
-    } finally {
-      clearTimeout(timer);
+    const ep = ctx.store.getEndpoint(req.endpointId);
+    const own = `${ingestBase(ctx)}/${ep.slug}`;
+    const custom = body.target && body.target.trim();
+    const target = custom || ep.forward_target || own;
+    const problem = targetProblem(target, { adminPort: ctx.adminPort });
+    if (problem) throw new ApiError(400, problem, { target: problem });
+    const method = body.method || req.method;
+    const bytes = body.body != null ? Buffer.from(body.body) : ctx.store.requestBytes(req.id);
+    const extraHeaders = { ...body.headers };
+    if (body.body != null) extraHeaders['Content-Encoding'] ??= null;
+    if (body.resign && ep.config.hmac.enabled && ep.config.hmac.secret) {
+      Object.assign(extraHeaders, buildOutboundHmacHeaders(ep.config.hmac, { body: bytes, url: target + req.rawQuery, query: multiMap(new URLSearchParams(req.rawQuery)) }));
     }
+    const origin = (url) => new URL(url).origin;
+    const known = [own, ep.forward_target].filter(Boolean).map(origin).includes(origin(target));
+    // Header values masked when they were stored cannot be sent again.
+    const rawHeaders = (req.rawHeaders || Object.entries(req.headers).map(([k, v]) => [k, String(v)])).filter(([, v]) => !String(v).includes('•'));
+    const sent = await sendRequest({
+      target, method, rawHeaders, extraHeaders, body: bytes, adminPort: ctx.adminPort,
+      subpath: custom && custom !== own ? '' : req.path.slice(ep.slug.length + 1), rawQuery: req.rawQuery,
+      dropCredentials: !known && !body.includeCredentials, maxResponseBytes: ctx.config.maxBodyBytes,
+    });
+    const text = sent.text == null ? null : sent.text.slice(0, 40_000);
+    const replay = ctx.store.addReplay({ requestId: req.id, target: sent.target, method, status: sent.ok ? sent.status : null, error: sent.error || null, responseHeaders: sent.headers, responseBody: text, durationMs: sent.durationMs });
+    return { id: replay.id, ok: sent.ok, target: sent.target, method, status: sent.status, statusText: sent.statusText, durationMs: sent.durationMs, headers: sent.headers, body: text, error: sent.error, credentialsRemoved: !known && !body.includeCredentials };
   });
 
-  r.get('/requests/:id/export', ({ ctx, params, res }) => {
+  const exported = (request, query) => (query.includeSecrets === '1' ? request
+    : { ...request, headers: redactHeaders(request.headers), rawHeaders: undefined, responseHeaders: redactHeaders(request.responseHeaders) });
+  r.get('/requests/:id/export', ({ ctx, params, query, res }) => {
     const req = ctx.store.getRequest(params.id);
     if (!req) throw new ApiError(404, 'Request not found');
-    download(res, `request-${req.seq}.json`, JSON.stringify(req, null, 2));
+    download(res, `request-${req.seq}.json`, JSON.stringify(exported(req, query), null, 2));
   });
-  r.get('/endpoints/:id/requests/export', ({ ctx, params, res }) => {
+  r.get('/endpoints/:id/requests/export', async ({ ctx, params, query, res }) => {
     const ep = ctx.store.getRawEndpoint(params.id);
     if (!ep) throw new ApiError(404, 'Endpoint not found');
-    const all = ctx.store.listRequests({ endpointId: params.id, limit: 100000 });
-    download(res, `${ep.slug}-requests.json`, JSON.stringify({ endpoint: ep.slug, exportedAt: Date.now(), count: all.length, requests: all }, null, 2));
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Content-Disposition': `attachment; filename="${ep.slug}-requests.json"` });
+    res.write(`{"endpoint":${JSON.stringify(ep.slug)},"exportedAt":${Date.now()},"requests":[`);
+    // Written in small batches: a history can be far larger than memory.
+    let after = 0, count = 0;
+    while (!res.destroyed) {
+      const batch = ctx.store.listRequests({ endpointId: params.id, after, limit: 20 });
+      if (!batch.length) break;
+      const chunk = batch.map((item) => (count++ ? ',' : '') + JSON.stringify(exported(item, query))).join('');
+      after = batch.at(-1).seq;
+      if (!res.write(chunk)) await new Promise((resolve) => { res.once('drain', resolve); res.once('close', resolve); });
+    }
+    res.end(`],"count":${count}}`);
   });
 
   // ---------- activity ----------
   r.get('/activity', ({ ctx, query }) => {
     const workspaceId = query.workspace || ctx.store.getActiveWorkspace();
-    return ctx.store.recentActivity(workspaceId, query.limit ? Number(query.limit) : 12);
+    return ctx.store.recentActivity(workspaceId, Math.min(Math.max(1, Number(query.limit) || 12), 100));
   });
 
   // ---------- funnel ----------
   r.get('/funnel', async ({ ctx }) => funnelPayload(ctx, await ctx.tailscale.summary()));
   r.post('/funnel/refresh', async ({ ctx }) => funnelPayload(ctx, await ctx.tailscale.refresh()));
-  r.post('/funnel/enable', async ({ ctx }) => funnelPayload(ctx, await ctx.tailscale.enable()));
+  r.post('/funnel/enable', async ({ ctx, body }) => funnelPayload(ctx, await ctx.tailscale.enable(body.provider)));
   r.post('/funnel/disable', async ({ ctx }) => funnelPayload(ctx, await ctx.tailscale.disable()));
   r.get('/funnel/history', ({ ctx }) => ctx.store.listFunnelHistory(20));
 
+  addAgentRoutes(r);
   return r;
 }
 
@@ -724,5 +1055,5 @@ function funnelPayload(ctx, state) {
     signed: !!e.config.hmac.enabled, url: epUrls(ctx, e).public || epUrls(ctx, e).local,
     requestCount: e.request_count,
   }));
-  return { state: state || store.getFunnel(), history: store.listFunnelHistory(20), exposed, baseUrls: baseUrls(ctx) };
+  return { setup: ctx.tailscale.setup || null, providers: ['tailscale', ...Object.keys(TUNNELS)], state: state || store.getFunnel(), history: store.listFunnelHistory(20), exposed, baseUrls: baseUrls(ctx) };
 }

@@ -2,6 +2,10 @@
 // forwarding rules.
 import { getHeader } from './hmac.js';
 import { getPath } from './json.js';
+import { regexTest } from './safeRegex.js';
+
+export const RULE_FIELDS = ['header', 'body', 'query', 'method', 'path', 'params', 'state'];
+export const RULE_OPS = ['equals', '≠', 'ne', 'not_equal', 'contains', 'exists', 'regex', 'not_exists', 'not_regex', '>', '<'];
 
 // Extract a value from the request context for a given field/key.
 // ctx: { method, path, headers, query, bodyObj }
@@ -10,27 +14,43 @@ export function extractField(field, key, ctx) {
     case 'header': return getHeader(ctx.headers, key);
     case 'query': return ctx.query ? ctx.query[key] : undefined;
     case 'body': return getPath(ctx.bodyObj, key);
+    case 'params': return ctx.params ? ctx.params[key] : undefined;
+    case 'state': {
+      const name = ctx.render && key.includes('{{') ? ctx.render(key) : key;
+      return ctx.state && Object.hasOwn(ctx.state, name) ? ctx.state[name] : getPath(ctx.state, name);
+    }
     case 'method': return ctx.method;
     case 'path': return ctx.path;
     default: return undefined;
   }
 }
 
+// Values come from strangers: an object may even break String() and Number().
+const str = (v) => (v && typeof v === 'object' ? JSON.stringify(v) : String(v));
+// Only what is really a number can be compared as one: not a missing or empty value.
+const num = (v) => (typeof v === 'number' || (typeof v === 'string' && v.trim() !== '') ? Number(v) : NaN);
+
 export function compareOp(op, actual, expected) {
+  // A repeated query or form field matches when any of its values does.
+  if (Array.isArray(actual) && !op.endsWith('exists') && actual.every((v) => v == null || typeof v !== 'object')) {
+    const negated = op === '≠' || op === 'ne' || op === 'not_equal' || op === 'not_regex';
+    return negated ? actual.every((v) => compareOp(op, v, expected)) : actual.some((v) => compareOp(op, v, expected));
+  }
   const a = actual;
   const e = expected;
   switch (op) {
-    case 'equals': return String(a) === String(e);
+    case 'equals': return a !== undefined && str(a) === String(e);
     case '≠':
     case 'ne':
-    case 'not_equal': return String(a) !== String(e);
-    case 'contains': return a != null && String(a).includes(String(e));
+    case 'not_equal': return str(a) !== String(e);
+    case 'contains': return a != null && str(a).includes(String(e));
     case 'exists': return a != null && a !== '';
+    case 'not_exists': return a == null || a === '';
+    case 'not_regex': return !regexTest(e, a == null ? '' : str(a));
     case 'regex':
-      try { return new RegExp(String(e)).test(String(a == null ? '' : a)); }
-      catch { return false; }
-    case '>': return Number(a) > Number(e);
-    case '<': return Number(a) < Number(e);
+      return regexTest(e, a == null ? '' : str(a));
+    case '>': return num(a) > Number(e);
+    case '<': return num(a) < Number(e);
     default: return false;
   }
 }
@@ -47,7 +67,11 @@ export function matchRule(rule, ctx) {
 export function resolveScenarioRule(rules, ctx) {
   for (const r of rules || []) {
     if (r.enabled === false) continue;
-    if (r.then && matchRule(r, ctx)) return { scenarioId: r.then, ruleId: r.id };
+    // Further conditions join the first one: all must hold, or any, as chosen.
+    const extra = r.conditions && r.conditions.items || [];
+    const holds = !extra.length ? matchRule(r, ctx)
+      : r.conditions.match === 'any' ? [r, ...extra].some((c) => matchRule(c, ctx)) : [r, ...extra].every((c) => matchRule(c, ctx));
+    if (r.then && holds) return { scenarioId: r.then, ruleId: r.id };
   }
   return null;
 }

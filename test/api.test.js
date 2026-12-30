@@ -88,16 +88,21 @@ test('create mock: credentials captured at creation for every auth method', asyn
   t.after(() => app.close());
 
   const bearer = await api(app, 'POST', '/endpoints', { type: 'mock', name: 'B', path: '/b', status: 200, body: '{}', auth: 'bearer', authToken: 'sk_test_123' });
-  assert.equal(bearer.json.config.auth.token, 'sk_test_123');
+  const secretsOf = async (ep) => (await api(app, 'GET', `/endpoints/${ep.json.id}/secrets`)).json;
+  assert.equal(bearer.json.config.auth.token, '••••••••');
+  assert.equal((await secretsOf(bearer)).auth.token, 'sk_test_123');
+  await api(app, 'PATCH', `/endpoints/${bearer.json.id}`, { auth: { token: '••••••••', header: 'X-Auth' } });
+  assert.equal((await secretsOf(bearer)).auth.token, 'sk_test_123');
+  assert.equal((await api(app, 'PATCH', `/endpoints/${bearer.json.id}`, { auth: { token: '••••••••x' } })).status, 400);
 
   const apikey = await api(app, 'POST', '/endpoints', { type: 'mock', name: 'A', path: '/a', status: 200, body: '{}', auth: 'apikey', authToken: 'key_abc', authApiKeyName: 'X-Custom-Key', authApiKeyLoc: 'query' });
-  assert.equal(apikey.json.config.auth.token, 'key_abc');
+  assert.equal((await secretsOf(apikey)).auth.token, 'key_abc');
   assert.equal(apikey.json.config.auth.apiKeyName, 'X-Custom-Key');
   assert.equal(apikey.json.config.auth.apiKeyLoc, 'query');
 
   const basic = await api(app, 'POST', '/endpoints', { type: 'mock', name: 'C', path: '/c', status: 200, body: '{}', auth: 'basic', authUser: 'svc', authPass: 'p@ss' });
   assert.equal(basic.json.config.auth.user, 'svc');
-  assert.equal(basic.json.config.auth.pass, 'p@ss');
+  assert.equal((await secretsOf(basic)).auth.pass, 'p@ss');
 
   // omitting the credential still creates the mock (fails closed at ingest, not at creation)
   const noToken = await api(app, 'POST', '/endpoints', { type: 'mock', name: 'D', path: '/d', status: 200, body: '{}', auth: 'bearer' });
@@ -109,7 +114,7 @@ test('create webhook: optional hmacSecret captured at creation', async (t) => {
   const app = await bootTestApp();
   t.after(() => app.close());
   const withSecret = await api(app, 'POST', '/endpoints', { type: 'inspector', name: 'GH', slug: 'gh', validate: true, provider: 'github', hmacSecret: '  whsec_abc  ' });
-  assert.equal(withSecret.json.config.hmac.secret, 'whsec_abc'); // trimmed
+  assert.equal((await api(app, 'GET', `/endpoints/${withSecret.json.id}/secrets`)).json.hmac.secret, 'whsec_abc'); // trimmed
   const withoutSecret = await api(app, 'POST', '/endpoints', { type: 'inspector', name: 'GH2', slug: 'gh2', validate: true, provider: 'github' });
   assert.equal(withoutSecret.json.config.hmac.secret, '');
 });
@@ -173,7 +178,7 @@ test('endpoint settings patch persists', async (t) => {
   await api(app, 'PATCH', `/endpoints/${w.id}`, { rate: { enabled: true, limit: '10', window: 'second' }, ruleMatch: 'any', rules: [{ id: 'r1', enabled: true, field: 'method', key: '', op: 'equals', value: 'POST', action: 'drop' }] });
   const got = (await api(app, 'GET', `/endpoints/${w.id}`)).json;
   assert.equal(got.config.rate.enabled, true);
-  assert.equal(got.config.rate.limit, '10');
+  assert.equal(got.config.rate.limit, 10);
   assert.equal(got.config.ruleMatch, 'any');
   assert.equal(got.config.rules.length, 1);
 });

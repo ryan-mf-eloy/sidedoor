@@ -1,13 +1,13 @@
 // GraphQL-over-HTTP endpoint runtime. It reuses the endpoint's normal auth,
 // HMAC and rate policies, while fixtures provide deterministic GraphQL results.
-import { verifyAuth, failStatus } from '../lib/auth.js';
-import { verify as verifyHmac } from '../lib/hmac.js';
-import { clampStatus } from './handler.js';
+import { createRecorder } from './capture.js';
+import { checkAccess } from './policy.js';
 import { safeRealtimeHeaders, safeRealtimePayload, safeRealtimeQuery } from '../lib/realtime.js';
 import {
   analyzeGraphqlOperation,
   executeIntrospection,
   fixtureNotFoundResult,
+  fixtureResult,
   inspectorOnlyResult,
   invalidOperationResult,
   isIntrospectionOperation,
@@ -34,7 +34,7 @@ function parseVariables(raw) {
     if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('variables must be an object');
     return value;
   } catch (error) {
-    throw new Error(error.message === 'variables must be an object' ? error.message : 'variables must be valid JSON');
+    throw new Error(error.message === 'variables must be an object' ? error.message : 'variables must be valid JSON', { cause: error });
   }
 }
 
@@ -61,7 +61,7 @@ function extractRequest(rc) {
 function captureBase(ep, rc) {
   const safeBody = safeRealtimePayload(rc.rawBody || '', ep.config.realtime.maxPayloadCaptureBytes);
   return {
-    endpointId: ep.id, method: rc.method, path: rc.path, ip: rc.ip, size: rc.size, receivedAt: Date.now(),
+    endpointId: ep.id, method: rc.method, path: rc.path, ip: rc.ip, size: rc.size, receivedAt: rc.receivedAt,
     contentType: rc.contentType, headers: safeRealtimeHeaders(rc.headers), query: safeRealtimeQuery(rc.query), body: safeBody.payload,
     eventLabel: 'GraphQL operation',
   };
@@ -71,41 +71,26 @@ function json(result) { return JSON.stringify(result == null ? {} : result); }
 
 export async function handleGraphqlHttp(ctx, ep, rc, respond) {
   const store = ctx.store;
-  const cfg = ep.config;
   const base = captureBase(ep, rc);
   let signature = null;
-  const capture = (extra) => {
-    const row = store.insertRequest({ ...base, ...extra });
-    store.bumpActivity(ep.id, base.receivedAt);
-    ctx.events.broadcast('request', { endpointId: ep.id, request: row });
-    return row;
-  };
+  let note = null; // which fixture answered
+  const record = createRecorder(ctx, ep, base, respond);
   const responseType = contentTypeFor(rc.headers.accept);
   const reply = (status, result, headers = {}) => {
     const output = json(result);
-    respond(status, { 'Content-Type': responseType || 'application/json; charset=utf-8', ...headers }, output);
+    const sent = { 'Content-Type': responseType || 'application/json; charset=utf-8', ...headers };
     const safeOutput = safeRealtimePayload(output, ep.config.realtime.maxPayloadCaptureBytes);
-    capture({ status, responseStatus: status, responseHeaders: safeRealtimeHeaders({ 'Content-Type': responseType || 'application/json; charset=utf-8', ...headers }), responseBody: safeOutput.payload, outcome: 'graphql', signature });
+    record(status, sent, output, { responseHeaders: safeRealtimeHeaders(sent), responseBody: safeOutput.payload, outcome: 'graphql', signature, note });
   };
 
   if (!responseType) return reply(406, errorResult('Accept must allow application/graphql-response+json or application/json', 'NOT_ACCEPTABLE'));
   if (rc.subpath && rc.subpath !== '/') return reply(404, errorResult('GraphQL endpoint path not found', 'NOT_FOUND'));
 
-  const auth = verifyAuth(cfg.auth, { headers: rc.headers, query: rc.query });
-  if (!auth.ok) return reply(failStatus(cfg.auth), errorResult('Unauthorized', 'UNAUTHENTICATED'));
-
-  if (cfg.hmac.enabled) {
-    const checked = verifyHmac(cfg.hmac, { headers: rc.headers, rawBody: rc.rawBody, now: Date.now() });
-    signature = checked.result;
-    if (checked.result === 'invalid' && cfg.hmac.reject) return reply(401, errorResult('Invalid signature', 'INVALID_SIGNATURE'));
-  }
-  if (cfg.rate.enabled) {
-    const rate = ctx.rateLimiter.check(ep.id, cfg.rate, { ip: rc.ip, headers: rc.headers }, Date.now());
-    if (!rate.allowed) {
-      const status = clampStatus(cfg.rate.status, 429);
-      const headers = cfg.rate.retryAfter && rate.retryAfter ? { 'Retry-After': String(rate.retryAfter) } : {};
-      return reply(status, errorResult('Rate limited', 'RATE_LIMITED'), headers);
-    }
+  const access = checkAccess(ctx, ep, rc);
+  signature = access.signature;
+  if (access.refusal) {
+    const [message, code] = { auth: ['Unauthorized', 'UNAUTHENTICATED'], signature: ['Invalid signature', 'INVALID_SIGNATURE'], rate: ['Rate limited', 'RATE_LIMITED'] }[access.refusal.kind];
+    return reply(access.refusal.status, errorResult(message, code), access.refusal.headers);
   }
 
   let request;
@@ -129,5 +114,6 @@ export async function handleGraphqlHttp(ctx, ep, rc, respond) {
   const fixture = selectGraphqlFixture(store.listGraphqlFixtures(ep.id), operation);
   if (!fixture) return reply(200, ep.type === 'inspector' ? inspectorOnlyResult() : fixtureNotFoundResult());
   await sleep(fixture.delayMs);
-  return reply(200, fixture.response);
+  note = `fixture: ${fixture.name}`;
+  return reply(200, await fixtureResult(operation, fixture));
 }

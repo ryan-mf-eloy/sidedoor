@@ -1,0 +1,33 @@
+# An OpenAI-compatible chat API for tests that must not cost money. Ask for a
+# stream with "stream": true, or for an error with the header x-mock-error.
+sidedoor: 1
+endpoints:
+  - slug: llm
+    name: Chat completions
+    type: mock
+    routes:
+      - name: Models
+        methods: [GET]
+        path: /v1/models
+        scenarios: [{ name: Models, body: { object: list, data: [{ id: mock-model, object: model, owned_by: sidedoor }] } }]
+      - name: Chat
+        methods: [POST]
+        path: /v1/chat/completions
+        scenarios:
+          - name: Whole answer
+            active: true
+            body: { id: "chatcmpl-{{uuid}}", object: chat.completion, created: "{{now.unix | number}}", model: '{{request.body.model | default "mock-model"}}', choices: [{ index: 0, message: { role: assistant, content: "This is a mock answer." }, finish_reason: stop }], usage: { prompt_tokens: 12, completion_tokens: 6, total_tokens: 18 } }
+          - name: Stream
+            behavior:
+              stream:
+                - { data: { id: chatcmpl-mock, object: chat.completion.chunk, choices: [{ index: 0, delta: { role: assistant, content: "" }, finish_reason: null }] } }
+                - { delayMs: 60, data: { id: chatcmpl-mock, object: chat.completion.chunk, choices: [{ index: 0, delta: { content: "This is " }, finish_reason: null }] } }
+                - { delayMs: 60, data: { id: chatcmpl-mock, object: chat.completion.chunk, choices: [{ index: 0, delta: { content: "a mock answer." }, finish_reason: null }] } }
+                - { delayMs: 60, data: { id: chatcmpl-mock, object: chat.completion.chunk, choices: [{ index: 0, delta: {}, finish_reason: stop }] } }
+                - { data: "[DONE]" }
+          - { name: Rate limited, status: 429, contentType: application/json, headers: { Content-Type: application/json, Retry-After: "2" }, body: { error: { message: Rate limit reached, type: rate_limit_error, code: rate_limit_exceeded } } }
+          - { name: Overloaded, status: 503, body: { error: { message: The server is overloaded, type: server_error, code: overloaded } } }
+        rules:
+          - { when: header, key: x-mock-error, op: equals, value: rate_limit, then: Rate limited }
+          - { when: header, key: x-mock-error, op: equals, value: overloaded, then: Overloaded }
+          - { when: body, key: stream, op: equals, value: "true", then: Stream }

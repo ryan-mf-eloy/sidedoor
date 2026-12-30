@@ -1,0 +1,16 @@
+# Point a client here to see how it copes.
+sidedoor: 1
+endpoints:
+  - slug: flaky
+    name: Unreliable API
+    type: mock
+    routes:
+      - { methods: [GET, POST], path: /slow, scenarios: [{ name: Slow, delay: 5000, body: { ok: true } }] }
+      - { methods: [GET, POST], path: /jitter, scenarios: [{ name: Between 0 and 3 seconds, behavior: { delayMax: 3000 }, body: { ok: true } }] }
+      - { methods: [GET, POST], path: /hang, scenarios: [{ name: Never answers, behavior: { fault: hang } }] }
+      - { methods: [GET, POST], path: /close, scenarios: [{ name: Closes the connection, behavior: { fault: close } }] }
+      - { methods: [GET, POST], path: /reset, scenarios: [{ name: Resets the connection, behavior: { fault: reset } }] }
+      - { methods: [GET, POST], path: /truncated, scenarios: [{ name: Half an answer, body: { message: this answer is cut off half way }, behavior: { fault: truncate } }] }
+      - { methods: [GET, POST], path: /invalid-json, scenarios: [{ name: Broken JSON, body: { message: this is not complete }, behavior: { fault: invalid-json } }] }
+      - { methods: [GET, POST], path: /rate-limited, mode: sequence, scenarios: [{ name: Too many, status: 429, headers: { Content-Type: application/json, Retry-After: "1" }, body: { error: slow down }, behavior: { times: 2 } }, { name: Fine, body: { ok: true } }] }
+      - { methods: [GET, POST], path: /sometimes, selection: { random: true }, scenarios: [{ name: Fine, body: { ok: true }, behavior: { weight: 7 } }, { name: Error, status: 500, body: { error: internal }, behavior: { weight: 3 } }] }

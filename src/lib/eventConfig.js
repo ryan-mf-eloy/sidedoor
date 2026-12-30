@@ -246,23 +246,44 @@ export function redactEventUrl(value) {
   }
 }
 
-function redactResponseValue(value) {
-  if (Array.isArray(value)) return value.map(redactResponseValue);
-  if (value && typeof value === 'object') {
-    const output = {};
-    for (const [key, child] of Object.entries(value)) output[key] = SENSITIVE_RESPONSE_KEY.test(key) ? '••••••' : redactResponseValue(child);
-    return output;
+const MAX_REDACT_DEPTH = 200;
+const MASK = '••••••';
+// key=value and key: value forms, with or without quotes around either side.
+// Quantifiers are bounded so hostile text cannot make matching quadratic.
+const SENSITIVE_TEXT = /(["']?[\w-]{0,40}(?:authorization|api[-_]?key|signature|secret|token|password|cookie)[\w-]{0,40}["']?)\s{0,8}([:=])\s{0,8}("(?:[^"\\]|\\.)*"?|'(?:[^'\\]|\\.)*'?|(?:(?:Bearer|Basic)\s{1,8})?[^\s,;}\])]+)/gi;
+
+export function redactText(value) {
+  return String(value).replace(SENSITIVE_TEXT, (_all, key, sep, secret) => {
+    const quote = secret[0] === '"' || secret[0] === "'" ? secret[0] : '';
+    return `${key}${sep}${quote}${MASK}${quote}`;
+  });
+}
+
+function redactResponseValue(value, depth = 0) {
+  if (!value || typeof value !== 'object') return value;
+  if (depth >= MAX_REDACT_DEPTH) return '[nested too deeply]';
+  if (Array.isArray(value)) return value.map((item) => redactResponseValue(item, depth + 1));
+  const output = {};
+  for (const [key, child] of Object.entries(value)) {
+    if (SENSITIVE_RESPONSE_KEY.test(key)) output[key] = MASK;
+    // GraphQL documents carry credentials as inline argument literals.
+    else if (key === 'query' && typeof child === 'string') output[key] = redactText(child);
+    else output[key] = redactResponseValue(child, depth + 1);
   }
-  return value;
+  return output;
+}
+
+// Masks credentials across the whole body. Callers shorten the result, never
+// the input: cutting JSON first would make it unparseable and leak its secrets.
+export function redactBody(value) {
+  const body = String(value == null ? '' : value);
+  if (!body) return body;
+  let parsed;
+  try { parsed = JSON.parse(body); } catch { return redactText(body); }
+  if (!parsed || typeof parsed !== 'object') return redactText(body);
+  return JSON.stringify(redactResponseValue(parsed));
 }
 
 export function redactResponseBody(value) {
-  const body = String(value == null ? '' : value).slice(0, 40_000);
-  if (!body) return body;
-  try { return JSON.stringify(redactResponseValue(JSON.parse(body))); }
-  catch {
-    // Plain-text bodies have no reliable structure. Cover common key=value
-    // forms without attempting lossy general-purpose content inspection.
-    return body.replace(/\b(authorization|api[-_]?key|signature|secret|token|password)\s*([:=])\s*[^\s,;]+/gi, '$1$2••••••');
-  }
+  return redactBody(value).slice(0, 40_000);
 }

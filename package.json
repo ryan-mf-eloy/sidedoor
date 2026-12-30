@@ -10,25 +10,48 @@
     "url": "https://github.com/ryan-mf-eloy/sidedoor.git"
   },
   "engines": {
-    "node": ">=24.0.0"
+    "node": ">=24.2.0"
+  },
+  "exports": {
+    ".": { "types": "./src/sdk.d.ts", "default": "./src/sdk.js" },
+    "./package.json": "./package.json"
   },
   "bin": {
-    "sidedoor": "src/server.js"
+    "sidedoor": "bin/sidedoor.js"
   },
   "scripts": {
     "start": "node --disable-warning=ExperimentalWarning src/server.js",
     "dev": "node --watch --disable-warning=ExperimentalWarning src/server.js",
     "seed": "node --disable-warning=ExperimentalWarning src/seed.js",
     "reset": "node --disable-warning=ExperimentalWarning src/seed.js --reset",
-    "test": "node --disable-warning=ExperimentalWarning --test test/*.test.js"
+    "test": "node --disable-warning=ExperimentalWarning --test test/*.test.js",
+    "lint": "eslint .",
+    "test:e2e": "node --disable-warning=ExperimentalWarning --test test/e2e/ui.e2e.js"
   },
   "dependencies": {
+    "@modelcontextprotocol/server": "2.6.0",
+    "ajv": "^8.21.0",
+    "ajv-formats": "^3.0.1",
     "graphql": "^16.14.2",
     "graphql-ws": "^6.2.0",
     "socket.io": "^4.8.3",
-    "ws": "^8.21.1"
+    "ws": "^8.21.1",
+    "yaml": "^2.9.1"
   },
   "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@modelcontextprotocol/client": "2.6.0",
+    "eslint": "^10.17.0",
+    "globals": "^17.15.1",
+    "playwright": "^1.63.0",
     "socket.io-client": "^4.8.3"
-  }
+  },
+  "files": [
+    "bin/",
+    "src/",
+    "public/",
+    "README.md",
+    "LICENSE",
+    "CHANGELOG.md"
+  ]
 }

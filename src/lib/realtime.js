@@ -1,7 +1,7 @@
 // Shared realtime configuration, validation, matching and safe history helpers.
 // Runtime transports consume these plain data objects; no user configuration is
 // ever evaluated as code.
-import { redactHeaders, redactResponseBody } from './eventConfig.js';
+import { redactBody, redactHeaders, redactResponseBody } from './eventConfig.js';
 
 const MB = 1024 * 1024;
 const MAX_CONNECTIONS = 10_000;
@@ -107,13 +107,17 @@ function jsonValue(value, field, fallback = {}) {
 function normalizeAction(value, field) {
   const raw = object(value, field);
   const type = text(raw.type, `${field}.type`, { max: 32, allowEmpty: false });
-  if (!['send', 'emit', 'close'].includes(type)) throw new RealtimeConfigError(`${field}.type must be send, emit, or close`, `${field}.type`);
+  if (!['send', 'emit', 'ack', 'close', 'terminate'].includes(type)) throw new RealtimeConfigError(`${field}.type must be send, emit, ack, close, or terminate`, `${field}.type`);
   const delayMs = int(raw.delayMs, 0, 0, MAX_DELAY_MS, `${field}.delayMs`);
+  if (type === 'terminate') return { type, delayMs };
   if (type === 'close') {
+    const code = int(raw.code, 1000, 1000, 4999, `${field}.code`);
+    if ((code > 1003 && code < 1007) || (code > 1014 && code < 3000)) throw new RealtimeConfigError(`${field}.code ${code} is reserved and cannot be sent`, `${field}.code`);
+    if (Buffer.byteLength(String(raw.reason || '')) > 123) throw new RealtimeConfigError(`${field}.reason can have at most 123 bytes`, `${field}.reason`);
     return {
       type,
       delayMs,
-      code: int(raw.code, 1000, 1000, 4999, `${field}.code`),
+      code,
       reason: text(raw.reason, `${field}.reason`, { max: 123 }),
     };
   }
@@ -203,29 +207,22 @@ export function payloadText(value) {
   try {
     const text = JSON.stringify(value);
     return text == null ? '' : text;
-  } catch { return String(value); }
+  } catch { return '[payload could not be serialized]'; }
 }
 
-export function safeRealtimePayload(value, limit) {
+// `knownSize` is the byte count seen on the wire, when the caller has it.
+export function safeRealtimePayload(value, limit, knownSize = null) {
   const raw = payloadText(value);
-  const size = Buffer.byteLength(raw);
+  const size = knownSize == null ? Buffer.byteLength(raw) : knownSize;
   const cap = Math.max(0, Number(limit) || 0);
   if (cap === 0) return { payload: '', size, truncated: size > 0 };
-  if (size <= cap) return { payload: redactResponseBody(raw), size, truncated: false };
-  // Byte-aware truncation avoids persisting more than the configured cap for
-  // multi-byte UTF-8 payloads. Strip only an incomplete final code point,
-  // rather than letting Buffer#toString add a replacement character.
-  const bytes = Buffer.from(raw);
+  const redacted = redactBody(raw);
+  const bytes = Buffer.from(redacted);
+  if (bytes.length <= cap) return { payload: redacted, size, truncated: false };
+  // Do not split a multi-byte code point at the cut.
   let end = cap;
-  let start = end - 1;
-  while (start >= 0 && (bytes[start] & 0xc0) === 0x80) start--;
-  if (start >= 0) {
-    const lead = bytes[start];
-    const expected = lead < 0x80 ? 1 : lead < 0xe0 ? 2 : lead < 0xf0 ? 3 : lead < 0xf8 ? 4 : 1;
-    if (end - start < expected) end = start;
-  }
-  const stored = bytes.subarray(0, end).toString('utf8');
-  return { payload: redactResponseBody(stored), size, truncated: true };
+  while (end > 0 && (bytes[end] & 0xc0) === 0x80) end--;
+  return { payload: bytes.subarray(0, end).toString('utf8'), size, truncated: true };
 }
 
 export function safeRealtimeHeaders(headers) {

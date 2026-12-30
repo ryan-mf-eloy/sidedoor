@@ -7,8 +7,7 @@ import { activeTemplateAt, contextualTemplateSuggestions, dynamicTemplateSuggest
 
 test('template catalog stays aligned with the runtime contexts it advertises', () => {
   assert.deepEqual(eventTemplateExamples(), templateExamples('event'));
-  assert.equal(templateSuggestions('event').length, 12);
-  assert.equal(templateSuggestions('mockResponse').length, 7);
+  for (const context of ['event', 'mockResponse']) assert.equal(new Set(templateSuggestions(context).map((s) => s.token)).size, templateSuggestions(context).length);
 
   const context = { subpath: '/1/sales/pay_123', bodyObj: { MerchantOrderId: 'order_123' } };
   for (const suggestion of templateSuggestions('mockResponse')) {

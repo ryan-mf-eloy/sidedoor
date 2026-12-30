@@ -26,6 +26,18 @@ export function parseStatus(json) {
   return { dnsName: dns, machine, tailnet, baseUrl: dns ? `https://${dns}` : null, region: d.Self.Relay || '' };
 }
 
+// What is still missing before Funnel can work. null means it cannot be told.
+export function readSetup({ code, stdout, stderr = '', error = '' }) {
+  const text = `${stderr} ${error}`;
+  if (code !== 0 && /ENOENT|not found/i.test(text)) return { installed: false, connected: false, https: null, funnel: null };
+  let d = null;
+  try { d = JSON.parse(stdout); } catch { /* older or stopped daemon */ }
+  const self = d && d.Self || {};
+  const known = self.CapMap ? Object.keys(self.CapMap) : self.Capabilities || null;
+  const has = (name) => (known ? known.some((cap) => cap === name || cap.endsWith(`/cap/${name}`)) : null);
+  return { installed: true, connected: !!d && d.BackendState === 'Running', https: has('https'), funnel: has('funnel') };
+}
+
 // Parse `tailscale funnel status --json` → is OUR ingest port exposed publicly?
 export function parseFunnelStatus(json, ingestPort) {
   let d;
@@ -36,12 +48,12 @@ export function parseFunnelStatus(json, ingestPort) {
   for (const [host, cfg] of Object.entries(web)) {
     const handlers = (cfg && cfg.Handlers) || {};
     for (const h of Object.values(handlers)) {
-      if (h && typeof h.Proxy === 'string' && h.Proxy.includes(':' + ingestPort)) {
-        const hostname = host.split(':')[0];
-        const funnelled = allow[host] === true
-          || Object.keys(allow).some((k) => k.split(':')[0] === hostname && allow[k]);
-        return { active: !!funnelled, baseHost: hostname };
-      }
+      if (!h || typeof h.Proxy !== 'string') continue;
+      let port;
+      try { port = Number(new URL(h.Proxy).port) || 80; } catch { continue; }
+      if (port !== Number(ingestPort)) continue;
+      // The public port is part of the address, and only that port counts.
+      return { active: allow[host] === true, baseHost: host.replace(/:443$/, '') };
     }
   }
   return { active: false };
@@ -66,6 +78,7 @@ export class Tailscale {
     if (statusRes.code === 0) ident = parseStatus(statusRes.stdout);
     else err = (statusRes.stderr || statusRes.error || 'tailscale status failed').trim();
 
+    this.setup = readSetup(statusRes);
     let active = false, baseHost = null;
     const funnelRes = await this.run(['funnel', 'status', '--json']);
     if (funnelRes.code === 0) {

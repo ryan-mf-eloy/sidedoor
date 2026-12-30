@@ -1,0 +1,270 @@
+// Dashboard, webhook and mock lists, and creating endpoints and workspaces.
+import { h } from '../core/vdom.js';
+import * as api from '../core/api.js';
+import { number, plural, relative, t } from '../core/i18n.js';
+import { edit, form, forgetForms, isDirty, mutate, openDialog, set, state, submit, toast, update } from '../core/store.js';
+import { go, href, loadDashboard, loadEndpoints, loadState } from '../core/data.js';
+import { badge, button, code, codeEditor, confirm, copyButton, copyIcon, dialogView, empty, field, icon, input, linkButton, method, moreMenu, outcome, protocolName, saveBar, segmented, select, status, toggle } from '../components/base.js';
+import { importScreen, mockStart, packScreen } from './import.js';
+import { sdlCheck } from './realtime.js';
+import { bareName, examplePath, paramsOf, pathHint, suggestionsFor } from './mock.js';
+import { WORKSPACE_COLORS, WORKSPACE_ICONS, workspaceColor, workspaceIcon } from '../components/icons.js';
+
+export const endpointHref = (endpoint) => href('endpoint', { id: endpoint.id, tab: '' });
+export function endpointUrl(endpoint) {
+  const { urls } = endpoint;
+  if (endpoint.protocol === 'websocket') return urls.websocket.public || urls.websocket.local;
+  return urls.public || urls.local;
+}
+
+export const PROVIDERS = [['custom', 'Custom'], ['stripe', 'Stripe'], ['github', 'GitHub'], ['shopify', 'Shopify'], ['slack', 'Slack'], ['twilio', 'Twilio'], ['meta', 'Meta / WhatsApp'], ['mercadopago', 'Mercado Pago'], ['pagbank', 'PagBank'], ['woovi', 'Woovi'], ['discord', 'Discord'], ['standard', 'Standard Webhooks']];
+// Same rule as the server, without turning "ção" into "o".
+export const slugify = (text) => String(text || '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+
+// ---------------- dashboard ----------------
+// The Pix pack, with one charge created and paid, so that every screen has something.
+async function loadSample() {
+  const done = await mutate(async () => {
+    const { created } = await api.post('/packs/pix', { workspaceId: state.workspace });
+    const pix = created.find((item) => item.slug === 'pix');
+    const call = (method, path, body) => api.post('/events/send', { endpointId: pix.id, method, path, body: body ? JSON.stringify(body) : '{}' });
+    const txid = Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join('');
+    await call('PUT', `/v2/cob/${txid}`, { calendario: { expiracao: 3600 }, valor: { original: '129.90' }, chave: 'loja@example.com' });
+    await call('POST', `/simular/pagar/${txid}`);
+    await call('GET', `/v2/cob/${txid}`);
+    return created;
+  }, { busy: 'sample', done: t('Sample data added. Everything in it can be deleted.') });
+  if (done) await Promise.all([loadEndpoints(), loadState(), loadDashboard()]);
+}
+function onboarding() {
+  const { endpoints, activity } = state;
+  const first = endpoints[0];
+  const step = (done, title, ...content) => h('li', { class: done ? 'done' : '' }, h('div', { class: 'stack tight grow' }, h('h3', {}, title), content));
+  return h('section', { class: 'card stack' },
+    h('div', {}, h('h2', {}, t('Start in three steps')), h('p', { class: 'muted small' }, t('Sidedoor receives webhooks and imitates APIs, so that you can build an integration before the real service is ready. Everything stays on this computer. '), !first && h('button', { type: 'button', class: 'link', disabled: state.busy.sample, onclick: loadSample }, state.busy.sample ? t('Adding…') : t('Load sample data')))),
+    h('ol', { class: 'steps' },
+      step(!!first, t('Create an endpoint'), !first && h('div', { class: 'grid2' },
+        h('a', { class: 'choice', href: href('new', { kind: 'webhook' }) }, icon('webhook', { w: 20 }), h('span', {}, h('span', { class: 'strong' }, t('Receive webhooks')), h('br', {}), h('span', { class: 'muted small' }, t('See what a provider sends you, and forward it to your app.')))),
+        h('a', { class: 'choice', href: href('new', { kind: 'mock' }) }, icon('mock', { w: 20 }), h('span', {}, h('span', { class: 'strong' }, t('Imitate an API')), h('br', {}), h('span', { class: 'muted small' }, t('Answer like the real service, with errors and delays on demand.'))))) ),
+      step(activity.length > 0, t('Send it a request'), !first && h('p', { class: 'muted small' }, t('With one click, from a terminal, or from the provider itself.')), first && !activity.length && needsSignature(first) && h('div', {}, linkButton(t('Open {name}', { name: first.name }), endpointHref(first), { small: true })), first && !activity.length && !needsSignature(first) && [code(sampleCurl(first), { language: 'shell', id: 'onboarding' }), h('div', {}, copyButton(sampleCurl(first), 'onb', { label: t('Copy command') }))]),
+      step(false, t('Look at the result'), !first && h('p', { class: 'muted small' }, t('Every request appears at once, with its content and what happened to it.')), first && h('div', {}, linkButton(t('Open {name}', { name: first.name }), endpointHref(first), { small: true })))));
+}
+// A command typed by hand cannot sign a request.
+export const needsSignature = (endpoint) => !!(endpoint.config.hmac.enabled && endpoint.config.hmac.reject);
+export function sampleCurl(endpoint) {
+  const url = endpoint.type === 'mock' && endpoint.protocol === 'http' ? `${endpoint.urls.local}${endpoint.path === '/' ? '' : examplePath(endpoint.path)}` : endpoint.urls.local;
+  if (endpoint.protocol === 'graphql') return `curl -X POST ${url} \\\n  -H 'content-type: application/json' \\\n  -d '{"query":"{ __typename }"}'`;
+  if (endpoint.protocol === 'websocket') return `npx wscat -c ${endpoint.urls.websocket.local}`;
+  if (endpoint.protocol === 'socketio') return `// npm install socket.io-client\nio('${endpoint.urls.socketio.local}${endpoint.urls.socketio.namespace}', { path: '${endpoint.urls.socketio.path}' })`;
+  const verb = endpoint.type === 'mock' ? endpoint.method || 'POST' : 'POST';
+  const auth = endpoint.config.auth.enabled && endpoint.config.auth.method === 'bearer' ? ` \\\n  -H 'authorization: Bearer <token>'` : '';
+  return `curl -X ${verb} ${url}${auth}${['GET', 'HEAD'].includes(verb) ? '' : ` \\\n  -H 'content-type: application/json' \\\n  -d '{"type":"test.event","id":"evt_1"}'`}`;
+}
+
+function chart(series, period) {
+  const max = Math.max(1, ...series);
+  const width = 600 / series.length;
+  return h('svg', { class: 'chart', viewBox: '0 0 600 130', preserveAspectRatio: 'none', role: 'img', 'aria-label': t('Requests over time: {total} in the period, at most {max} per bar', { total: number(series.reduce((a, b) => a + b, 0)), max: number(max) }) },
+    series.map((value, i) => { const size = value ? Math.max(3, (value / max) * 124) : 1; return h('rect', { key: `${period}${i}`, x: i * width + 1, y: 130 - size, width: Math.max(1, width - 3), height: size }, h('title', {}, plural(value, '{n} request', '{n} requests'))); }));
+}
+export function dashboard() {
+  const { counts, overview, activity, endpoints } = state;
+  const stat = (label, value, to) => h('a', { class: 'card card-link', href: to }, h('div', { class: 'muted small' }, label), h('div', { class: 'stat' }, number(value || 0)));
+  return h('div', { class: 'page' },
+    h('div', { class: 'page-head' }, h('h1', { class: 'grow' }, t('Dashboard')), endpoints.length > 0 && [linkButton(t('New webhook'), href('new', { kind: 'webhook' }), { icon: 'plus' }), linkButton(t('New mock'), href('new', { kind: 'mock' }), { icon: 'plus' })]),
+    (!endpoints.length || !activity.length) && onboarding(),
+    endpoints.length > 0 && h('div', { class: 'grid3' }, stat(t('Webhooks'), counts.webhooks, href('webhooks')), stat(t('Mock servers'), counts.mocks, href('mocks')), stat(t('Requests stored'), counts.totalRequests, href('settings'))),
+    overview && (overview.total > 0 || activity.length > 0) && h('section', { class: 'card stack' },
+      h('div', { class: 'row wrap' }, h('h2', { class: 'grow' }, t('Traffic')), segmented(t('Period'), state.overviewPeriod, [['24h', '24h'], ['7d', t('7 days')], ['30d', t('30 days')]], (period) => { state.overviewPeriod = period; loadDashboard(); update(); })),
+      chart(overview.series, overview.period),
+      h('div', { class: 'chart-axis small muted', 'aria-hidden': 'true' }, h('span', {}, { '24h': t('24 hours ago'), '7d': t('7 days ago'), '30d': t('30 days ago') }[overview.period]), h('span', {}, t('now'))),
+      h('div', { class: 'row wrap small' }, h('span', { class: 'strong' }, plural(overview.total, '{n} request', '{n} requests')), badge(`2xx ${number(overview.statusBreakdown.ok)}`, 'success'), badge(`4xx ${number(overview.statusBreakdown.clientError)}`, overview.statusBreakdown.clientError ? 'warning' : ''), badge(`5xx ${number(overview.statusBreakdown.serverError)}`, overview.statusBreakdown.serverError ? 'danger' : ''))),
+    activity.length > 0 && h('section', { class: 'stack tight' }, h('h2', {}, t('Latest requests')),
+      h('div', { class: 'card flush' }, activity.map((item) => h('a', { key: item.id, class: 'list-row', href: href('request', { id: item.endpointId, request: item.id }, { from: 'dashboard' }) },
+        method(item.method), h('span', { class: 'grow ellipsis' }, item.event || item.path), h('span', { class: 'muted small ellipsis wide-only', style: 'max-width:28%' }, item.epName), outcome(item), status(item.status), h('span', { class: 'muted small nowrap wide-only' }, relative(item.receivedAt)))))));
+}
+
+// ---------------- lists ----------------
+export function endpointMenu(endpoint, extra = []) {
+  return moreMenu(`ep-${endpoint.id}`, t('More actions for {name}', { name: endpoint.name }), [
+    { label: t('Edit name and address'), icon: 'edit', run: () => editEndpoint(endpoint) },
+    { label: t('Download its configuration'), icon: 'download', run: () => mutate(() => api.download(`/config?workspace=${endpoint.workspaceId}&endpoint=${endpoint.slug}`, `${endpoint.slug}.yaml`), { done: t('Downloaded') }) },
+    ...extra, null,
+    { label: endpoint.type === 'mock' ? t('Delete this mock…') : t('Delete this webhook…'), icon: 'trash', danger: true, run: () => deleteEndpoint(endpoint) },
+  ]);
+}
+function deleteEndpoint(endpoint) {
+  confirm({
+    title: t('Delete {name}?', { name: endpoint.name }), danger: true, action: t('Delete endpoint'),
+    text: endpoint.requestCount ? t('Its address stops answering and {n} stored requests are deleted. This cannot be undone.', { n: number(endpoint.requestCount) }) : t('Its address stops answering. This cannot be undone.'),
+    run: async () => { if (await mutate(() => api.del(`/endpoints/${endpoint.id}`), { done: t('Endpoint deleted') })) { forgetForms(`ep-${endpoint.id}`); await Promise.all([loadEndpoints(), loadState()]); if (state.route.params.id === endpoint.id) go(endpoint.type === 'mock' ? 'mocks' : 'webhooks'); } },
+  });
+}
+function projectSelect(value, onpick) {
+  return [field(t('Project'), (own) => [h('input', { ...own, class: 'input', list: 'projects', value: value || '', placeholder: t('Optional. Pick one or type a new name'), oninput: (event) => onpick(event.target.value) }), h('datalist', { id: 'projects' }, state.projects.map((item) => h('option', { key: item.id, value: item.name })))])];
+}
+function editEndpoint(endpoint) {
+  const key = `ep-${endpoint.id}-identity`;
+  delete state.forms[key];
+  openDialog({ render: (id) => {
+    const entry = form(key, { name: endpoint.name, slug: endpoint.slug, projectName: endpoint.project ? endpoint.project.name : '' });
+    const { value, errors } = entry;
+    const save = async () => {
+      if (await submit(entry, () => api.patch(`/endpoints/${endpoint.id}`, { name: value.name, slug: value.slug, ...(value.projectName.trim() ? { projectName: value.projectName } : { projectId: null }) }).then(() => undefined))) {
+        state.dialogs = state.dialogs.filter((item) => item.id !== id);
+        await Promise.all([loadEndpoints(), state.endpoint && api.get(`/endpoints/${endpoint.id}`).then((fresh) => set({ endpoint: state.endpoint && fresh }))]);
+        toast(t('Saved'), { kind: 'success' });
+      }
+    };
+    return dialogView({ id, title: t('Edit {name}', { name: endpoint.name }), dirty: () => isDirty(entry), body: h('form', { class: 'stack', onsubmit: (event) => { event.preventDefault(); save(); } },
+      field(t('Name'), input(value.name, (v) => edit(entry, (f) => { f.name = v; })), { error: errors.name }),
+      field(t('Address'), input(value.slug, (v) => edit(entry, (f) => { f.slug = v; }), { mono: true, onblur: () => edit(entry, (f) => { f.slug = slugify(f.slug); }) }), { error: errors.slug, hint: `${state.baseUrls.local}/${slugify(value.slug)}` }),
+      value.slug !== endpoint.slug && h('p', { class: 'small t-warning' }, t('The old address stops working as soon as you save.')),
+      projectSelect(value.projectName, (v) => edit(entry, (f) => { f.projectName = v; })),
+      saveBar(entry, save, { always: true })) });
+  } });
+}
+
+function endpointCard(endpoint) {
+  const url = endpointUrl(endpoint);
+  return h('li', { key: endpoint.id, class: 'card endpoint-card' },
+    h('div', { class: 'row' }, h('a', { class: 'title grow ellipsis', href: endpointHref(endpoint) }, endpoint.name), h('span', { class: 'above' }, endpointMenu(endpoint))),
+    h('div', { class: 'row above' }, h('code', { class: 'grow ellipsis small muted' }, url.replace(/^https?:\/\//, '')), copyIcon(url, `card-${endpoint.id}`, t('Copy URL of {name}', { name: endpoint.name }))),
+    h('div', { class: 'row wrap' },
+      endpoint.type === 'mock' && badge(protocolName(endpoint)),
+      endpoint.type === 'mock' && endpoint.protocol === 'http' && badge(endpoint.routes && endpoint.routes.length ? plural(endpoint.routes.length + 1, '{n} route', '{n} routes') : `${endpoint.method} ${endpoint.path}`),
+      endpoint.config.auth.enabled && badge(t('Authentication'), 'success'), endpoint.signed && badge(t('Signature · {provider}', { provider: t((PROVIDERS.find(([id]) => id === endpoint.provider) || [0, endpoint.provider])[1]) }), 'success'),
+      endpoint.forwardTarget && badge(t('Forwards'), 'info')),
+    h('div', { class: 'small muted' }, endpoint.requestCount ? `${plural(endpoint.requestCount, '{n} request', '{n} requests')} · ${relative(endpoint.lastActivity)}` : endpoint.lastActivity ? relative(endpoint.lastActivity) : t('No traffic yet')));
+}
+export function endpointList(kind) {
+  const mocks = kind === 'mocks';
+  const all = state.endpoints.filter((item) => (mocks ? item.type === 'mock' || item.protocol !== 'http' : item.type === 'inspector' && item.protocol === 'http'));
+  const search = state.listSearch.trim().toLowerCase();
+  const shown = all.filter((item) => (!search || `${item.name} ${item.slug} ${item.path || ''} ${(item.routes || []).map((route) => route.path).join(' ')} ${item.project ? item.project.name : ''}`.toLowerCase().includes(search)) && (!mocks || state.protocolFilter === 'all' || item.protocol === state.protocolFilter));
+  const groups = Map.groupBy(shown, (item) => (item.project ? item.project.name : ''));
+  const title = mocks ? t('Mock servers') : t('Webhooks');
+  return h('div', { class: 'page' },
+    h('div', { class: 'page-head' }, h('h1', { class: 'grow' }, title), linkButton(mocks ? t('New mock') : t('New webhook'), href('new', { kind: mocks ? 'mock' : 'webhook' }), { kind: 'primary', icon: 'plus' })),
+    all.length > 0 && h('div', { class: 'row wrap' },
+      h('div', { style: 'flex:1 1 220px;max-width:360px' }, h('input', { type: 'search', class: 'input', 'aria-label': t('Search'), placeholder: t('Search by name, address or project'), value: state.listSearch, oninput: (event) => set({ listSearch: event.target.value }) })),
+      mocks && segmented(t('Protocol'), state.protocolFilter, [['all', t('All')], ['http', 'HTTP'], ['websocket', 'WebSocket'], ['socketio', 'Socket.IO'], ['graphql', 'GraphQL']], (value) => set({ protocolFilter: value }))),
+    !all.length && h('div', { class: 'card' }, empty(mocks ? t('No mock servers yet') : t('No webhooks yet'), mocks ? t('A mock answers like the API you depend on, so you can build and test without it.') : t('A webhook gives you an address to register with a provider, and shows everything it sends.'), linkButton(mocks ? t('Create a mock') : t('Create a webhook'), href('new', { kind: mocks ? 'mock' : 'webhook' }), { kind: 'primary', icon: 'plus' }))),
+    all.length > 0 && !shown.length && empty(t('Nothing matches your search'), null, button(t('Clear filters'), () => set({ listSearch: '', protocolFilter: 'all' }))),
+    [...groups].sort(([a], [b]) => (a === '') - (b === '') || a.localeCompare(b)).map(([name, items]) => h('section', { key: name || '-', class: 'stack tight' },
+      (groups.size > 1 || name) && h('div', { class: 'row' }, h('h2', {}, name || t('No project')), name && projectMenu(items[0].project)),
+      h('ul', { class: 'cards' }, items.map(endpointCard)))));
+}
+function projectMenu(project) {
+  return moreMenu(`pr-${project.id}`, t('More actions for {name}', { name: project.name }), [
+    { label: t('Rename'), icon: 'edit', run: () => {
+      const key = `project-${project.id}`;
+      delete state.forms[key];
+      openDialog({ render: (id) => {
+        const entry = form(key, { name: project.name });
+        const save = async () => { if (await submit(entry, (value) => api.patch(`/projects/${project.id}`, value).then(() => undefined))) { state.dialogs = state.dialogs.filter((d) => d.id !== id); await loadEndpoints(); } };
+        return dialogView({ id, size: 'narrow', title: t('Rename project'), dirty: () => isDirty(entry), body: h('form', { class: 'stack', onsubmit: (e) => { e.preventDefault(); save(); } }, field(t('Name'), input(entry.value.name, (v) => edit(entry, (f) => { f.name = v; })), { error: entry.errors.name }), saveBar(entry, save, { always: true })) });
+      } });
+    } },
+    { label: t('Delete…'), icon: 'trash', danger: true, run: () => confirm({ title: t('Delete the project {name}?', { name: project.name }), text: t('Its endpoints are kept, without a project.'), action: t('Delete project'), danger: true, run: async () => { if (await mutate(() => api.del(`/projects/${project.id}`))) await loadEndpoints(); } }) },
+  ]);
+}
+
+// ---------------- create ----------------
+const DEFAULT_SDL = 'type Query {\n  health: String\n}';
+export function createScreen() {
+  if (state.route.params.kind === 'import') return importScreen();
+  if (state.route.params.kind === 'pack') return packScreen();
+  const mock = state.route.params.kind === 'mock';
+  const entry = form(`new-${mock ? 'mock' : 'webhook'}`, { name: '', slug: '', touched: false, projectName: '', protocol: 'http', method: 'GET', path: '/', pathMode: 'exact', status: 200, body: '{\n  "ok": true\n}', auth: 'none', authToken: '', authUser: '', authPass: '', validate: false, provider: 'stripe', hmacSecret: '', forwardTarget: '', sdl: DEFAULT_SDL });
+  const { value, errors } = entry;
+  const change = (key) => (v) => edit(entry, (f) => { f[key] = v; });
+  const http = value.protocol === 'http';
+  const slug = value.touched ? slugify(value.slug) : slugify(value.name);
+  const save = async (event) => {
+    if (event) event.preventDefault();
+    const common = { name: value.name, slug: slug || undefined, workspaceId: state.workspace, projectName: value.projectName || undefined };
+    const body = !mock
+      ? { ...common, type: 'inspector', validate: value.validate, ...(value.validate ? { provider: value.provider, hmacSecret: value.hmacSecret || undefined } : {}), forwardTarget: value.forwardTarget || undefined }
+      : http ? { ...common, type: 'mock', method: value.method, path: value.path, pathMode: value.pathMode, status: value.status, body: value.body, auth: value.auth, authToken: value.authToken, authUser: value.authUser, authPass: value.authPass }
+        : { ...common, type: 'mock', protocol: value.protocol, sdl: value.protocol === 'graphql' ? value.sdl : undefined };
+    let created;
+    if (!slug && value.name.trim()) entry.errors = {};
+    if (await submit(entry, async () => { created = await api.post('/endpoints', body); return undefined; })) {
+      delete state.forms[`new-${mock ? 'mock' : 'webhook'}`];
+      await Promise.all([loadEndpoints(), loadState()]);
+      go('endpoint', { id: created.id, tab: 'overview' });
+    } else requestAnimationFrame(() => { const bad = document.querySelector('[aria-invalid=true]'); if (bad) bad.focus(); });
+  };
+  const address = `${state.baseUrls.local}/${slug || '…'}${mock && http && value.path !== '/' ? value.path : ''}`;
+  const known = new Set(['name', 'slug', 'path', 'body', 'status', 'forwardTarget', 'sdl']);
+  const others = Object.entries(errors).filter(([key]) => !known.has(key));
+  return h('div', { class: 'page narrow' }, h('h1', {}, mock ? t('New mock') : t('New webhook')), mock && mockStart('mock'),
+    h('form', { class: 'stack loose', onsubmit: save },
+      mock && h('div', { class: 'field' }, h('span', { class: 'label' }, t('Protocol')), h('div', { class: 'grid2', role: 'radiogroup', 'aria-label': t('Protocol') }, [['http', 'HTTP', t('Fixed answers for a method and path')], ['websocket', 'WebSocket', t('Scripted conversations')], ['socketio', 'Socket.IO', t('Events and acknowledgements')], ['graphql', 'GraphQL', t('A schema with example answers')]].map(([id, label, text]) => h('button', { key: id, type: 'button', role: 'radio', 'aria-checked': value.protocol === id ? 'true' : 'false', class: 'choice', onclick: () => change('protocol')(id) }, h('span', {}, h('span', { class: 'strong' }, label), h('br', {}), h('span', { class: 'muted small' }, text)))))),
+      field(t('Name'), input(value.name, change('name'), { autofocus: true, placeholder: mock ? t('e.g. Payments API') : t('e.g. Stripe'), mount: (el) => el.focus() }), { error: errors.name }),
+      field(t('Address'), input(value.touched ? value.slug : slug, (v) => edit(entry, (f) => { f.slug = v; f.touched = true; }), { mono: true, onblur: () => edit(entry, (f) => { if (f.touched) f.slug = slugify(f.slug); }) }), { error: errors.slug, hint: address }),
+      mock && http && [
+        h('div', { class: 'grid2' }, field(t('Method'), select(value.method, ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS', 'QUERY'], change('method'))), field(t('Path'), input(value.path, change('path'), { mono: true }), { error: errors.path, hint: pathHint(value.path) })),
+        field(t('Status'), input(value.status, change('status'), { type: 'number', min: 200, max: 599 }), { error: errors.status }),
+        h('div', { class: 'field' }, h('span', { class: 'label' }, t('Response body')), codeEditor(value.body, change('body'), { key: `nb-${paramsOf(value.path).join()}`, label: t('Response body'), suggestions: suggestionsFor(value.path) }), bareName(value.body), errors.body && h('div', { class: 'error', role: 'alert' }, t(errors.body))),
+        h('details', { open: value.auth !== 'none' || value.pathMode !== 'exact' }, h('summary', {}, t('Authentication and path options')), h('div', { class: 'stack', style: 'margin-top:12px' },
+          h('div', { class: 'grid2' }, field(t('Authentication'), select(value.auth, [['none', t('None')], ['bearer', 'Bearer'], ['apikey', 'API key'], ['basic', 'Basic']], change('auth'))),
+            field(t('Path matches'), select(value.pathMode, [['exact', t('Exactly this path')], ['prefix', t('This path and everything below it')]], change('pathMode')))),
+          ['bearer', 'apikey'].includes(value.auth) && field(t('Token callers must send'), input(value.authToken, change('authToken'), { mono: true })),
+          value.auth === 'basic' && h('div', { class: 'grid2' }, field(t('User'), input(value.authUser, change('authUser'))), field(t('Password'), input(value.authPass, change('authPass')))))),
+      ],
+      mock && value.protocol === 'graphql' && h('div', { class: 'field' }, h('span', { class: 'label' }, t('Schema')), codeEditor(value.sdl, (v, editor) => { change('sdl')(v); sdlCheck(v, editor); }, { language: 'graphql', rows: 9, label: t('Schema'), onready: (editor) => sdlCheck(editor.value, editor) }), errors.sdl && h('div', { class: 'error', role: 'alert' }, errors.sdl)),
+      !mock && [
+        toggle(t('Verify signatures'), value.validate, () => change('validate')(!value.validate), { hint: t('Refuse requests the provider did not sign.') }),
+        value.validate && h('div', { class: 'grid2' }, field(t('Provider'), select(value.provider, PROVIDERS, change('provider'))), field(t('Signing secret'), input(value.hmacSecret, change('hmacSecret'), { mono: true, type: 'password', autocomplete: 'new-password' }), { hint: t('You can add it later, once the provider shows it.') })),
+        field(t('Forward to'), input(value.forwardTarget, change('forwardTarget'), { mono: true, placeholder: 'http://localhost:3000/webhook' }), { error: errors.forwardTarget, hint: t('Optional. Your app receives every request too.') }),
+      ],
+      projectSelect(value.projectName, change('projectName')),
+      others.length > 0 && h('div', { class: 'error', role: 'alert' }, others.map(([key, message]) => `${key}: ${t(message)}`).join(' · ')),
+      entry.failed && !Object.keys(errors).length && h('div', { class: 'error', role: 'alert' }, entry.failed),
+      h('div', { class: 'row' }, h('button', { type: 'submit', class: 'btn primary', disabled: entry.saving }, entry.saving ? t('Creating…') : mock ? t('Create mock') : t('Create webhook')), linkButton(t('Cancel'), href(mock ? 'mocks' : 'webhooks'), { kind: 'ghost' }))));
+}
+
+// ---------------- workspaces ----------------
+export const workspaceBadge = (workspace) => h('span', { class: 'ws-icon', style: `background:${workspaceColor(workspace.color)}`, html: workspaceIcon(workspace.icon), 'aria-hidden': 'true' });
+export async function switchWorkspace(id) {
+  if (id === state.workspace) return;
+  state.workspace = id;
+  Object.assign(state, { endpoints: [], projects: [], activity: [], overview: null, endpoint: null, listSearch: '' });
+  go('dashboard');
+  // Also the default for new tabs and for tools that name no workspace.
+  await mutate(() => api.post(`/workspaces/${id}/activate`));
+  await Promise.all([loadEndpoints(), loadState(), loadDashboard()]);
+}
+export function editWorkspace(workspace = null) {
+  const key = `workspace-${workspace ? workspace.id : 'new'}`;
+  delete state.forms[key];
+  openDialog({ render: (id) => {
+    const entry = form(key, workspace ? { name: workspace.name, icon: workspace.icon, color: workspace.color } : { name: '', icon: 'box', color: WORKSPACE_COLORS[0] });
+    const { value, errors } = entry;
+    const pick = (field_, v) => edit(entry, (f) => { f[field_] = v; });
+    const save = async () => {
+      let created;
+      if (!await submit(entry, async (body) => { created = await (workspace ? api.patch(`/workspaces/${workspace.id}`, body) : api.post('/workspaces', body)); })) return;
+      state.dialogs = state.dialogs.filter((item) => item.id !== id);
+      await loadState();
+      if (!workspace) await switchWorkspace(created.id);
+    };
+    return dialogView({ id, size: 'narrow', title: workspace ? t('Edit workspace') : t('New workspace'), dirty: () => isDirty(entry), body: h('form', { class: 'stack', onsubmit: (event) => { event.preventDefault(); save(); } },
+      field(t('Name'), input(value.name, (v) => pick('name', v), { placeholder: t('e.g. A client or an environment') }), { error: errors.name }),
+      h('div', { class: 'row wrap', role: 'group', 'aria-label': t('Icon') }, WORKSPACE_ICONS.map((name) => h('button', { key: name, type: 'button', class: 'btn icon', 'aria-label': name, 'aria-pressed': String(value.icon === name), style: value.icon === name ? 'border-color:var(--accent)' : '', onclick: () => pick('icon', name), html: workspaceIcon(name, { stroke: 'currentColor' }) }))),
+      h('div', { class: 'row wrap', role: 'group', 'aria-label': t('Color') }, WORKSPACE_COLORS.map((color) => h('button', { key: color, type: 'button', class: 'ws-icon', 'aria-label': color, 'aria-pressed': String(value.color === color), style: `background:${color};outline:${value.color === color ? '2px solid var(--accent)' : 'none'};outline-offset:2px`, onclick: () => pick('color', color) }))),
+      saveBar(entry, save, { label: workspace ? t('Save changes') : t('Create workspace'), always: true })) });
+  } });
+}
+export function deleteWorkspace(workspace) {
+  confirm({ title: t('Delete the workspace {name}?', { name: workspace.name }), text: t('All its endpoints, mocks and stored requests are deleted with it. This cannot be undone.'), action: t('Delete workspace'), danger: true, run: async () => {
+    const result = await mutate(() => api.del(`/workspaces/${workspace.id}`), { done: t('Workspace deleted') });
+    if (!result) return;
+    state.workspace = null;
+    await loadState();
+    await Promise.all([loadEndpoints(), loadDashboard()]);
+    go('dashboard');
+  } });
+}

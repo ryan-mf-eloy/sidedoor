@@ -3,20 +3,20 @@
 // editable fields use the same safe representation.
 
 const COLORS = {
-  key: '#6a9fd4',
-  string: '#8fb98a',
-  boolean: '#b28de0',
-  null: '#e5675c',
-  number: '#d69a3c',
-  punctuation: '#8a837a',
-  tag: '#78a8df',
-  attribute: '#d69a3c',
-  comment: '#6a655c',
-  keyword: '#b28de0',
-  variable: '#e8b88a',
-  operator: '#8a837a',
-  text: '#c2bbb0',
-  template: '#e8b88a',
+  key: 'var(--code-key)',
+  string: 'var(--code-string)',
+  boolean: 'var(--code-keyword)',
+  null: 'var(--code-null)',
+  number: 'var(--code-number)',
+  punctuation: 'var(--code-punct)',
+  tag: 'var(--code-key)',
+  attribute: 'var(--code-number)',
+  comment: 'var(--code-punct)',
+  keyword: 'var(--code-keyword)',
+  variable: 'var(--code-template)',
+  operator: 'var(--code-punct)',
+  text: 'var(--text-1)',
+  template: 'var(--code-template)',
 };
 
 const LANGUAGE_LABELS = {
@@ -28,6 +28,12 @@ const LANGUAGE_LABELS = {
   shell: 'Shell',
   text: 'Text',
 };
+
+// Payloads come from the public ingest port, so every pass below is linear in
+// the input and bounded: past these limits code is shown verbatim, unstyled.
+export const MAX_HIGHLIGHT_CHARS = 100_000;
+const MAX_FORMAT_DEPTH = 100;
+const DETECT_CHARS = 8_192;
 
 export function escCode(value) {
   return String(value == null ? '' : value)
@@ -50,7 +56,7 @@ function validation(valid, message = '', position = 0, source = '') {
 export function detectCodeLanguage(value, requested = 'auto') {
   if (requested && requested !== 'auto') return requested;
   if (typeof value !== 'string') return 'json';
-  const text = value.trim();
+  const text = value.slice(0, DETECT_CHARS).trim();
   if (!text) return 'text';
   if (/^(?:\{|\[|"|-?\d|true\b|false\b|null\b)/.test(text)) return 'json';
   if (/^<!doctype\s+html\b|^<html\b/i.test(text)) return 'html';
@@ -74,27 +80,71 @@ function jsonValidation(source) {
   }
 }
 
+// Splits markup into comments, tags and text in one pass. A "<" that never
+// becomes a tag stays text. Unterminated sections are remembered so repeated
+// openers cannot each trigger another scan to the end of the input.
+function xmlTokens(source) {
+  const text = String(source);
+  const tokens = [];
+  const missing = new Set();
+  const find = (needle, from) => {
+    if (missing.has(needle)) return -1;
+    const at = text.indexOf(needle, from);
+    if (at < 0) missing.add(needle);
+    return at;
+  };
+  let cursor = 0;
+  let index = 0;
+  const push = (type, end, extra) => {
+    if (index > cursor) tokens.push({ type: 'text', raw: text.slice(cursor, index), start: cursor });
+    tokens.push({ type, raw: text.slice(index, end), start: index, ...extra });
+    cursor = index = end;
+  };
+  while ((index = text.indexOf('<', index)) >= 0) {
+    const special = [['<!--', '-->'], ['<![CDATA[', ']]>'], ['<?', '?>'], ['<!', '>']].find(([open]) => text.startsWith(open, index));
+    if (special) {
+      const end = find(special[1], index + special[0].length);
+      if (end < 0) index++;
+      else push('comment', end + special[1].length);
+      continue;
+    }
+    const closing = text[index + 1] === '/';
+    const nameStart = index + (closing ? 2 : 1);
+    let at = nameStart;
+    if (/[A-Za-z_]/.test(text[at] || '')) while (at < text.length && /[\w:.-]/.test(text[at])) at++;
+    if (at === nameStart) { index++; continue; }
+    const name = text.slice(nameStart, at);
+    let end = -1;
+    while (at < text.length) {
+      const char = text[at];
+      if (char === '>') { end = at + 1; break; }
+      if (char === '<') break;
+      if (char === '"' || char === "'") {
+        const quote = find(char, at + 1);
+        if (quote < 0) break;
+        at = quote;
+      }
+      at++;
+    }
+    if (end < 0) { index++; continue; }
+    push('tag', end, { name, closing, selfClosing: !closing && text[end - 2] === '/' });
+  }
+  if (cursor < text.length) tokens.push({ type: 'text', raw: text.slice(cursor), start: cursor });
+  return tokens;
+}
+
 function xmlFallbackValidation(source) {
   const text = String(source == null ? '' : source);
   const stack = [];
-  const tag = /<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|<\?[\s\S]*?\?>|<\/?([A-Za-z_][\w:.-]*)(?:\s[^<>]*?)?\s*\/?\s*>/g;
-  let match;
-  while ((match = tag.exec(text))) {
-    const raw = match[0];
-    if (/^<!--|^<!\[CDATA|^<\?/.test(raw)) continue;
-    const closing = /^<\//.test(raw);
-    const selfClosing = /\/\s*>$/.test(raw);
-    const name = match[1];
-    if (closing) {
-      const open = stack.pop();
-      if (!open || open.name !== name) return validation(false, `Expected </${open ? open.name : name}>`, match.index, text);
-    } else if (!selfClosing) {
-      stack.push({ name, position: match.index });
-    }
+  for (const token of xmlTokens(text)) {
+    if (token.type !== 'tag' || token.selfClosing) continue;
+    if (!token.closing) { stack.push(token); continue; }
+    const open = stack.pop();
+    if (!open || open.name !== token.name) return validation(false, `Expected </${open ? open.name : token.name}>`, token.start, text);
   }
   if (stack.length) {
     const open = stack[stack.length - 1];
-    return validation(false, `Missing closing tag for <${open.name}>`, open.position, text);
+    return validation(false, `Missing closing tag for <${open.name}>`, open.start, text);
   }
   return validation(true, '', 0, text);
 }
@@ -153,59 +203,120 @@ export function validateCode(value, requested = 'auto') {
   return { language, ...validation(true, '', 0, String(value == null ? '' : value)) };
 }
 
+// Whitespace is only added between tags of elements that hold no text, so
+// mixed content keeps the exact characters it was sent with.
 function formatXml(source) {
-  const tokens = String(source).trim().replace(/>\s*</g, '><').match(/<[^>]+>|[^<]+/g) || [];
-  let level = 0;
-  const rows = [];
-  for (const rawToken of tokens) {
-    const token = rawToken.trim();
-    if (!token) continue;
-    const closing = /^<\//.test(token);
-    const special = /^<\?|^<!/.test(token);
-    const selfClosing = /\/>$/.test(token);
-    if (closing) level = Math.max(0, level - 1);
-    rows.push(`${'  '.repeat(level)}${token}`);
-    if (!closing && !special && /^</.test(token) && !selfClosing) level++;
+  const tokens = xmlTokens(String(source).trim());
+  const root = { mixed: false };
+  const stack = [root];
+  for (const token of tokens) {
+    const parent = stack[stack.length - 1];
+    if (token.type === 'text') { if (token.raw.trim()) parent.mixed = true; }
+    else if (token.type === 'tag' && token.closing) { if (stack.length > 1) token.element = stack.pop(); }
+    else if (token.type === 'tag' && !token.selfClosing) { token.element = { mixed: false, empty: true }; parent.empty = false; stack.push(token.element); }
+    else parent.empty = false;
+    if (stack.length > MAX_FORMAT_DEPTH) return source;
   }
-  return rows.join('\n');
+  let level = 0;
+  let inline = 0; // depth of elements whose content must stay untouched
+  let output = '';
+  const row = (raw) => { output += `${output ? '\n' : ''}${'  '.repeat(level)}${raw}`; };
+  for (const token of tokens) {
+    const element = token.element;
+    if (inline) {
+      output += token.raw;
+      if (element) inline += token.closing ? -1 : 1;
+      if (!inline) level--;
+      continue;
+    }
+    if (token.type === 'text') { if (token.raw.trim()) row(token.raw.trim()); continue; }
+    if (token.closing) { level = Math.max(0, level - 1); row(token.raw); continue; }
+    row(token.raw);
+    if (!element) continue;
+    level++;
+    if (element.mixed || element.empty) inline = 1;
+  }
+  return output;
 }
 
-function tokenizeGraphql(source) {
-  const tokens = [];
-  const re = /#[^\n]*|"""[\s\S]*?"""|"(?:\\.|[^"\\])*"|\$[A-Za-z_][\w]*|[A-Za-z_][\w]*|-?\d+(?:\.\d+)?|[{}()[\]!:$=@|,]/g;
-  let match;
-  while ((match = re.exec(source))) tokens.push(match[0]);
-  return tokens;
-}
+const GRAPHQL_TOKEN = /#[^\n]*|"""(?:\\"""|[^"]|"(?!""))*"""|"(?:\\.|[^"\\\n])*"|\$[A-Za-z_]\w*|[A-Za-z_]\w*|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|\.\.\.|[^\s]/g;
+function tokenizeGraphql(source) { return String(source).match(GRAPHQL_TOKEN) || []; }
 
 function formatGraphql(source) {
-  const tokens = tokenizeGraphql(String(source));
+  const tokens = tokenizeGraphql(source);
   if (!tokens.length) return String(source).trim();
   let indent = 0;
   let parenDepth = 0;
   let line = '';
   const lines = [];
+  const pad = () => '  '.repeat(Math.min(indent, MAX_FORMAT_DEPTH));
   const flush = () => {
-    if (line.trim()) lines.push(`${'  '.repeat(indent)}${line.trim()}`);
+    if (line.trim()) lines.push(`${pad()}${line.trim()}`);
     line = '';
   };
   const append = (token, padBefore = false) => { line += `${padBefore && line && !/\s$/.test(line) ? ' ' : ''}${token}`; };
   let previous = '';
+  let beforePrevious = '';
   for (const token of tokens) {
-    if (token.startsWith('#')) { flush(); lines.push(`${'  '.repeat(indent)}${token}`); previous = token; continue; }
-    if (token === '{') { append('{', true); flush(); indent++; previous = token; continue; }
-    if (token === '}') { flush(); indent = Math.max(0, indent - 1); line = '}'; flush(); previous = token; continue; }
-    if (token === '(' || token === '[') { append(token, false); parenDepth++; previous = token; continue; }
-    if (token === ')' || token === ']' || token === '!' || token === ',') { append(token, false); if (token === ')' || token === ']') parenDepth = Math.max(0, parenDepth - 1); previous = token; continue; }
-    if (token === ':') { append(':', false); line += ' '; previous = token; continue; }
-    if (token === '@' || token === '=' || token === '|') { append(token, true); line += token === '=' ? ' ' : ''; previous = token; continue; }
-    if (indent > 0 && parenDepth === 0 && line.trim() && previous !== ':' && previous !== '@' && previous !== '=') flush();
-    const needsSpace = line && !/[\s([{:$@=|]$/.test(line) && ![')', ']', '!', ','].includes(previous);
-    append(token, needsSpace);
+    const last = previous;
+    const spread = last === '...' || (last === 'on' && beforePrevious === '...');
+    beforePrevious = previous;
     previous = token;
+    if (token.startsWith('#')) { flush(); lines.push(`${pad()}${token}`); continue; }
+    if (token === '{' && parenDepth) { append('{', last !== '(' && last !== '['); parenDepth++; continue; }
+    if (token === '}' && parenDepth > 1) { append('}'); parenDepth--; continue; }
+    if (token === '{') { append('{', true); flush(); indent++; continue; }
+    if (token === '}') { flush(); indent = Math.max(0, indent - 1); line = '}'; flush(); continue; }
+    if (token === '(' || token === '[') { append(token, last === ':' || last === '='); parenDepth++; continue; }
+    if (token === ')' || token === ']') { append(token); parenDepth = Math.max(0, parenDepth - 1); continue; }
+    if (token === '!') { append(token); continue; }
+    if (token === ',') { append(token); line += ' '; continue; }
+    if (token === ':') { append(': '); continue; }
+    if (token === '=' || token === '|' || token === '&') { append(`${token} `, true); continue; }
+    if (token === '@') { append(token, true); continue; }
+    if (token === '...') { if (!parenDepth) flush(); append(token); continue; }
+    if (indent > 0 && parenDepth === 0 && line.trim() && !spread && ![':', '@', '=', '|', '&'].includes(last)) flush();
+    append(token, !!line && !/[\s([{$@]$/.test(line) && !(last === '...' && token !== 'on'));
   }
   flush();
-  return lines.join('\n');
+  const formatted = lines.join('\n');
+  // The formatter may only move whitespace. If any token changed, keep the
+  // author's text instead of corrupting an operation or schema.
+  const after = tokenizeGraphql(formatted);
+  return after.length === tokens.length && after.every((token, index) => token === tokens[index]) ? formatted : source;
+}
+
+// Re-indents valid JSON by copying tokens literally: JSON.parse + stringify
+// would round large integers, drop duplicate keys and reorder numeric ones.
+export function prettyJson(source) {
+  const text = String(source);
+  const parts = [];
+  let depth = 0;
+  let index = 0;
+  const newline = () => { parts.push('\n', '  '.repeat(depth)); };
+  const skip = () => { while (index < text.length && /\s/.test(text[index])) index++; };
+  while (index < text.length) {
+    const char = text[index];
+    if (char === '"') {
+      const start = index++;
+      while (index < text.length && text[index] !== '"') index += text[index] === '\\' ? 2 : 1;
+      parts.push(text.slice(start, ++index));
+    } else if (char === '{' || char === '[') {
+      index++; skip();
+      if (text[index] === '}' || text[index] === ']') { parts.push(char, text[index++]); continue; }
+      if (++depth > MAX_FORMAT_DEPTH) return text;
+      parts.push(char); newline();
+    } else if (char === '}' || char === ']') { depth = Math.max(0, depth - 1); newline(); parts.push(char); index++; }
+    else if (char === ',') { parts.push(char); newline(); index++; }
+    else if (char === ':') { parts.push(': '); index++; }
+    else if (/\s/.test(char)) index++;
+    else {
+      const start = index;
+      while (index < text.length && !/[\s,:{}[\]"]/.test(text[index])) index++;
+      parts.push(text.slice(start, index));
+    }
+  }
+  return parts.join('');
 }
 
 function formatHttp(source) {
@@ -213,18 +324,18 @@ function formatHttp(source) {
   const head = (parts.shift() || '').split(/\r?\n/).map((line, index) => index === 0 ? line.trim().replace(/\s+/g, ' ') : line.replace(/\s*:\s*/, ': ').trim());
   const body = parts.join('\n\n');
   const formattedBody = body && detectCodeLanguage(body, 'auto') === 'json' && jsonValidation(body).valid
-    ? JSON.stringify(JSON.parse(body), null, 2)
+    ? prettyJson(body)
     : body;
   return formattedBody ? `${head.join('\n')}\n\n${formattedBody}` : head.join('\n');
 }
 
 export function formatCode(value, requested = 'auto') {
-  const source = typeof value === 'string' ? value : JSON.stringify(value, null, 2);
+  const source = typeof value === 'string' ? value : String(JSON.stringify(value, null, 2));
   const checked = validateCode(source, requested);
   let formatted = source;
   if (checked.valid && source.trim()) {
-    if (checked.language === 'json') formatted = JSON.stringify(JSON.parse(source), null, 2);
-    else if (checked.language === 'xml' || checked.language === 'html') formatted = formatXml(source);
+    if (checked.language === 'json') formatted = prettyJson(source);
+    else if (checked.language === 'xml') formatted = formatXml(source);
     else if (checked.language === 'graphql') formatted = formatGraphql(source);
     else if (checked.language === 'http') formatted = formatHttp(source);
   }
@@ -233,51 +344,58 @@ export function formatCode(value, requested = 'auto') {
 
 function span(color, text) { return `<span style="color:${color}">${text}</span>`; }
 
-function highlightJson(source) {
-  return escCode(source).replace(/("(?:\\u[a-zA-Z0-9]{4}|\\[^u]|[^\\"])*"(\s*:)?|\btrue\b|\bfalse\b|\bnull\b|-?\d+(?:\.\d+)?(?:[eE][+\-]?\d+)?)/g, (match) => {
-    if (match.startsWith('"')) {
-      if (/:\s*$/.test(match)) return `${span(COLORS.key, match.replace(/:\s*$/, ''))}${span(COLORS.punctuation, ':')}`;
-      return span(COLORS.string, match);
-    }
-    if (match === 'true' || match === 'false') return span(COLORS.boolean, match);
-    if (match === 'null') return span(COLORS.null, match);
-    return span(COLORS.number, match);
-  }).replace(/[{}\[\],]/g, (match) => span(COLORS.punctuation, match));
-}
-
-function highlightXmlAttributes(source) {
-  return escCode(source).replace(/([A-Za-z_:][\w:.-]*)(\s*=\s*)("[^"]*"|'[^']*'|[^\s>]+)/g, (_match, name, equals, value) => `${span(COLORS.attribute, name)}${span(COLORS.punctuation, equals)}${span(COLORS.string, value)}`);
-}
-
-function highlightXml(source) {
-  const token = /<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|<\?[\s\S]*?\?>|<\/?[A-Za-z_][\w:.-]*(?:\s[^<>]*?)?\s*\/?\s*>/g;
+// Colors the matches of a token expression and escapes everything else.
+function paint(source, expression, colorOf) {
   let result = '';
   let cursor = 0;
-  let match;
-  while ((match = token.exec(source))) {
+  for (const match of source.matchAll(expression)) {
     result += escCode(source.slice(cursor, match.index));
-    const raw = match[0];
-    if (/^<!--|^<!\[CDATA|^<\?/.test(raw)) result += span(COLORS.comment, escCode(raw));
-    else {
-      const parts = /^(<\/?)([A-Za-z_][\w:.-]*)([\s\S]*?)(\/?>)$/.exec(raw);
-      result += `${span(COLORS.punctuation, escCode(parts[1]))}${span(COLORS.tag, escCode(parts[2]))}${highlightXmlAttributes(parts[3])}${span(COLORS.punctuation, escCode(parts[4]))}`;
-    }
-    cursor = match.index + raw.length;
+    const color = colorOf(match[0], match);
+    result += color ? span(color, escCode(match[0])) : escCode(match[0]);
+    cursor = match.index + match[0].length;
   }
   return result + escCode(source.slice(cursor));
 }
 
+function highlightJson(source) {
+  return paint(source, /"(?:\\.|[^"\\])*"|\b(?:true|false|null)\b|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|[{}[\],:]/g, (token, match) => {
+    if (token[0] === '"') {
+      let next = match.index + token.length;
+      while (source[next] === ' ') next++;
+      return source[next] === ':' ? COLORS.key : COLORS.string;
+    }
+    if (token === 'true' || token === 'false') return COLORS.boolean;
+    if (token === 'null') return COLORS.null;
+    return /[-\d]/.test(token[0]) ? COLORS.number : COLORS.punctuation;
+  });
+}
+
+function highlightXmlAttributes(source) {
+  return paint(source, /[A-Za-z_:][\w:.-]*|=|"[^"]*"|'[^']*'/g, (token) => (token === '=' ? COLORS.punctuation : /^["']/.test(token) ? COLORS.string : COLORS.attribute));
+}
+
+function highlightXml(source) {
+  return xmlTokens(source).map((token) => {
+    if (token.type === 'text') return escCode(token.raw);
+    if (token.type === 'comment') return span(COLORS.comment, escCode(token.raw));
+    const open = token.closing ? '</' : '<';
+    const close = token.selfClosing ? '/>' : '>';
+    const attributes = token.raw.slice(open.length + token.name.length, token.raw.length - close.length);
+    return `${span(COLORS.punctuation, escCode(open))}${span(COLORS.tag, escCode(token.name))}${highlightXmlAttributes(attributes)}${span(COLORS.punctuation, escCode(close))}`;
+  }).join('');
+}
+
+const GRAPHQL_KEYWORD = /^(?:query|mutation|subscription|fragment|on|type|interface|input|enum|scalar|schema|directive|extend|implements|repeatable)$/;
 function highlightGraphql(source) {
-  const token = /#[^\n]*|"""[\s\S]*?"""|"(?:\\.|[^"\\])*"|\$[A-Za-z_][\w]*|\b(?:query|mutation|subscription|fragment|on|type|interface|input|enum|scalar|schema|directive|extend|implements|repeatable)\b|\b(?:true|false|null)\b|-?\d+(?:\.\d+)?|[{}()[\]!:$=@|]/g;
-  return escCode(source).replace(token, (match) => {
-    if (match.startsWith('#')) return span(COLORS.comment, match);
-    if (match.startsWith('"')) return span(COLORS.string, match);
-    if (match.startsWith('$')) return span(COLORS.variable, match);
-    if (/^(?:true|false)$/.test(match)) return span(COLORS.boolean, match);
-    if (match === 'null') return span(COLORS.null, match);
-    if (/^-?\d/.test(match)) return span(COLORS.number, match);
-    if (/^[{}()[\]!:$=@|]$/.test(match)) return span(COLORS.punctuation, match);
-    return span(COLORS.keyword, match);
+  return paint(source, GRAPHQL_TOKEN, (token) => {
+    if (token[0] === '#') return COLORS.comment;
+    if (token[0] === '"') return COLORS.string;
+    if (token[0] === '$' && token.length > 1) return COLORS.variable;
+    if (token === 'true' || token === 'false') return COLORS.boolean;
+    if (token === 'null') return COLORS.null;
+    if (/^-?\d/.test(token)) return COLORS.number;
+    if (/^(?:\.\.\.|[{}()[\]!:$=@|&,])$/.test(token)) return COLORS.punctuation;
+    return GRAPHQL_KEYWORD.test(token) ? COLORS.keyword : null;
   });
 }
 
@@ -289,7 +407,7 @@ function highlightHttp(source) {
 }
 
 function highlightShell(source) {
-  return escCode(source).replace(/(^|\n)(\s*)(curl|npm|node|pnpm|yarn|export)\b|(--?[\w-]+)|("(?:\\.|[^"\\])*")|('(?:\\.|[^'\\])*')/g, (_match, lineStart, space, command, flag, doubleQuote, singleQuote) => {
+  return escCode(source).replace(/(^|\n)([ \t]*)(curl|npm|node|pnpm|yarn|export)\b|(--?[\w-]+)|("(?:\\.|[^"\\])*")|('(?:\\.|[^'\\])*')/g, (_match, lineStart, space, command, flag, doubleQuote, singleQuote) => {
     if (command) return `${lineStart || ''}${space || ''}${span(COLORS.keyword, command)}`;
     if (flag) return span(COLORS.variable, flag);
     return span(COLORS.string, doubleQuote || singleQuote || '');
@@ -297,34 +415,53 @@ function highlightShell(source) {
 }
 
 function highlightText(source) {
-  return escCode(source)
-    .replace(/(https?:\/\/[^\s<]+)/g, (_match, url) => span(COLORS.tag, url));
+  return paint(source, /https?:\/\/[^\s<]+/g, () => COLORS.tag);
 }
 
 // Template braces are punctuation in several language highlighters. Protect
 // complete tokens and the currently typed prefix before syntax highlighting,
 // then restore a nested span so inline completion remains legible inside JSON
 // strings, XML attributes and headers.
-function protectTemplates(source) {
+function protectTemplates(value) {
+  const source = String(value);
   const tokens = [];
-  const protectedSource = String(source).replace(/\{\{\s*[^{}\r\n]*?\s*\}\}|\{\{\s*[A-Za-z_$][^\s{}"'`]*/g, (token) => {
-    const marker = `\uE000${tokens.length}\uE001`;
-    tokens.push({ marker, token, complete: token.endsWith('}}') });
-    return marker;
-  });
-  return { source: protectedSource, tokens };
+  let output = '';
+  let cursor = 0;
+  let start = 0;
+  while ((start = source.indexOf('{{', start)) >= 0) {
+    let end = start + 2;
+    while (end < source.length && !/[{}\r\n]/.test(source[end])) end++;
+    const complete = source.startsWith('}}', end);
+    if (complete) end += 2;
+    else {
+      const partial = /^\{\{[ \t]*[A-Za-z_$][^\s{}"'`]*/.exec(source.slice(start, end));
+      if (!partial) { start += 2; continue; }
+      end = start + partial[0].length;
+    }
+    output += `${source.slice(cursor, start)}\uE000${tokens.length}\uE001`;
+    tokens.push({ token: source.slice(start, end), complete });
+    cursor = start = end;
+  }
+  return { source: output + source.slice(cursor), tokens };
 }
 
 function restoreTemplates(markup, tokens) {
-  return tokens.reduce((result, { marker, token, complete }) => result.split(marker).join(
-    `<span style="color:${COLORS.template};font-weight:600;${complete ? '' : 'text-decoration:underline wavy rgba(232,184,138,.72);text-underline-offset:3px;'}">${escCode(token)}</span>`), markup);
+  if (!tokens.length) return markup;
+  // Highlighters may color the digits of a marker, so allow markup inside it.
+  return markup.replace(/\uE000(?:<span[^>]*>)?(\d+)(?:<\/span>)?\uE001/g, (match, index) => {
+    const entry = tokens[index];
+    if (!entry) return match;
+    return `<span style="color:${COLORS.template};font-weight:600;${entry.complete ? '' : 'text-decoration:underline wavy var(--code-template);text-underline-offset:3px;'}">${escCode(entry.token)}</span>`;
+  });
 }
 
 export function highlightCode(value, requested = 'auto', opts = {}) {
   const presentation = opts.format === false
     ? { language: detectCodeLanguage(value, requested), formatted: String(value == null ? '' : value) }
     : formatCode(value, requested);
-  const templates = protectTemplates(presentation.formatted);
+  if (presentation.formatted.length > MAX_HIGHLIGHT_CHARS) return escCode(presentation.formatted);
+  // Captured traffic is not a template: `templates: false` shows it literally.
+  const templates = opts.templates === false ? { source: presentation.formatted, tokens: [] } : protectTemplates(presentation.formatted);
   const source = templates.source;
   let highlighted;
   if (presentation.language === 'json') highlighted = highlightJson(source);
@@ -340,9 +477,9 @@ export function codeStatus(value, requested = 'auto') {
   const presentation = formatCode(value, requested);
   if (!presentation.source.trim()) return { ...presentation, text: `${presentation.label} ready` };
   if (!presentation.valid) return { ...presentation, text: `Line ${presentation.line}, col ${presentation.column} · ${presentation.message}` };
-  if (presentation.language === 'graphql') return { ...presentation, text: 'GraphQL structure balanced — validating SDL' };
+  if (presentation.language === 'graphql') return { ...presentation, text: '' };
   if (presentation.language === 'xml') return { ...presentation, text: 'Valid XML' };
   if (presentation.language === 'html') return { ...presentation, text: 'Valid HTML' };
   if (presentation.language === 'json') return { ...presentation, text: 'Valid JSON' };
-  return { ...presentation, text: `${presentation.label} formatted` };
+  return { ...presentation, text: '' };
 }

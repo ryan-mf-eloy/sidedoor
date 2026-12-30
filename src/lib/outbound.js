@@ -4,6 +4,8 @@
 import { buildOutboundHmacHeaders } from './hmac.js';
 import { EventConfigError, isRetryableDelivery, redactEventUrl, redactHeaders, redactResponseBody, validateHeader, validateRenderedEventUrl } from './eventConfig.js';
 import { renderEventTemplate } from './eventTemplate.js';
+import { isJsonType } from './template.js';
+import { HOP_HEADER, hopCount, targetProblem } from './target.js';
 
 const RESPONSE_BODY_LIMIT = 40_000;
 
@@ -70,13 +72,16 @@ export function buildOutboundEventRequest(event, context, now = Date.now()) {
     const [safeName, safeValue] = validateHeader(name, renderEventTemplate(value, context));
     headers[safeName] = safeValue;
   }
-  const payload = renderEventTemplate(request.payload || '', context);
+  const payload = renderEventTemplate(request.payload || '', context, { json: isJsonType(headers[findHeader(headers, 'content-type')] || request.contentType) });
   if (request.contentType && !findHeader(headers, 'content-type')) headers['Content-Type'] = request.contentType;
   const method = String(request.method || 'POST').toUpperCase();
   const omitBody = method === 'GET' || method === 'HEAD';
   const sentBody = omitBody ? '' : payload;
   const target = addAuth(parsedUrl.toString(), headers, request.auth);
-  const hmacHeaders = buildOutboundHmacHeaders(request.hmac, { body: sentBody, now });
+  const hmacHeaders = buildOutboundHmacHeaders(request.hmac, {
+    body: sentBody, now, url: target, query: Object.fromEntries(parsedUrl.searchParams),
+    form: /x-www-form-urlencoded/i.test(headers['Content-Type'] || '') ? Object.fromEntries(new URLSearchParams(sentBody)) : null,
+  });
   Object.assign(headers, hmacHeaders);
   return {
     url: target,
@@ -92,16 +97,20 @@ export function buildOutboundEventRequest(event, context, now = Date.now()) {
 function safeError(error, timedOut, unsafeUrl = '', safeUrl = '') {
   if (timedOut) return 'Request timed out';
   if (error && error.name === 'AbortError') return 'Request aborted';
-  let message = String(error && error.message || error || 'Request failed');
+  // fetch only says "fetch failed"; the reason is one level down.
+  const cause = error && error.cause;
+  let message = String(cause && (cause.code || cause.message) || error && error.message || error || 'Request failed');
   if (unsafeUrl) message = message.split(unsafeUrl).join(safeUrl || '[redacted URL]');
   return message.slice(0, 1_000);
 }
 
-export async function sendOutboundEvent(event, context, { fetchImpl = globalThis.fetch, signal, now = Date.now } = {}) {
+export async function sendOutboundEvent(event, context, { fetchImpl = globalThis.fetch, signal, now = Date.now, deliveryId = '', adminPort } = {}) {
   const startedAt = now();
   let built;
   try {
     built = buildOutboundEventRequest(event, context, startedAt);
+    const problem = targetProblem(built.url, { adminPort });
+    if (problem) throw new EventConfigError(problem, 'request.url');
   } catch (error) {
     return {
       ok: false, retryable: false, kind: 'configuration', error: safeError(error, false), durationMs: now() - startedAt,
@@ -109,6 +118,7 @@ export async function sendOutboundEvent(event, context, { fetchImpl = globalThis
     };
   }
 
+  const hop = hopCount(context && context.request && context.request.headers);
   const controller = new AbortController();
   let timedOut = false;
   const onAbort = () => controller.abort();
@@ -120,7 +130,7 @@ export async function sendOutboundEvent(event, context, { fetchImpl = globalThis
   try {
     const response = await fetchImpl(built.url, {
       method: built.method,
-      headers: built.headers,
+      headers: { ...built.headers, [HOP_HEADER]: String(hop + 1), ...(deliveryId ? { 'X-Sidedoor-Delivery-Id': deliveryId } : {}) },
       body: built.body,
       // Do not follow redirects. Keeping the response visible lets the
       // retry classifier treat 3xx as the required final delivery failure.
@@ -130,7 +140,7 @@ export async function sendOutboundEvent(event, context, { fetchImpl = globalThis
     const responseHeaders = {};
     response.headers.forEach((value, name) => { responseHeaders[name] = value; });
     let responseBody = '';
-    try { responseBody = redactResponseBody((await response.text()).slice(0, RESPONSE_BODY_LIMIT)); } catch { responseBody = ''; }
+    try { responseBody = redactResponseBody(await response.text()).slice(0, RESPONSE_BODY_LIMIT); } catch { responseBody = ''; }
     const ok = response.status >= 200 && response.status < 300;
     return {
       ok, retryable: !ok && isRetryableDelivery(response.status), kind: ok ? 'succeeded' : 'response',
