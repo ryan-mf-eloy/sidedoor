@@ -13,6 +13,7 @@ const SCREENS = [
   ['agents', 'agents/:tab'],
   ['agent-item', 'agents/:tab/:item'],
   ['settings', 'settings'],
+  ['help', 'help'],
   ['tests', 'tests'],
   ['test-runs', 'test-runs'],
   ['test-environments', 'test-environments'],

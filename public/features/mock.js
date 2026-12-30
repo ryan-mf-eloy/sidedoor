@@ -1,5 +1,4 @@
 // Behavior of an HTTP mock: routes, responses, rules, memory and callbacks.
-import { openSendEvent } from './events.js';
 import { h } from '../core/vdom.js';
 import * as api from '../core/api.js';
 import { number, plural, t } from '../core/i18n.js';
@@ -9,6 +8,8 @@ import { behaviorDraft, behaviorForApi, eventDraft, eventForApi, headersFromText
 import { badge, button, code, codeEditor, confirm, dialogView, field, input, method, METHODS, miniToggle, moreMenu, note, saveBar, searchInput, select, status as statusMark, suggest, templateInput, templateSuggestions, textarea, toggle } from '../components/base.js';
 import { PROVIDERS } from './lists.js';
 import { credentials } from './endpoint.js';
+import { answerText } from './how.js';
+import { flowTabs } from '../components/flow.js';
 
 const base = (endpoint) => `/endpoints/${endpoint.id}`;
 const reload = async (endpoint) => { const fresh = await loadEndpoint(endpoint.id); refreshLists(); return fresh; };
@@ -35,6 +36,9 @@ const pick = (route) => replaceQuery({ ...state.route.query, route: route.id || 
 export function mockBehavior(endpoint) {
   const routes = visible(routesOf(endpoint).map((route) => ({ ...route, id: route.id })));
   const chosen = routes.find((route) => route.id && route.id === state.route.query.route) || routes[0];
+  const other = state.route.query.route === 'other';
+  const { record } = endpoint;
+  const passed = record && record.mode !== 'off' && record.target ? record.target.replace(/^\w+:\/\//, '') : null;
   const search = state.busy.routeSearch || '';
   const shown = routes.filter((route) => `${route.methods.join(' ')} ${route.path} ${route.name}`.toLowerCase().includes(search.toLowerCase()));
   return [
@@ -50,11 +54,11 @@ export function mockBehavior(endpoint) {
     h('div', { class: 'split routes' },
       h('div', { class: 'stack tight' },
         routes.length > 8 && searchInput(t('Search routes'), search, (v) => { state.busy.routeSearch = v; update(); }),
-        h('nav', { class: 'card flush route-list', 'aria-label': t('Routes') }, shown.map((route) => h('button', { key: keyOf(route), type: 'button', class: 'list-row', 'aria-current': route === chosen ? 'true' : undefined, onclick: () => { pick(route); update(); } },
+        h('nav', { class: 'card flush route-list', 'aria-label': t('Routes') }, shown.map((route) => h('button', { key: keyOf(route), type: 'button', class: 'list-row', 'aria-current': route === chosen && !other ? 'true' : undefined, onclick: () => { pick(route); update(); } },
           h('span', { class: 'grow' }, h('span', { class: 'row wrap', style: 'gap:2px 6px' }, route.methods.map((name) => h('span', { key: name }, method(name))), h('code', { class: `break ${route.enabled ? '' : 'muted'}` }, route.path, route.pathMode === 'prefix' && '/…')), route.name && h('span', { class: 'small muted' }, route.name)),
-          !route.enabled && badge(t('Off')), Object.entries(state.forms).some(([key, entry]) => key.startsWith(`ep-${endpoint.id}-${keyOf(route)}-`) && isDirty(entry)) && badge(t('Unsaved'), 'warning'))), !shown.length && h('p', { class: 'small muted', style: 'padding:12px' }, t('Nothing found')))),
-      h('div', { key: keyOf(chosen), class: 'stack' }, routeEditor(endpoint, chosen))),
-    recording(endpoint),
+          !route.enabled && badge(t('Off')), Object.entries(state.forms).some(([key, entry]) => key.startsWith(`ep-${endpoint.id}-${keyOf(route)}-`) && isDirty(entry)) && badge(t('Unsaved'), 'warning'))), !shown.length && h('p', { class: 'small muted', style: 'padding:12px' }, t('Nothing found')),
+          h('button', { key: 'other', type: 'button', class: 'list-row', 'aria-current': other ? 'true' : undefined, onclick: () => { pick({ id: 'other' }); update(); } }, h('span', { class: 'grow' }, t('Any other call')), h('span', { class: 'small muted ellipsis' }, passed ? `→ ${passed}` : '404')))),
+      other ? h('div', { key: 'other', class: 'stack' }, recording(endpoint)) : h('div', { key: keyOf(chosen), class: 'stack' }, routeEditor(endpoint, chosen))),
   ];
 }
 // One thing at a time: what is answered, when another answer is chosen, what is
@@ -62,18 +66,20 @@ export function mockBehavior(endpoint) {
 function routeEditor(endpoint, route) {
   const drafts = (...names) => Object.entries(state.forms).some(([key, entry]) => names.some((name) => key.startsWith(formKey(endpoint, route, name))) && isDirty(entry));
   const callbackCount = route.scenarios.reduce((sum, item) => sum + (item.events || []).length, 0);
+  const ruleCount = visible(route.matchRules).length;
+  const unsaved = (...names) => (drafts(...names) ? badge(t('Unsaved'), 'warning') : null);
+  // In the order a call goes through them.
   const parts = [
-    ['responses', t('Responses'), visible(route.scenarios).length, drafts('scenario-', 'order')],
-    ['rules', t('Rules'), visible(route.matchRules).length, drafts('match-')],
-    ['callbacks', t('Callbacks'), callbackCount, false],
-    ['route', t('Address and checks'), 0, drafts('address', 'schemacheck')],
+    { id: 'route', icon: 'globe', title: t('Address and checks'), text: `${route.methods.join(', ')} ${route.path}${route.validation ? ` · ${t('body checked')}` : ''}`, mark: unsaved('address', 'schemacheck') },
+    { id: 'rules', icon: 'compare', title: t('Rules'), text: ruleCount ? plural(ruleCount, '{n} rule picks the answer', '{n} rules pick the answer') : t('None: the same answer for all'), off: !ruleCount, mark: unsaved('match-') },
+    { id: 'responses', icon: 'replay', title: t('Responses'), text: answerText({ ...route, scenarios: visible(route.scenarios) }), mark: unsaved('scenario-', 'order') },
+    { id: 'callbacks', icon: 'send', title: t('Callbacks'), text: callbackCount ? plural(callbackCount, '{n} is sent afterwards', '{n} are sent afterwards') : t('None: nothing is sent afterwards'), off: !callbackCount },
   ];
-  const part = parts.some(([id]) => id === state.route.query.part) ? state.route.query.part : 'responses';
+  const part = parts.some(({ id }) => id === state.route.query.part) ? state.route.query.part : 'responses';
   const show = (id) => { replaceQuery({ ...state.route.query, part: id === 'responses' ? undefined : id }); update(); };
-  const keys = (event) => { const step = { ArrowRight: 1, ArrowLeft: -1 }[event.key]; if (!step) return; event.preventDefault(); const next = parts[(parts.findIndex(([id]) => id === part) + step + parts.length) % parts.length][0]; show(next); requestAnimationFrame(() => { const tab = document.getElementById(`part-${next}`); if (tab) tab.focus(); }); };
   return [
     routeHead(endpoint, route),
-    h('div', { class: 'tabs', role: 'tablist', 'aria-label': t('Parts of this route'), onkeydown: keys }, parts.map(([id, label, count, unsaved]) => h('button', { key: id, type: 'button', role: 'tab', id: `part-${id}`, 'aria-selected': String(id === part), 'aria-controls': 'part-panel', tabindex: id === part ? '0' : '-1', onclick: () => show(id) }, label, count > 0 && h('span', { class: 'muted' }, number(count)), unsaved && badge(t('Unsaved'), 'warning')))),
+    flowTabs(parts, part, show, t('Parts of this route')),
     h('div', { id: 'part-panel', key: part, class: 'stack', role: 'tabpanel', 'aria-labelledby': `part-${part}` },
       part === 'responses' && responses(endpoint, route), part === 'rules' && matching(endpoint, route), part === 'callbacks' && routeCallbacks(endpoint, route),
       part === 'route' && [routeCard(endpoint, route), schemaCheck({ key: formKey(endpoint, route, 'schemacheck'), validation: route.validation, save: async (validation) => { const fresh = await patchRoute(endpoint, route, { validation }); await reload(endpoint); return fresh; } })]),
@@ -82,7 +88,6 @@ function routeEditor(endpoint, route) {
 function routeHead(endpoint, route) {
   const remove = () => { removeWithUndo(route.id, `/routes/${route.id}`, t('Route {path} deleted', { path: route.path }), () => reload(endpoint)); pick({ id: null }); };
   return h('div', { class: 'row wrap' }, h('h3', { class: 'grow break' }, `${route.methods.join(', ')} ${route.path}`),
-    button(t('Call it'), () => openSendEvent(endpoint, route), { small: true, icon: 'play' }),
     !route.id && routesOf(endpoint).length > 1 && badge(t('Main route')),
     route.id && [miniToggle(t('This route is on'), route.enabled, () => mutate(async () => { await patchRoute(endpoint, route, { enabled: !route.enabled }); await reload(endpoint); })), button('', remove, { small: true, kind: 'ghost', icon: 'trash', label: t('Delete route') })]);
 }
@@ -207,11 +212,12 @@ function responses(endpoint, route) {
     await reload(endpoint);
   };
   return h('section', { class: 'card stack' },
-    h('div', { class: 'row wrap' }, h('div', { class: 'grow' }, h('h3', {}, t('Responses')), h('p', { class: 'small muted' }, sequence ? t('Each call gets the next response.') : random ? t('Each call gets one of them, more often the heavier ones.') : t('The active response answers unless a rule picks another.'))), button(t('Add response'), () => add(), { small: true, icon: 'plus' })),
+    h('div', { class: 'row wrap' }, h('div', { class: 'grow' }, h('h3', {}, t('Responses')), h('p', { class: 'small muted' }, sequence ? t('Each call gets the next response.') : random ? t('Each call gets one of them, more often the heavier ones.') : list.length > 1 ? t('The active one answers. Switch to another to see how your app copes with it.') : t('What this route answers. Add another, such as an error, and switch between them.'))), button(t('Add response'), () => add(), { small: true, icon: 'plus' })),
     list.length > 1 && responseOrder(endpoint, route),
-    list.length > 0 && h('div', { class: 'card inset flush' }, list.map((item) => h('button', { key: item.id, type: 'button', class: 'list-row', 'aria-current': chosen && item.id === chosen.id ? 'true' : undefined, onclick: () => choose(item.id) },
+    list.length > 0 && h('div', { class: 'card inset flush' }, list.map((item) => h('div', { key: item.id, class: 'list-row response-row', 'aria-current': chosen && item.id === chosen.id ? 'true' : undefined }, h('button', { type: 'button', class: 'row grow', onclick: () => choose(item.id) },
       statusMark(item.status), h('span', { class: 'grow ellipsis' }, item.name),
-      item.behavior && item.behavior.fault && badge(t(FAULTS[item.behavior.fault]), 'warning'), item.behavior && item.behavior.stream && badge(t('Stream'), 'info'), item.delay > 0 && h('span', { class: 'small muted' }, `${number(item.delay)} ms`), !sequence && !random && item.active && badge(t('Active response'), 'success'), isDirty(state.forms[formKey(endpoint, route, `scenario-${item.id}`)]) && badge(t('Unsaved'), 'warning')))),
+      item.behavior && item.behavior.fault && badge(t(FAULTS[item.behavior.fault]), 'warning'), item.behavior && item.behavior.stream && badge(t('Stream'), 'info'), item.delay > 0 && h('span', { class: 'small muted' }, `${number(item.delay)} ms`), isDirty(state.forms[formKey(endpoint, route, `scenario-${item.id}`)]) && badge(t('Unsaved'), 'warning')),
+    !sequence && !random && (item.active ? badge(t('Active response'), 'success') : button(t('Make active'), () => mutate(async () => { await api.post(`/scenarios/${item.id}/activate`); await reload(endpoint); }), { small: true, label: t('Make {name} active', { name: item.name }) }))))),
     chosen ? h('div', { key: chosen.id, class: 'stack' }, scenarioEditor(endpoint, route, chosen, list, add)) : h('p', { class: 'small muted' }, t('No responses')));
 }
 const FAULTS = { close: 'Close without answering', reset: 'Reset the connection', truncate: 'Cut the answer in half', hang: 'Never answer', slow: 'Send very slowly', 'invalid-json': 'Send broken JSON' };
@@ -229,7 +235,6 @@ function scenarioEditor(endpoint, route, scenario, list, add) {
   const unusual = extra.fault || extra.stream || extra.actions.length || extra.raw || extra.delayMax !== '';
   return h('form', { class: 'stack', onsubmit: (event) => { event.preventDefault(); save(); } },
     h('div', { class: 'row wrap' }, h('h3', { class: 'grow' }, scenario.name),
-      !sequence && !random && !scenario.active && button(t('Make active'), () => mutate(async () => { await api.post(`/scenarios/${scenario.id}/activate`); await reload(endpoint); }), { small: true, icon: 'check' }),
       button(t('Duplicate'), () => add(scenario), { small: true, icon: 'copy' }),
       list.length > 1 && button('', () => removeWithUndo(scenario.id, `/scenarios/${scenario.id}`, t('Response “{name}” deleted', { name: scenario.name }), () => reload(endpoint)), { small: true, kind: 'ghost', icon: 'trash', label: t('Delete response') })),
     field(t('Name'), input(value.name, change('name')), { error: errors.name, id: 'sc-name' }),
@@ -282,7 +287,7 @@ function matching(endpoint, route) {
     change('then', created.id);
   };
   return h('section', { class: 'card stack' },
-    h('div', { class: 'row wrap' }, h('div', { class: 'grow' }, h('h3', {}, t('Choose a response by request')), h('p', { class: 'small muted' }, t('The first rule that matches decides, whatever response is active.'))), button(t('Add rule'), add, { small: true, icon: 'plus', disabled: !route.scenarios.length })),
+    h('div', { class: 'row wrap' }, h('div', { class: 'grow' }, h('h3', {}, t('Choose a response by request')), h('p', { class: 'small muted' }, t('The first rule that matches decides, whatever response is active.'), !list.length && ` ${t('For example: when the body field amount is greater than 10000, answer “Declined”.')}`)), button(t('Add rule'), add, { small: true, icon: 'plus', disabled: !route.scenarios.length })),
     list.map((rule, i) => {
       const read = (r) => ({ when: r.when, key: r.key || '', op: r.op, value: r.value || '', then: r.then, enabled: !!r.enabled, match: (r.conditions && r.conditions.match) || 'all', more: ((r.conditions && r.conditions.items) || []).map((item) => ({ when: item.when, key: item.key || '', op: item.op, value: item.value || '' })) });
       const entry = form(formKey(endpoint, route, `match-${rule.id}`), read(rule));
@@ -322,8 +327,8 @@ function recording(endpoint) {
   const { value, errors } = entry;
   const save = () => submit(entry, async (v) => { const fresh = await api.patch(base(endpoint), { record: v.target.trim() ? v : null }); state.endpoint = fresh; return read(fresh); });
   return h('form', { class: 'card stack', onsubmit: (event) => { event.preventDefault(); save(); } },
-    h('div', {}, h('h3', {}, t('Use the real API')), h('p', { class: 'small muted' }, t('Pass calls on to it. Answers you keep become routes, without cookies and credentials.'))),
-    h('div', { class: 'grid2' }, field(t('Address of the real API'), input(value.target, (v) => edit(entry, (f) => { f.target = v; }), { mono: true, placeholder: 'https://api.example.com' }), { id: 'rec-target', error: errors['record.target'] || errors.record }), field(t('Pass on'), select(value.mode, [['off', t('Never')], ['record', t('Every call, and keep the answers')], ['fallback', t('Only when no route answers')]], (v) => edit(entry, (f) => { f.mode = v; })), { id: 'rec-mode' })),
+    h('div', {}, h('h3', {}, t('Calls that fit no route')), h('p', { class: 'small muted' }, t('They get status 404. If the real API exists, they can go on to it, and its answers can become routes here. Cookies and credentials are not kept.'))),
+    h('div', { class: 'grid2' }, field(t('Address of the real API'), input(value.target, (v) => edit(entry, (f) => { f.target = v; }), { mono: true, placeholder: 'https://api.example.com' }), { id: 'rec-target', error: errors['record.target'] || errors.record }), field(t('Pass on'), select(value.mode, [['off', t('Nothing')], ['fallback', t('Only calls that fit no route')], ['record', t('Every call, and keep the answers as routes')]], (v) => edit(entry, (f) => { f.mode = v; })), { id: 'rec-mode' })),
     saveBar(entry, save));
 }
 async function openMemory(endpoint) {
@@ -349,7 +354,7 @@ async function openMemory(endpoint) {
 function callbacks(endpoint, scenario, others = []) {
   const list = visible([...(scenario.events || [])].sort((a, b) => a.position - b.position));
   return h('section', { class: 'card stack' },
-    h('div', { class: 'row wrap' }, h('div', { class: 'grow' }, h('h3', {}, t('Callbacks')), h('p', { class: 'small muted' }, t('Requests sent to your app after this response, in this order.'))),
+    h('div', { class: 'row wrap' }, h('div', { class: 'grow' }, h('h3', {}, t('Callbacks')), h('p', { class: 'small muted' }, t('Requests sent to your app after this response, in this order.'), !list.length && ` ${t('For example: a payment API answers “processing”, and two seconds later sends a webhook that says “paid”.')}`)),
       list.length > 0 && button(t('Run now'), () => testCallbacks(endpoint, scenario), { small: true, icon: 'play' }), button(t('Add callback'), () => editCallback(endpoint, scenario, null, others), { small: true, icon: 'plus' })),
     list.length > 0 && h('div', { class: 'card inset flush' }, list.map((event, i) => h('div', { key: event.id, class: 'list-row' },
       h('div', { class: 'grow' }, h('button', { type: 'button', class: 'link strong', onclick: () => editCallback(endpoint, scenario, event) }, event.name), h('div', { class: 'mono muted ellipsis' }, `${event.request.method} ${event.request.url}`),

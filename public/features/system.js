@@ -7,6 +7,7 @@ import { closeDialog, edit, form, mutate, openDialog, set, state, submit, update
 import { go, href, refreshLists, loadAccess, loadAgents, loadApprovals, loadStorage } from '../core/data.js';
 import { badge, button, check, clientLogo, code, confirm, copyButton, dialogView, empty, field, input, linkButton, loading, moreMenu, note, saveBar, segmented, select, textarea, toggle, urlBox } from '../components/base.js';
 import { retentionFields } from './endpoint.js';
+import { flow } from '../components/flow.js';
 import { fileInput } from './import.js';
 import { numeric } from '../core/drafts.js';
 
@@ -75,13 +76,15 @@ export function accessScreen() {
   const checks = provider === 'tailscale' && access.setup && !on ? checklist(access.setup) : null;
   return h('div', { class: 'page' },
     h('div', { class: 'page-head' }, h('div', { class: 'grow' }, h('h1', {}, t('Public access')), h('p', { class: 'muted' }, t('Lets providers on the internet reach your endpoints on this computer.'))), button(t('Check again'), () => act('/funnel/refresh'), { disabled: state.busy.funnel }),
-      on ? button(state.busy.funnel ? t('Working…') : t('Turn off'), () => act('/funnel/disable', t('Public access is off')), { kind: 'danger', disabled: state.busy.funnel }) : button(state.busy.funnel ? t('Working…') : t('Turn on…'), enable, { kind: 'primary', disabled: state.busy.funnel || !access.endpoints.length })),
-    h('section', { class: 'card stack' }, h('div', { class: 'row' }, h('span', { class: `dot ${on ? 'success' : ''}` }), h('h2', { class: 'grow' }, on ? t('On since {time}', { time: relative(funnel.since) }) : t('Off'))),
-      urlBox(access.baseUrls.local, 'base-local', t('Local')), on && funnel.base_url && urlBox(access.baseUrls.publicBase || funnel.base_url, 'base-public', t('Public')),
-      on && open.length > 0 && note('warning', plural(open.length, '{n} endpoint accepts anyone.', '{n} endpoints accept anyone.'))),
-    !on && (access.providers || []).length > 1 && h('section', { class: 'stack tight' }, h('h2', {}, t('Through')), h('div', { class: 'grid2', role: 'radiogroup', 'aria-label': t('Through') }, access.providers.map((id) => { const [name, text] = TUNNELS[id] || [id, '']; return h('button', { key: id, type: 'button', role: 'radio', 'aria-checked': String(id === provider), class: 'choice', onclick: () => { state.busy.tunnel = id; update(); } }, h('span', {}, h('span', { class: 'strong' }, name), h('br', {}), h('span', { class: 'small muted' }, t(text)))); }))),
+      on && button(state.busy.funnel ? t('Working…') : t('Turn off'), () => act('/funnel/disable', t('Public access is off')), { kind: 'danger', disabled: state.busy.funnel })),
+    h('section', { class: 'card stack' }, h('div', { class: 'row' }, h('span', { class: `dot ${on ? 'success' : ''}` }), h('h2', { class: 'grow' }, on ? t('On since {time}', { time: relative(funnel.since) }) : t('Off: only this computer reaches your endpoints'))),
+      flow([{ icon: 'globe', title: t('A service on the internet'), text: t('Stripe, GitHub, a colleague…') }, { icon: 'lock', off: !on, title: on ? t('Comes through a tunnel') : t('Cannot come through yet'), text: (TUNNELS[provider] || [provider])[0] }, { icon: 'inbox', title: t('Your endpoints'), text: String(access.baseUrls.local).replace(/^https?:\/\//, '') }]),
+      on && funnel.base_url && urlBox(access.baseUrls.publicBase || funnel.base_url, 'base-public', t('Public')),
+      on && open.length > 0 && note('warning', plural(open.length, '{n} endpoint accepts anyone.', '{n} endpoints accept anyone.')), h('p', { class: 'small muted' }, t('This window and its data are never published.'))),
+    !on && (access.providers || []).length > 1 && h('section', { class: 'stack tight' }, h('h2', {}, t('1. Choose a tunnel')), h('div', { class: 'grid2', role: 'radiogroup', 'aria-label': t('Tunnel') }, access.providers.map((id) => { const [name, text] = TUNNELS[id] || [id, '']; return h('button', { key: id, type: 'button', role: 'radio', 'aria-checked': String(id === provider), class: 'choice', onclick: () => { state.busy.tunnel = id; update(); } }, h('span', {}, h('span', { class: 'strong' }, name), h('br', {}), h('span', { class: 'small muted' }, t(text)))); }))),
     checks,
-    access.endpoints.some((item) => item.type === 'inspector') && h('section', { class: 'card stack' }, h('h2', {}, on ? t('Now, at the provider') : t('Then, at the provider')), h('ol', { class: 'steps' },
+    !on && h('section', { class: 'card row wrap' }, h('div', { class: 'grow' }, h('h2', {}, t('2. Turn it on')), h('p', { class: 'small muted' }, access.endpoints.length ? t('You see what becomes reachable first, and confirm it.') : t('Create an endpoint first.'))), button(state.busy.funnel ? t('Working…') : t('Turn on…'), enable, { kind: 'primary', disabled: state.busy.funnel || !access.endpoints.length })),
+    access.endpoints.some((item) => item.type === 'inspector') && h('section', { class: 'card stack' }, h('h2', {}, on ? t('Now, at the provider') : t('3. Then, at the provider')), h('ol', { class: 'steps' },
       h('li', {}, h('div', { class: 'grow' }, t('Copy the public address of your webhook.'), on && h('div', { class: 'card inset flush', style: 'margin-top:8px' }, access.endpoints.filter((item) => item.type === 'inspector' && item.urls.public).map((item) => h('div', { key: item.id, class: 'list-row' }, h('span', { class: 'strong' }, item.name), h('code', { class: 'grow break small' }, item.urls.public), copyButton(item.urls.public, `pub-${item.id}`)))))),
       h('li', {}, h('div', {}, t('Paste it in the webhook page of the provider, for example in the Stripe dashboard.'))),
       h('li', {}, h('div', {}, t('Copy the signing secret the provider shows, and save it in the settings of the webhook here.'))))),
@@ -112,9 +115,15 @@ export function agentsScreen() {
     h('nav', { class: 'tabs', 'aria-label': t('AI agents') }, tabs.map(([id, label, count]) => h('a', { key: id, href: href('agents', { tab: id }), 'aria-current': id === tab ? 'page' : undefined }, label, count > 0 && badge(number(count), 'danger')))),
     tab === 'approvals' ? approvalList() : tab === 'activity' ? auditList() : tab === 'list' ? agentList() : empty(t('This page does not exist')));
 }
+const ASKS = () => [
+  t('Create a mock of our payments API from its OpenAPI file, with an error for each status it documents.'), t('Send a Stripe payment_intent.succeeded to my webhook, and tell me why my app answered 500.'), t('Write end-to-end tests for the checkout, run them, and tell me what is wrong.'),
+];
 function agentList() {
   const { agents } = state.agents;
-  if (!agents.length) return h('div', { class: 'card' }, empty(t('No agent is connected'), t('Connect Claude, Cursor, Codex, Gemini or any other MCP client. You decide what each one may do.'), linkButton(t('Connect an agent'), href('agents', { tab: 'connect' }), { kind: 'primary', icon: 'plus' })));
+  if (!agents.length) return h('section', { class: 'card stack way-empty' }, h('div', {}, h('h2', {}, t('Let your AI assistant work here')), h('p', { class: 'muted' }, t('Connect Claude, Cursor, Codex, Gemini or any other MCP client, and ask for what you need in your own words. You decide what each one may do.'))),
+    flow([{ icon: 'chat', title: t('You ask your assistant') }, { icon: 'mcp', title: t('It works here for you') }, { icon: 'shield', title: t('What is risky waits for your yes') }], { plain: true }),
+    h('div', { class: 'stack tight' }, h('h3', {}, t('For example')), h('ul', { class: 'asks' }, ASKS().map((text) => h('li', { key: text, class: 'row' }, h('span', { class: 'grow' }, `“${text}”`), copyButton(text, `ask-${text.slice(0, 12)}`))))),
+    h('div', {}, linkButton(t('Connect an agent'), href('agents', { tab: 'connect' }), { kind: 'primary', icon: 'plus' })));
   return h('div', { class: 'stack' }, agents.map((agent) => {
     const [label, tone] = AGENT_STATES[agent.status] || [agent.status, ''];
     const pending = agent.status === 'pending';

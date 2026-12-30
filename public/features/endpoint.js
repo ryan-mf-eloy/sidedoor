@@ -1,17 +1,18 @@
 // One endpoint: header, overview, behavior and settings.
 import { h } from '../core/vdom.js';
 import * as api from '../core/api.js';
-import { number, plural, relative, t } from '../core/i18n.js';
+import { plural, t } from '../core/i18n.js';
 import { edit, form, mutate, state, submit, update } from '../core/store.js';
 import { href, refreshLists } from '../core/data.js';
 import { headersFromText, headersToText, numeric } from '../core/drafts.js';
-import { badge, button, check, code, codeEditor, copyButton, empty, field, icon, input, linkButton, loading, miniToggle, note, protocolName, saveBar, secret, segmented, select, templateSuggestions, textarea, toggle, urlBox } from '../components/base.js';
+import { badge, button, check, code, codeEditor, copyButton, empty, field, input, linkButton, loading, miniToggle, note, protocolName, saveBar, secret, segmented, select, templateSuggestions, textarea, toggle, urlBox } from '../components/base.js';
 import { endpointMenu, needsSignature, PROVIDERS, sampleCurl } from './lists.js';
 import { clearHistory, traffic } from './traffic.js';
 import { conversations, openConversationTest, realtimeLimits, schemaAndFixtures, sessions } from './realtime.js';
 import { deliveries } from './deliveries.js';
 import { condition, languageOf, mockBehavior, routesOf, schemaCheck } from './mock.js';
 import { openSendEvent } from './events.js';
+import { endpointFlow } from './how.js';
 
 const base = (endpoint) => `/endpoints/${endpoint.id}`;
 export const isWebhook = (endpoint) => endpoint.type === 'inspector';
@@ -29,9 +30,9 @@ const errorAt = (errors, ...names) => names.map((name) => errors[name]).find(Boo
 export function endpointTabs(endpoint) {
   return [
     ['overview', t('Overview')],
-    !(isWebhook(endpoint) && endpoint.protocol !== 'http') && ['behavior', isWebhook(endpoint) ? t('Forward and answer') : t('Behavior')],
+    !(isWebhook(endpoint) && endpoint.protocol !== 'http') && ['behavior', isWebhook(endpoint) ? t('Forward and answer') : { http: t('Routes and answers'), graphql: t('Schema and answers') }[endpoint.protocol] || t('Conversations')],
     ['traffic', t('Traffic')],
-    isHttpMock(endpoint) && ['deliveries', t('Sent callbacks')],
+    isHttpMock(endpoint) && ['deliveries', t('Callbacks sent')],
     ['settings', t('Settings')],
   ].filter(Boolean);
 }
@@ -90,19 +91,13 @@ function overview(endpoint) {
   const sample = sampleCurl(endpoint);
   const open = !config.auth.enabled && !config.hmac.enabled;
   const settingsLink = href('endpoint', { id: endpoint.id, tab: 'settings' });
-  const fact = (label, value, to) => h('a', { class: 'list-row', href: to }, h('span', { class: 'muted', style: 'width:130px;flex-shrink:0' }, label), h('span', { class: 'grow break' }, value), icon('chevRight'));
   return [
+    endpointFlow(endpoint, isHttpMock(endpoint) ? routesOf(endpoint) : []),
     h('section', { class: 'card stack' }, h('div', {}, h('h2', {}, isWebhook(endpoint) ? (urls.public ? t('Register this address with the provider') : t('The address of this webhook')) : t('Call this mock')), !urls.public && h('p', { class: 'small muted' }, t('Only this computer can reach it. '), h('a', { class: 'link', href: href('access') }, t('Turn on public access')))),
-      isHttpMock(endpoint) && routeSummary(endpoint),
+      isHttpMock(endpoint) && routesOf(endpoint).length > 1 && routeSummary(endpoint),
       addresses.filter(Boolean).map(([label, url]) => h('div', { key: label }, urlBox(url, `ov-${label}`, label)))),
     urls.public && open && note('warning', t('Anyone with the public address can use this endpoint. '), h('a', { class: 'link', href: settingsLink }, t('Require authentication or a signature'))),
     h('section', { class: 'card stack' }, h('div', { class: 'row' }, h('h2', { class: 'grow' }, t('Try it')), needsSignature(endpoint) ? button(t('Send an event'), () => runTest(endpoint), { small: true, icon: 'play' }) : copyButton(sample, 'sample-ov')), needsSignature(endpoint) ? h('p', { class: 'small muted' }, t('Only signed requests are accepted here, so a plain command would get 401.')) : code(sample, { language: 'shell', id: 'sample-ov' })),
-    h('section', { class: 'card flush' },
-      fact(t('Traffic'), endpoint.requestCount ? `${plural(endpoint.requestCount, '{n} request', '{n} requests')} · ${relative(endpoint.lastActivity)}` : t('No traffic yet'), href('endpoint', { id: endpoint.id, tab: 'traffic' })),
-      isWebhook(endpoint) && endpoint.protocol === 'http' && fact(t('Forward to'), endpoint.forwardTarget || t('Nowhere, only captured'), href('endpoint', { id: endpoint.id, tab: 'behavior' })),
-      fact(t('Authentication'), config.auth.enabled ? { bearer: 'Bearer', apikey: 'API key', basic: 'Basic', none: t('None') }[config.auth.method] : t('None'), settingsLink),
-      (isWebhook(endpoint) || endpoint.protocol === 'graphql' || config.hmac.enabled) && fact(t('Signature'), config.hmac.enabled ? t((PROVIDERS.find(([id]) => id === config.hmac.provider) || [0, 'Custom'])[1]) : t('Not verified'), settingsLink),
-      fact(t('Rate limit'), config.rate.enabled ? t('{n} per {window}', { n: number(config.rate.limit), window: t(config.rate.window) }) : t('No limit'), settingsLink)),
   ];
 }
 

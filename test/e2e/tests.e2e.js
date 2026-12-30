@@ -125,7 +125,7 @@ test('steps are grouped, moved, copied, turned off and removed', options, async 
   const ws = await place('Steps');
   const made = await ok('POST', '/tests', { workspaceId: ws, name: 'Many', steps: [{ name: 'One', wait: 1 }, { name: 'Two', wait: 1 }] });
   const page = await open(t, `#/w/${ws}/tests/${made.id}`);
-  const names = () => steps(page).locator('.grow').allTextContents();
+  const names = () => steps(page).locator('.step-name').allTextContents();
   await becomes(names, ['One', 'Two']);
   await steps(page).nth(1).focus();
   await page.keyboard.press('Alt+ArrowUp');
@@ -347,7 +347,7 @@ test('captured requests become a test', options, async (t) => {
   await page.locator('#feed .feed-row .tick').nth(1).waitFor();
   for (const n of [0, 1]) await page.locator('#feed .feed-row .tick').nth(n).click();
   await page.getByRole('button', { name: 'Make a test' }).click();
-  await becomes(() => steps(page).locator('.grow').allTextContents(), ['Send order.paid.1 to Seen', 'Send order.paid.2 to Seen']);
+  await becomes(() => steps(page).locator('.step-name').allTextContents(), ['Send order.paid.1 to Seen', 'Send order.paid.2 to Seen']);
   await page.getByRole('button', { name: 'Run', exact: true }).click();
   await becomes(() => signs(page), ['Passed', 'Passed']);
 });

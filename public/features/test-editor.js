@@ -7,12 +7,12 @@ import { edit, form, isDirty, mutate, state, submit, toast, update } from '../co
 import { href, replaceQuery } from '../core/data.js';
 import { environmentOf, finished, isStale, loadTests, runDraft, showRow, stepOutcome, stopRun } from '../core/tests.js';
 import { numeric } from '../core/drafts.js';
-import { NO_VALUE, STEP_TYPES, at, copyOf, findStep, freshStep, moveStep, pathsOf, placeStep, rowsFromCsv, stepForApi, stepTitle, tableOf, testDraft, testForApi, textFromTable, upTo, variablesBefore, walkSteps } from '../core/test-drafts.js';
+import { NO_VALUE, STEP_TYPES, at, copyOf, findStep, freshStep, moveStep, pathsOf, placeStep, rowsFromCsv, stepForApi, stepSays, stepTitle, tableOf, testDraft, testForApi, textFromTable, upTo, variablesBefore, walkSteps } from '../core/test-drafts.js';
 import { badge, button, codeEditor, field, icon, input, loading, menu, METHODS, miniToggle, moreMenu, note, openMenu, saveBar, segmented, select, suggest, templateInput, templateSuggestions, textarea, toggle } from '../components/base.js';
 import { condition, routesOf } from './mock.js';
 import { fileInput } from './import.js';
 import { agentNote, deleteTest, duplicateTest, environmentSelect, runRows, viewSource } from './tests.js';
-import { statusBadge, statusSign, stepDetail } from './test-result.js';
+import { gotText, statusBadge, statusSign, stepDetail } from './test-result.js';
 
 let catalog = null;
 const PARTS = () => [['', t('Steps')], ['data', t('Variables and data')], ['settings', t('Settings')], ['runs', t('Runs')]];
@@ -168,7 +168,7 @@ function stepButton({ step, path, depth, index, total }, entry, chosen) {
         const to = all[all.indexOf(event.currentTarget) + next];
         if (to) { to.focus(); to.click(); }
       },
-    }, h('span', { class: 'sign muted' }, icon(STEP_TYPES[step.type].icon, { w: 16 })), h('span', { class: 'grow break' }, stepTitle(step)), wrong && badge(t('Fix'), 'danger'), !step.enabled ? badge(t('Off')) : outcome && statusSign(outcome.status)));
+    }, h('span', { class: 'sign muted' }, icon(STEP_TYPES[step.type].icon, { w: 16 })), h('span', { class: 'grow break' }, h('span', { class: 'step-name' }, stepTitle(step)), stepSays(step) && h('span', { class: 'says' }, ` ${stepSays(step)}`)), wrong && badge(t('Fix'), 'danger'), !step.enabled ? badge(t('Off')) : outcome && statusSign(outcome.status)));
 }
 function stepList(entry, name, chosen) {
   const steps = [...walkSteps(entry.value)].filter((item) => item.path.startsWith(`${name}.`));
@@ -196,7 +196,7 @@ function stepsPart(test, entry, view, run) {
   return h('div', { class: 'split test' },
     h('div', { class: 'stack tight steps-side' },
       rows.length > 0 && field(t('Result of the row'), select(view.result ? view.result.id : '', rows.map((item) => ({ id: item.id, label: `${item.row || item.name}`, hint: item.status === 'failed' ? t('Failed') : item.status === 'passed' ? t('Passed') : t('Not run') })), (id) => showRow(id)), { id: 'row' }),
-      value.steps.length ? stepList(entry, 'steps', chosen) : h('p', { class: 'muted' }, t('No steps yet.')),
+      value.steps.length ? stepList(entry, 'steps', chosen) : h('p', { class: 'muted' }, t('A test is a list of steps. They run from top to bottom, and the test stops at the first that fails.')),
       h('div', {}, addMenu(entry, 'steps', t('Add step'), { small: false })),
       h('div', { style: 'margin-top:14px' }, h('h3', {}, t('Clean-up')), h('p', { class: 'small muted' }, t('Always runs at the end, also after a failure.'))),
       value.cleanup.length > 0 && stepList(entry, 'cleanup', chosen), h('div', {}, addMenu(entry, 'cleanup', t('Add clean-up step')))),
@@ -239,11 +239,15 @@ function stepPanel(test, entry, { step, path, list, index, total }, run) {
       E('type') && note('danger', E('type')),
       EDITORS[step.type](ctx, test),
       options(ctx)),
-    outcome && !['queued', 'running'].includes(outcome.status) && outcome.status !== 'not_run' && h('section', { class: 'card stack', key: 'outcome' }, h('div', { class: 'row' }, h('h2', { class: 'grow' }, t('What happened')), stale && badge(t('Changed since'), 'warning'), statusBadge(outcome.status), outcome.tries > 1 && badge(t('{n} tries', { n: outcome.tries }))), stepDetail(outcome, `now-${step.id}`, actions)),
-    kind.sources.length > 0 && checksCard(ctx, outcome),
-    kind.sources.length > 0 && step.type !== 'set' && step.type !== 'check' && saveCard(ctx, outcome),
+    kind.sources.length > 0 && checksCard(ctx, outcome, stale),
+    outcome && !['queued', 'running'].includes(outcome.status) && outcome.status !== 'not_run' && h('section', { class: 'card stack', key: 'outcome' }, h('div', { class: 'row' }, h('h2', { class: 'grow' }, t('What happened')), stale && badge(t('Changed since'), 'warning'), statusBadge(outcome.status), outcome.tries > 1 && badge(t('{n} tries', { n: outcome.tries }))), stepDetail(stale ? outcome : { ...outcome, checks: elsewhere(step, outcome).length ? elsewhere(step, outcome) : null, saved: null }, `now-${step.id}`, actions)),
+    kind.sources.length > 0 && step.type !== 'set' && step.type !== 'check' && saveCard(ctx, stale ? null : outcome),
   ];
 }
+// The results of the checks written here come after those a step has of its own, such
+// as how often a call came.
+const ownResults = (step, outcome) => { const all = (outcome && outcome.checks) || []; const first = step.type === 'expect' ? 1 : 0; return all.length >= first + step.checks.length ? all.slice(first, first + step.checks.length) : []; };
+const elsewhere = (step, outcome) => { const shown = new Set(ownResults(step, outcome)); return ((outcome && outcome.checks) || []).filter((item) => !shown.has(item)); };
 const bodyOf = (outcome, step) => (outcome ? (step.type === 'expect' ? outcome.request : outcome.response) || {} : {}).body;
 function textAt(outcome, step, path) {
   let value;
@@ -278,7 +282,7 @@ function pathField(item, onpick, { id, step, outcome, names, label }) {
   const list = item.on === 'body' ? pathsOf(bodyOf(outcome, step) || '') : item.on === 'header' ? Object.keys((outcome && (outcome.response || outcome.request) || {}).headers || {}) : item.on === 'variable' ? names : item.on === 'result' ? (RESULTS()[step.type] || []).map(([id, hint]) => ({ id, label: id, hint })) : [];
   return h('div', { class: 'path', style: 'flex:2 1 150px' }, suggest(item.path, onpick, list, { mono: true, 'aria-label': label, placeholder: item.on === 'body' ? t('field, or empty for all') : HAS_PATH[item.on] })({ id }));
 }
-function checkRow(check, i, ctx, { change, remove, outcome, sources, label }) {
+function checkRow(check, i, ctx, { change, remove, outcome, sources, label, result }) {
   const { step, suggestions, E, id } = ctx;
   const names = suggestions.filter((item) => item.group === t('Variables')).map((item) => item.label);
   const wide = ['matches', 'schema'].includes(check.op);
@@ -287,7 +291,8 @@ function checkRow(check, i, ctx, { change, remove, outcome, sources, label }) {
   const value = check.op === 'type' ? select(check.value, ['string', 'number', 'integer', 'boolean', 'object', 'array', 'null'], (v) => change('value', v), { 'aria-label': t('Type') })() : templateInput(check.value, (v) => change('value', v), suggestions, { 'aria-label': t('Expected value'), placeholder: check.op === 'in' ? '200, 201' : t('value'), 'aria-invalid': error ? 'true' : undefined })({ id: `${key}-value` });
   const hasPath = !!HAS_PATH[check.on];
   const hasValue = !NO_VALUE.test(check.op) && !wide;
-  return h('div', { key: i, class: 'stack tight' }, h('div', { class: `check-row ${hasPath ? '' : 'no-path'} ${hasValue ? '' : 'no-value'}` },
+  return h('div', { key: i, class: 'stack tight' }, h('div', { class: `check-row ${hasPath ? '' : 'no-path'} ${hasValue ? '' : 'no-value'} ${remove ? '' : 'alone'}` },
+    remove && h('div', { class: 'mark' }, result ? statusSign(result.passed ? 'passed' : 'failed', { size: 15 }) : null),
     h('div', { class: 'on' }, select(check.on, sources.map((name) => [name, SOURCES()[name]]), (v) => change('on', v), { 'aria-label': label || t('What to check') })()),
     pathField(check, (v) => change('path', v), { id: `${key}-path`, step, outcome, names, label: t('Name or path') }),
     h('div', { class: 'op' }, select(check.op, OPS(), (v) => change('op', v), { 'aria-label': t('Comparison') })()),
@@ -295,15 +300,18 @@ function checkRow(check, i, ctx, { change, remove, outcome, sources, label }) {
     remove && button('', remove, { small: true, kind: 'ghost', icon: 'x', label: t('Remove check {n}', { n: i + 1 }) })),
   wide && codeEditor(check.value, (v) => change('value', v), { rows: 5, label: check.op === 'schema' ? t('JSON Schema') : t('Expected JSON'), suggestions, key: `${key}-code` }),
   wide && check.op === 'matches' && h('p', { class: 'hint' }, t('Other fields are allowed. "*" stands for any value.')),
+  result && !result.passed && h('p', { class: 'small t-danger got' }, gotText(result)),
   error && h('div', { class: 'error', role: 'alert' }, t(error)));
 }
-function checksCard(ctx, outcome) {
+function checksCard(ctx, outcome, stale) {
   const { step, change } = ctx;
   const { sources } = STEP_TYPES[step.type];
+  const answer = step.type === 'request' || step.type === 'event';
   const add = () => change((s) => { s.checks.push({ on: sources[0] === 'status' && s.checks.some((item) => item.on === 'status') ? 'body' : sources[0], path: '', op: 'equals', value: sources[0] === 'status' && !s.checks.some((item) => item.on === 'status') ? '200' : '' }); });
   return h('section', { class: 'card stack', key: 'checks' },
-    h('div', { class: 'row wrap' }, h('div', { class: 'grow' }, h('h2', {}, t('Checks')), h('p', { class: 'small muted' }, step.type === 'expect' ? t('About the last call that matched. How often it came is checked above.') : step.type === 'request' || step.type === 'event' ? t('All of them are looked at. Without a check of the status, 400 and above count as a failure.') : t('All of them are looked at.')))),
-    step.checks.map((check, i) => checkRow(check, i, ctx, { outcome, sources, change: (key, v) => change((s) => { s.checks[i][key] = v; if (key === 'on') s.checks[i].path = ''; }), remove: () => change((s) => { s.checks.splice(i, 1); }) })),
+    h('div', { class: 'row wrap' }, h('div', { class: 'grow' }, h('h2', {}, t('Checks')), h('p', { class: 'small muted' }, step.type === 'expect' ? t('What must be true for the last call that matched. How often it came is checked above.') : answer ? t('What must be true for the answer. Without a check of the status, 400 and above count as a failure.') : t('What must be true.')))),
+    !step.checks.length && answer && h('p', { class: 'small muted' }, outcome ? t('Click a name in the answer below to check its value.') : t('Run the test once, then click a value of the answer to check it.')),
+    step.checks.map((check, i) => checkRow(check, i, ctx, { outcome, sources, result: stale ? null : ownResults(step, outcome)[i], change: (key, v) => change((s) => { s.checks[i][key] = v; if (key === 'on') s.checks[i].path = ''; }), remove: () => change((s) => { s.checks.splice(i, 1); }) })),
     h('div', {}, button(t('Add check'), add, { small: true, icon: 'plus' })));
 }
 function saveCard(ctx, outcome) {
@@ -319,7 +327,7 @@ function saveCard(ctx, outcome) {
         h('div', { style: 'flex:1 1 110px' }, select(item.on, sources.filter((name) => name !== 'variable').map((name) => [name, SOURCES()[name]]), put('on'), { 'aria-label': t('Where from') })()),
         pathField(item, put('path'), { id: `${id}-save-${i}-path`, step, outcome, names: [], label: t('Name or path') }),
         (item.on === 'text' || item.on === 'header' || item.match) && h('div', { style: 'flex:2 1 140px' }, input(item.match, put('match'), { mono: true, placeholder: t('pattern, optional: code=(\\d+)'), 'aria-label': t('Pattern') })({})),
-        button('', () => change((s) => { s.save.splice(i, 1); }), { small: true, kind: 'ghost', icon: 'x', label: t('Remove variable {n}', { n: i + 1 }) })), error && h('div', { class: 'error', role: 'alert' }, t(error)));
+        button('', () => change((s) => { s.save.splice(i, 1); }), { small: true, kind: 'ghost', icon: 'x', label: t('Remove variable {n}', { n: i + 1 }) })), outcome && outcome.saved && item.name in outcome.saved && h('p', { class: 'small muted' }, h('code', { class: 'break' }, `${item.name} = ${typeof outcome.saved[item.name] === 'object' ? JSON.stringify(outcome.saved[item.name]).slice(0, 120) : String(outcome.saved[item.name]).slice(0, 120)}`)), error && h('div', { class: 'error', role: 'alert' }, t(error)));
     }),
     h('div', {}, button(t('Save a value'), () => change((s) => { s.save.push({ name: '', on: sources[0] === 'status' ? 'body' : sources[0], path: '', match: '' }); }), { small: true, icon: 'plus' })));
 }

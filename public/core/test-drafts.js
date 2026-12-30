@@ -1,6 +1,6 @@
 // Tests as the editor keeps them: headers as lines, values as pairs, JSON as text.
 import { DraftError, headersFromText, headersToText } from './drafts.js';
-import { t } from './i18n.js';
+import { plural, t } from './i18n.js';
 
 export const newId = () => Math.random().toString(36).slice(2, 10).padEnd(8, '0');
 const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -170,6 +170,17 @@ export function stepTitle(step) {
     wait: () => t('Wait {n} s', { n: step.ms / 1000 }), set: () => t('Set {names}', { names: step.values.map((item) => item.name).filter(Boolean).join(', ') || t('variables') }), check: () => t('Check values'),
     websocket: () => `WebSocket ${last(step.url) || '…'}`, test: () => t('Run “{name}”', { name: step.test || '…' }), group: () => (step.repeat === 'each' ? t('For each of {list}', { list: step.each || '…' }) : step.repeat === 'times' ? t('Repeat {n}×', { n: step.times }) : step.parallel ? t('At the same time') : t('Group')),
   }[step.type]();
+}
+
+// What a step does besides its name, for the list.
+export function stepSays(step) {
+  const names = step.save.map((item) => item.name.trim()).filter(Boolean);
+  const often = { exactly: step.number === 1 ? t('once') : t('exactly {n} times', { n: step.number }), atMost: t('at most {n} times', { n: step.number }), atLeast: step.number > 1 ? t('at least {n} times', { n: step.number }) : null, between: t('{n} to {most} times', { n: step.number, most: step.most }) }[step.count];
+  return [
+    step.type === 'expect' && often, step.type === 'event' && step.to && !(step.name || '').trim() && t('to {address}', { address: step.to.replace(/^(\{\{[^}]*\}\}|https?:\/\/[^/]+)(?=\/)/, '') }),
+    step.type === 'request' && step.times > 1 && t('{n} times', { n: step.times }), step.delayMs > 0 && t('after {n} s', { n: step.delayMs / 1000 }), step.when && t('under a condition'),
+    step.checks.length > 0 && plural(step.checks.length, '{n} check', '{n} checks'), names.length > 0 && t('saves {names}', { names: names.join(', ') }),
+  ].filter(Boolean).join(' · ');
 }
 
 // Names that can be used in a step: everything known before it.

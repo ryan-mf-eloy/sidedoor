@@ -59,6 +59,7 @@ Object.assign(icons, {
   send: (o = {}) => svg('<path d="M21 3 10 14M21 3l-7 18-4-7-7-4Z"/>', o),
   inbox: (o = {}) => svg('<path d="M3 13h5l1.5 3h5L16 13h5M5.5 5h13L21 13v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-5Z"/>', o),
   chat: (o = {}) => svg('<path d="M4 5h11v8H8l-4 3ZM19 9h1v11l-4-3h-6"/>', o),
+  help: (o = {}) => svg('<circle cx="12" cy="12" r="9"/><path d="M9.4 9.4a2.7 2.7 0 1 1 3.9 2.4c-.8.4-1.3 1-1.3 1.9M12 16.8v.1"/>', o),
   minus: (o = {}) => svg('<path d="M6 12h12"/>', { sw: 2, ...o }),
   command: (o = {}) => svg('<path d="M9 6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3Z"/>', o),
 });

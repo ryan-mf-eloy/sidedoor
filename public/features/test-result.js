@@ -61,9 +61,10 @@ function deliveries(attempts, id) {
     h('tbody', {}, shown.map((item) => h('tr', { key: item.order }, h('td', {}, number(item.order)), h('td', {}, item.badSignature ? '—' : number(item.event)), h('td', {}, item.badSignature ? badge(t('Wrong signature'), 'warning') : item.attempt > 1 ? badge(t('Again')) : item.duplicate ? badge(t('Copy')) : null), h('td', {}, item.status ? httpStatus(item.status) : h('span', { class: 't-danger' }, item.error)), h('td', {}, duration(item.durationMs))))))),
   attempts.length > shown.length && h('div', {}, button(t('Show all {n}', { n: number(attempts.length) }), () => { state.busy[key] = true; update(); }, { small: true })));
 }
-export function checksView(checks) {
+export const gotText = (check) => (check.actual === null || check.actual === undefined ? t('Got nothing') : t('Got {value}', { value: typeof check.actual === 'string' ? `“${check.actual}”` : JSON.stringify(check.actual) }));
+function checksView(checks) {
   return h('ul', { class: 'checks' }, checks.map((check, i) => h('li', { key: i, class: check.passed ? '' : 'bad' }, statusSign(check.passed ? 'passed' : 'failed', { size: 14 }), h('span', { class: 'grow break' }, check.label,
-    !check.passed && h('span', { class: 'got' }, check.actual === null || check.actual === undefined ? t('Got nothing') : t('Got {value}', { value: typeof check.actual === 'string' ? `“${check.actual}”` : JSON.stringify(check.actual) }), ['matches', 'schema'].includes(check.op) && h('span', { class: 'break' }, ` — ${check.message}`))))));
+    !check.passed && h('span', { class: 'got' }, gotText(check), ['matches', 'schema'].includes(check.op) && h('span', { class: 'break' }, ` — ${check.message}`))))));
 }
 // Is there anything to show about a step besides its name?
 const hasMore = (step) => !!(step.checks || step.request || step.response || step.messages || step.summary || step.saved || step.near || (step.message && step.status === 'failed'));

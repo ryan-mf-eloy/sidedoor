@@ -560,7 +560,7 @@ test('a mock grows routes, conditions, failures and memory in the browser', opti
   await page.locator('.route-list button').nth(1).click();
   await page.getByRole('button', { name: 'Delete route' }).click();
   await page.getByRole('button', { name: 'Undo', exact: true }).click();
-  await page.waitForFunction(() => document.querySelectorAll('.route-list button').length === 2);
+  await page.waitForFunction(() => document.querySelectorAll('.route-list button').length === 3); // with “Any other call”
 });
 
 test('an API description becomes a mock, and packs are one click away', options, async (t) => {
@@ -631,6 +631,7 @@ test('a real API is recorded into routes', options, async (t) => {
   t.after(() => { real.closeAllConnections(); real.close(); });
   const mock = await create({ type: 'mock', name: 'Recorder', slug: 'recorder', method: 'GET', path: '/', body: '{}' });
   const page = await open(t, `#/endpoints/${mock.id}/behavior`);
+  await page.getByRole('button', { name: 'Any other call 404' }).click();
   await field(page, 'Address of the real API').fill(`http://127.0.0.1:${real.address().port}`);
   await pick(page.locator('#rec-mode'), 'record');
   await page.locator('#rec-target').press('Enter');
@@ -1027,7 +1028,7 @@ async function everyScreen() {
   const step = (n) => `#/tests/${long.id}?step=${long.steps[n].id}`;
   const testing = ['#/tests', '#/test-runs', '#/test-environments', ...every.map((_item, n) => step(n)), `#/tests/${long.id}/data`, `#/tests/${long.id}/settings`, `#/tests/${long.id}/runs`, `#/tests/${short.id}`, `#/test-runs/${runs.id}`];
   const at = (ep, rest) => `#/endpoints/${ep.id}/${rest}`;
-  return ['', '#/webhooks', '#/mocks', '#/new/webhook', '#/new/mock', '#/new/import', '#/new/pack', '#/public-access', '#/agents', '#/agents/connect', '#/agents/approvals', '#/settings', at(hook, 'traffic'), at(hook, 'overview'), at(hook, 'behavior'), at(hook, 'settings'), at(hook, `requests/${a.id}`), at(hook, `compare/${a.id}/${b.id}`), at(mock, 'overview'), at(mock, 'behavior'), at(mock, `behavior?route=${route.id}`), at(mock, 'deliveries'), at(graph, 'behavior'), at(chat, 'behavior'), at(chat, 'settings'), ...testing];
+  return ['', '#/help', '#/webhooks', '#/mocks', '#/new/webhook', '#/new/mock', '#/new/import', '#/new/pack', '#/public-access', '#/agents', '#/agents/connect', '#/agents/approvals', '#/settings', at(hook, 'traffic'), at(hook, 'overview'), at(hook, 'behavior'), at(hook, 'settings'), at(hook, `requests/${a.id}`), at(hook, `compare/${a.id}/${b.id}`), at(mock, 'overview'), at(mock, 'behavior'), at(mock, `behavior?route=${route.id}`), at(mock, 'deliveries'), at(graph, 'behavior'), at(chat, 'behavior'), at(chat, 'settings'), ...testing];
 }
 async function visit(page, hash) {
   await page.goto(`${app.adminUrl}/${hash}`);
@@ -1232,7 +1233,7 @@ test('nothing overflows from 390 to 1280 pixels', options, async (t) => {
       assert.deepEqual(wide, [0, 0], `${width}px ${hash}`);
     }
   }));
-  const phone = await open(t, screens[12], { width: 390, height: 844, locale: 'pt-BR' });
+  const phone = await open(t, screens.find((hash) => hash.endsWith('/traffic')), { width: 390, height: 844, locale: 'pt-BR' });
   await row(phone, 'a.b').first().click();
   await phone.getByRole('button', { name: 'Back to the list' }).click();
   await row(phone, 'a.b').first().waitFor();

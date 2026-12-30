@@ -4,9 +4,10 @@ import * as api from '../core/api.js';
 import { number, plural, relative, t } from '../core/i18n.js';
 import { edit, form, forgetForms, isDirty, mutate, openDialog, set, state, submit, toast, update } from '../core/store.js';
 import { go, href, loadDashboard, loadEndpoints, loadState } from '../core/data.js';
-import { badge, button, code, codeEditor, confirm, copyButton, copyIcon, dialogView, empty, field, icon, input, linkButton, method, METHODS, moreMenu, outcome, protocolName, saveBar, searchInput, segmented, select, status, suggest, toggle } from '../components/base.js';
+import { badge, button, code, codeEditor, confirm, copyButton, copyIcon, dialogView, empty, field, input, linkButton, method, METHODS, moreMenu, outcome, protocolName, saveBar, searchInput, segmented, select, status, suggest, toggle } from '../components/base.js';
 import { importScreen, mockStart, packScreen } from './import.js';
 import { sdlCheck } from './realtime.js';
+import { emptyWay, newFlow, wayCard } from './how.js';
 import { bareName, examplePath, paramsOf, pathHint, suggestionsFor } from './mock.js';
 import { WORKSPACE_COLORS, WORKSPACE_ICONS, workspaceColor, workspaceIcon } from '../components/icons.js';
 
@@ -36,18 +37,21 @@ async function loadSample() {
   }, { busy: 'sample', done: t('Sample data added. Everything in it can be deleted.') });
   if (done) await Promise.all([loadEndpoints(), loadState(), loadDashboard()]);
 }
+// First what one can do here; then, with an endpoint, the way to its first request.
 function onboarding() {
   const { endpoints, activity } = state;
-  const first = endpoints[0];
+  const [first] = endpoints;
+  if (!first) return [
+    h('div', { class: 'row wrap' }, h('p', { class: 'muted grow', style: 'flex-basis:320px;padding-right:8%' }, t('Sidegate stands between your app and the services it talks to, so that you can build and test an integration before the real service is ready. Everything stays on this computer.')), button(state.busy.sample ? t('Adding…') : t('Load sample data'), loadSample, { disabled: state.busy.sample })),
+    h('div', { class: 'ways' }, ['webhook', 'mock', 'test'].map(wayCard)),
+  ];
   const step = (done, title, ...content) => h('li', { class: done ? 'done' : '' }, h('div', { class: 'stack tight grow' }, h('h3', {}, title), content));
   return h('section', { class: 'card stack' },
-    h('div', {}, h('h2', {}, t('Start in three steps')), h('p', { class: 'muted small' }, t('Sidegate receives webhooks and imitates APIs, so that you can build an integration before the real service is ready. Everything stays on this computer. '), !first && h('button', { type: 'button', class: 'link', disabled: state.busy.sample, onclick: loadSample }, state.busy.sample ? t('Adding…') : t('Load sample data')))),
+    h('h2', {}, t('Next: a first request')),
     h('ol', { class: 'steps' },
-      step(!!first, t('Create an endpoint'), !first && h('div', { class: 'grid2' },
-        h('a', { class: 'choice', href: href('new', { kind: 'webhook' }) }, icon('webhook', { w: 20 }), h('span', {}, h('span', { class: 'strong' }, t('Receive webhooks')), h('br', {}), h('span', { class: 'muted small' }, t('See what a provider sends you, and forward it to your app.')))),
-        h('a', { class: 'choice', href: href('new', { kind: 'mock' }) }, icon('mock', { w: 20 }), h('span', {}, h('span', { class: 'strong' }, t('Imitate an API')), h('br', {}), h('span', { class: 'muted small' }, t('Answer like the real service, with errors and delays on demand.'))))) ),
-      step(activity.length > 0, t('Send it a request'), !first && h('p', { class: 'muted small' }, t('With one click, from a terminal, or from the provider itself.')), first && !activity.length && needsSignature(first) && h('div', {}, linkButton(t('Open {name}', { name: first.name }), endpointHref(first), { small: true })), first && !activity.length && !needsSignature(first) && [code(sampleCurl(first), { language: 'shell', id: 'onboarding' }), h('div', {}, copyButton(sampleCurl(first), 'onb', { label: t('Copy command') }))]),
-      step(false, t('Look at the result'), !first && h('p', { class: 'muted small' }, t('Every request appears at once, with its content and what happened to it.')), first && h('div', {}, linkButton(t('Open {name}', { name: first.name }), endpointHref(first), { small: true })))));
+      step(true, t('{name} is ready', { name: first.name })),
+      step(activity.length > 0, t('Send it a request'), !activity.length && needsSignature(first) && h('div', {}, linkButton(t('Open {name}', { name: first.name }), endpointHref(first), { small: true })), !activity.length && !needsSignature(first) && [code(sampleCurl(first), { language: 'shell', id: 'onboarding' }), h('div', {}, copyButton(sampleCurl(first), 'onb', { label: t('Copy command') }))]),
+      step(false, t('Look at the result'), h('p', { class: 'muted small' }, t('It appears here at once, with its content and what happened to it.')), h('div', {}, linkButton(t('Open {name}', { name: first.name }), endpointHref(first), { small: true })))));
 }
 // A command typed by hand cannot sign a request.
 export const needsSignature = (endpoint) => !!(endpoint.config.hmac.enabled && endpoint.config.hmac.reject);
@@ -73,7 +77,7 @@ export function dashboard() {
   const tests = state.tests ? state.tests.tests : [];
   const failing = tests.filter((test) => test.last && test.last.status === 'failed').length;
   return h('div', { class: 'page' },
-    h('div', { class: 'page-head' }, h('h1', { class: 'grow' }, t('Dashboard')), endpoints.length > 0 && [linkButton(t('New webhook'), href('new', { kind: 'webhook' }), { icon: 'plus' }), linkButton(t('New mock'), href('new', { kind: 'mock' }), { icon: 'plus' })]),
+    h('div', { class: 'page-head' }, h('h1', { class: 'grow' }, t('Dashboard')), endpoints.length > 0 && [linkButton(t('New webhook'), href('new', { kind: 'webhook' }), { icon: 'plus' }), linkButton(t('New mock'), href('new', { kind: 'mock' }), { icon: 'plus' }), linkButton(t('Tests'), href('tests'), { icon: 'flask' })]),
     (!endpoints.length || !activity.length) && onboarding(),
     endpoints.length > 0 && h('div', { class: 'grid3' }, stat(t('Webhooks'), counts.webhooks, href('webhooks')), stat(t('Mock servers'), counts.mocks, href('mocks')), tests.length > 0 && stat(t('Tests'), tests.length, href('tests'), failing > 0 && badge(t('{n} failing', { n: number(failing) }), 'danger')), stat(t('Requests stored'), counts.totalRequests, href('settings'))),
     overview && (overview.total > 0 || activity.length > 0) && h('section', { class: 'card stack' },
@@ -151,7 +155,9 @@ export function endpointList(kind) {
     all.length > 0 && h('div', { class: 'row wrap' },
       h('div', { style: 'flex:1 1 220px;max-width:360px' }, searchInput(t('Search by name, address or project'), state.listSearch, (v) => set({ listSearch: v }), { 'aria-label': t('Search') })),
       mocks && segmented(t('Protocol'), state.protocolFilter, [['all', t('All')], ['http', 'HTTP'], ['websocket', 'WebSocket'], ['socketio', 'Socket.IO'], ['graphql', 'GraphQL']], (value) => set({ protocolFilter: value }))),
-    !all.length && h('div', { class: 'card' }, empty(mocks ? t('No mock servers yet') : t('No webhooks yet'), mocks ? t('A mock answers like the API you depend on, so you can build and test without it.') : t('A webhook gives you an address to register with a provider, and shows everything it sends.'), linkButton(mocks ? t('Create a mock') : t('Create a webhook'), href('new', { kind: mocks ? 'mock' : 'webhook' }), { kind: 'primary', icon: 'plus' }))),
+    !all.length && (mocks
+      ? emptyWay('mock', t('Your app needs an API? Imitate it'), t('A mock answers like the API you depend on, so you can build and test without it. You decide what it says, and when it fails.'), linkButton(t('Create a mock'), href('new', { kind: 'mock' }), { kind: 'primary', icon: 'plus' }), linkButton(t('Import OpenAPI, Postman or HAR'), href('new', { kind: 'import' }), { icon: 'upload' }), linkButton(t('Take a ready-made one'), href('new', { kind: 'pack' })))
+      : emptyWay('webhook', t('See what a service sends you'), t('A webhook gives you an address to register with a provider. Everything it sends appears here, and can go on to your app.'), linkButton(t('Create a webhook'), href('new', { kind: 'webhook' }), { kind: 'primary', icon: 'plus' }))),
     all.length > 0 && !shown.length && empty(t('Nothing matches your search'), null, button(t('Clear filters'), () => set({ listSearch: '', protocolFilter: 'all' }))),
     [...groups].sort(([a], [b]) => (a === '') - (b === '') || a.localeCompare(b)).map(([name, items]) => h('section', { key: name || '-', class: 'stack tight' },
       (groups.size > 1 || name) && h('div', { class: 'row' }, h('h2', {}, name || t('No project')), name && projectMenu(items[0].project)),
@@ -201,7 +207,7 @@ export function createScreen() {
   const address = `${state.baseUrls.local}/${slug || '…'}${mock && http && value.path !== '/' ? value.path : ''}`;
   const known = new Set(['name', 'slug', 'path', 'body', 'status', 'forwardTarget', 'sdl']);
   const others = Object.entries(errors).filter(([key]) => !known.has(key));
-  return h('div', { class: 'page narrow' }, h('h1', {}, mock ? t('New mock') : t('New webhook')), mock && mockStart('mock'),
+  return h('div', { class: 'page' }, h('h1', {}, mock ? t('New mock') : t('New webhook')), mock && mockStart('mock'), h('div', { class: 'with-aside' },
     h('form', { class: 'stack loose', onsubmit: save },
       mock && h('div', { class: 'field' }, h('span', { class: 'label' }, t('Protocol')), h('div', { class: 'grid2', role: 'radiogroup', 'aria-label': t('Protocol') }, [['http', 'HTTP', t('Fixed answers for a method and path')], ['websocket', 'WebSocket', t('Scripted conversations')], ['socketio', 'Socket.IO', t('Events and acknowledgements')], ['graphql', 'GraphQL', t('A schema with example answers')]].map(([id, label, text]) => h('button', { key: id, type: 'button', role: 'radio', 'aria-checked': value.protocol === id ? 'true' : 'false', class: 'choice', onclick: () => change('protocol')(id) }, h('span', {}, h('span', { class: 'strong' }, label), h('br', {}), h('span', { class: 'muted small' }, text)))))),
       field(t('Name'), input(value.name, change('name'), { autofocus: true, placeholder: mock ? t('e.g. Payments API') : t('e.g. Stripe'), mount: (el) => el.focus() }), { error: errors.name }),
@@ -225,7 +231,8 @@ export function createScreen() {
       projectSelect(value.projectName, change('projectName')),
       others.length > 0 && h('div', { class: 'error', role: 'alert' }, others.map(([key, message]) => `${key}: ${t(message)}`).join(' · ')),
       entry.failed && !Object.keys(errors).length && h('div', { class: 'error', role: 'alert' }, entry.failed),
-      h('div', { class: 'row' }, h('button', { type: 'submit', class: 'btn primary', disabled: entry.saving }, entry.saving ? t('Creating…') : mock ? t('Create mock') : t('Create webhook')), linkButton(t('Cancel'), href(mock ? 'mocks' : 'webhooks'), { kind: 'ghost' }))));
+      h('div', { class: 'row' }, h('button', { type: 'submit', class: 'btn primary', disabled: entry.saving }, entry.saving ? t('Creating…') : mock ? t('Create mock') : t('Create webhook')), linkButton(t('Cancel'), href(mock ? 'mocks' : 'webhooks'), { kind: 'ghost' }))),
+    h('aside', { class: 'card inset stack' }, h('h2', {}, t('What will happen')), newFlow(value, mock, address))));
 }
 
 // ---------------- workspaces ----------------

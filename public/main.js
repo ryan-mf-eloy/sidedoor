@@ -16,6 +16,7 @@ import { accessScreen, agentsScreen, settingsScreen } from './features/system.js
 import { environmentsScreen, newTest, testRunScreen, testRunsScreen, testsScreen } from './features/tests.js';
 import { runTests } from './core/tests.js';
 import { testScreen } from './features/test-editor.js';
+import { helpScreen, shortcutList } from './features/how.js';
 
 const root = document.getElementById('app');
 
@@ -35,6 +36,7 @@ const NAV = () => [
   ['agents', t('AI agents'), 'mcp', href('agents', { tab: waitingTab() }), waiting(), true],
   ['settings', t('Settings'), 'gear', href('settings')],
 ];
+const HELP = () => ['help', t('How it works'), 'help', href('help')];
 function section() {
   const { route, endpoint } = state;
   if (route.name === 'new') return route.params.kind === 'webhook' ? 'webhooks' : 'mocks';
@@ -62,13 +64,13 @@ function sidebar(current) {
     h('div', { class: 'nav-title' }, t('System')), h('nav', { 'aria-label': t('System') }, items.slice(at + 1).map((item) => navLink(item, current))),
     h('div', { class: 'grow' }),
     h('button', { type: 'button', class: 'nav-link', onclick: openPalette, title: t('Search') }, icon('search', { w: 18 }), h('span', { class: 'text grow' }, t('Search')), h('kbd', { class: 'text muted small' }, /Mac/.test(navigator.platform) ? '⌘K' : 'Ctrl K')),
-    h('button', { type: 'button', class: 'nav-link', onclick: openHelp, title: t('Shortcuts') }, icon('keyboard', { w: 18 }), h('span', { class: 'text' }, t('Shortcuts'))),
+    navLink(HELP(), current),
     h('button', { type: 'button', class: 'nav-link collapse', 'aria-expanded': String(!state.sidebarCollapsed), title: state.sidebarCollapsed ? t('Expand') : t('Collapse'), onclick: () => { state.sidebarCollapsed = !state.sidebarCollapsed; update(); api.post('/prefs/sidebar', { collapsed: state.sidebarCollapsed }).catch(() => {}); } }, icon(state.sidebarCollapsed ? 'chevRight' : 'chevLeft', { w: 18 }), h('span', { class: 'text' }, t('Collapse'))));
 }
 function crumbs() {
   const { route, endpoint } = state;
   const current = (text) => h('span', { 'aria-current': 'page', class: 'ellipsis' }, text);
-  const single = { dashboard: t('Dashboard'), webhooks: t('Webhooks'), mocks: t('Mock servers'), access: t('Public access'), agents: t('AI agents'), settings: t('Settings'), 'not-found': t('Not found') }[route.name];
+  const single = { dashboard: t('Dashboard'), webhooks: t('Webhooks'), mocks: t('Mock servers'), access: t('Public access'), agents: t('AI agents'), settings: t('Settings'), help: t('How it works'), 'not-found': t('Not found') }[route.name];
   if (single) return current(single);
   if (section() === 'tests') {
     const tests = h('a', { href: href('tests') }, t('Tests'));
@@ -104,7 +106,7 @@ function bottomNav(current) {
   return h('nav', { class: 'bottom-nav', 'aria-label': t('Main') }, item(home), item(hooks), item(mocks), item(tests), h('a', { href: href('agents', { tab: waitingTab() }), 'aria-current': current === 'agents' ? 'page' : undefined }, icon('mcp', { w: 20 }), h('span', {}, t('Agents')), waiting() > 0 && h('span', { class: 'count small' }, waiting())), h('button', { type: 'button', onclick: openMore }, icon('kebab', { w: 20 }), h('span', {}, t('More'))));
 }
 function openMore() {
-  openDialog({ render: (id) => dialogView({ id, title: t('More'), body: [workspaceSwitcher(id), h('nav', { class: 'stack tight' }, NAV().filter(Boolean).slice(4).map((item) => h('div', { key: item[0], onclick: () => closeDialog(id) }, navLink(item))))] }) });
+  openDialog({ render: (id) => dialogView({ id, title: t('More'), body: [workspaceSwitcher(id), h('nav', { class: 'stack tight' }, [...NAV().filter(Boolean).slice(4), HELP()].map((item) => h('div', { key: item[0], onclick: () => closeDialog(id) }, navLink(item))))] }) });
 }
 function workspaceSwitcher(id) {
   return h('div', { class: 'stack tight' }, h('h3', {}, t('Workspace')), state.workspaces.map((item) => h('button', { key: item.id, type: 'button', class: 'ws-button', 'aria-pressed': String(item.id === state.workspace), onclick: () => { closeDialog(id); switchWorkspace(item.id); } }, workspaceBadge(item), h('span', { class: 'grow' }, item.name), item.id === state.workspace && icon('check'))));
@@ -128,6 +130,7 @@ function screen() {
     case 'access': return accessScreen();
     case 'agents': return agentsScreen();
     case 'settings': return settingsScreen();
+    case 'help': return helpScreen();
     case 'tests': return testsScreen();
     case 'test-runs': return testRunsScreen();
     case 'test-environments': return environmentsScreen();
@@ -170,7 +173,7 @@ function app() {
 }
 function title() {
   const { endpoint, route } = state;
-  const place = { dashboard: t('Dashboard'), webhooks: t('Webhooks'), mocks: t('Mock servers'), new: t('New'), access: t('Public access'), agents: t('AI agents'), settings: t('Settings'), tests: t('Tests'), 'test-runs': t('Test runs'), 'test-environments': t('Environments'), test: state.test && state.test.name, 'test-run': state.testRun && state.testRun.label }[route.name] || (endpoint && endpoint.name) || '';
+  const place = { dashboard: t('Dashboard'), webhooks: t('Webhooks'), mocks: t('Mock servers'), new: t('New'), access: t('Public access'), agents: t('AI agents'), settings: t('Settings'), help: t('How it works'), tests: t('Tests'), 'test-runs': t('Test runs'), 'test-environments': t('Environments'), test: state.test && state.test.name, 'test-run': state.testRun && state.testRun.label }[route.name] || (endpoint && endpoint.name) || '';
   return `${waiting() ? `(${waiting()}) ` : ''}${place ? `${place} · ` : ''}Sidegate`;
 }
 function paint() {
@@ -195,7 +198,7 @@ function openPalette() {
     const workspace = (item) => (state.workspaces.length > 1 ? (state.workspaces.find((w) => w.id === item.workspaceId) || {}).name : '');
     const all = [
       ...view.endpoints.map((item) => ({ key: item.id, icon: item.type === 'mock' ? 'mock' : 'webhook', label: item.name, detail: [protocolName(item), `/${item.slug}`, ...(view.text ? (item.routes || []).map((route) => route.path).filter((path) => path.includes(view.text.trim())).slice(0, 1) : []), workspace(item)].filter(Boolean).join(' · '), run: leave(() => { location.hash = `#/w/${encodeURIComponent(item.workspaceId)}/endpoints/${encodeURIComponent(item.id)}`; }) })),
-      ...NAV().filter(Boolean).map(([key, label, name, to]) => ({ key, icon: name, label, detail: t('Go to'), run: leave(() => { location.hash = to; }) })),
+      ...[...NAV().filter(Boolean), HELP()].map(([key, label, name, to]) => ({ key, icon: name, label, detail: t('Go to'), run: leave(() => { location.hash = to; }) })),
       ...(state.tests ? state.tests.tests : []).map((test) => ({ key: test.id, icon: 'flask', label: test.name, detail: [t('Test'), test.suite, ...test.tags.map((tag) => `#${tag}`)].filter(Boolean).join(' · '), run: leave(() => go('test', { test: test.id, part: '' })) })),
       { key: 'nt', icon: 'plus', label: t('New test'), detail: t('Create'), run: leave(() => newTest()) }, { key: 'rt', icon: 'play', label: t('Run all tests'), detail: t('Tests'), run: leave(() => runTests({}, { open: true })) },
       { key: 'nw', icon: 'plus', label: t('New webhook'), detail: t('Create'), run: leave(() => go('new', { kind: 'webhook' })) }, { key: 'nm', icon: 'plus', label: t('New mock'), detail: t('Create'), run: leave(() => go('new', { kind: 'mock' })) }, { key: 'na', icon: 'mcp', label: t('Connect an agent'), detail: t('Create'), run: leave(() => go('agents', { tab: 'connect' })) },
@@ -213,8 +216,7 @@ function openPalette() {
 }
 function openHelp() {
   if (state.dialogs.length) return;
-  const rows = [[['Ctrl', 'K'], t('Search anything')], [['?'], t('This list')], [['/'], t('Search the requests')], [['J'], t('Next request')], [['K'], t('Previous request')], [['Enter'], t('Open the selected request')], [['X'], t('Choose a request to compare')], [['P'], t('Pause or resume')], [['Ctrl', 'Enter'], t('Run the open test')], [['Ctrl', 'S'], t('Save the open test')], [['Esc'], t('Close')]];
-  openDialog({ render: (id) => dialogView({ id, size: 'narrow', title: t('Shortcuts'), body: h('dl', { class: 'stack tight' }, rows.map(([keys, text]) => h('div', { key: text, class: 'row' }, h('dt', { style: 'width:130px' }, keys.map((key) => h('kbd', { key, class: 'badge', style: 'margin-right:4px' }, key))), h('dd', {}, text)))) }) });
+  openDialog({ render: (id) => dialogView({ id, size: 'narrow', title: t('Shortcuts'), body: shortcutList() }) });
 }
 // Enter does not submit a form whose button is still painted as disabled.
 document.addEventListener('keydown', settle, true);

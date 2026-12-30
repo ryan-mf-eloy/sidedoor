@@ -25,7 +25,7 @@ routes below it. Point your app there instead of at the real API.
    curl http://localhost:4601/my-api/orders/42
    ```
 
-3. Add routes, responses and rules under **Behavior**. What was received, and what was
+3. Add routes, responses and rules under **Routes and answers**. What was received, and what was
    answered, is under **Traffic**.
 
 Another method on a known path answers `405`, an unknown path `404`. While a mock has a
@@ -133,7 +133,7 @@ the same, without holding up the answer.
 - Network errors, timeouts, `408`, `425`, `429` and `5xx` are tried again; other
   answers are final. A callback may therefore arrive more than once, as in real life.
 - They survive a restart. Editing a callback does not change those already waiting.
-- Under **Sent callbacks** you see each attempt, with credentials hidden.
+- Under **Callbacks sent** you see each attempt, with credentials hidden.
 - The destination must be a fixed address. Redirects are not followed.
 
 ## Templates
