@@ -3,7 +3,9 @@
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { existsSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { dataDir } from './mcp/paths.js';
+
+export { dataDir };
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(__dirname, '..');
@@ -11,15 +13,6 @@ const ROOT = join(__dirname, '..');
 function int(v, dflt) {
   const n = parseInt(v, 10);
   return Number.isInteger(n) ? n : dflt;
-}
-
-// Per-user data folder of the operating system. An installed package may be
-// replaced or cleaned at any time, so nothing is kept inside it.
-export function dataDir(env = process.env) {
-  if (env.SIDEDOOR_HOME) return env.SIDEDOOR_HOME;
-  if (process.platform === 'darwin') return join(homedir(), 'Library', 'Application Support', 'Sidedoor');
-  if (process.platform === 'win32') return join(env.APPDATA || join(homedir(), 'AppData', 'Roaming'), 'Sidedoor');
-  return join(env.XDG_DATA_HOME || join(homedir(), '.local', 'share'), 'sidedoor');
 }
 
 function defaultDbPath(env) {

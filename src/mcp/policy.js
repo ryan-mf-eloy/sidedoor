@@ -1,0 +1,39 @@
+// What an agent may do. Each scope is allowed, asks the person first, or is off.
+export const SCOPES = [
+  { id: 'read', label: 'See endpoints, settings and statistics' },
+  { id: 'read:payload', label: 'Read captured bodies and headers' },
+  { id: 'build', label: 'Create and edit mocks, rules and scripts' },
+  { id: 'run', label: 'Send tests to Sidedoor itself' },
+  { id: 'external', label: 'Send data to other addresses' },
+  { id: 'secrets:write', label: 'Set credentials and signing secrets' },
+  { id: 'delete', label: 'Delete endpoints and history' },
+  { id: 'exposure', label: 'Publish on the internet' },
+];
+export const SCOPE_IDS = SCOPES.map((s) => s.id);
+export const LEVELS = ['allow', 'ask', 'deny'];
+
+const preset = (read, payload, build, run, external, secrets, remove, exposure) => Object.fromEntries(SCOPE_IDS.map((id, i) => [id, [read, payload, build, run, external, secrets, remove, exposure][i]]));
+export const PRESETS = [
+  { id: 'read', name: 'Read only', description: 'Sees configuration. Asks before reading captured data.', scopes: preset('allow', 'ask', 'deny', 'deny', 'deny', 'deny', 'deny', 'deny') },
+  { id: 'build', name: 'Build', description: 'Creates and tests mocks. Asks before sending data out, setting secrets or deleting.', scopes: preset('allow', 'allow', 'allow', 'allow', 'ask', 'ask', 'ask', 'deny') },
+  { id: 'full', name: 'Full', description: 'Everything, still confirming the most sensitive actions with you.', scopes: preset('allow', 'allow', 'allow', 'allow', 'allow', 'allow', 'allow', 'ask') },
+  { id: 'ask', name: 'Always ask', description: 'Reads freely. Every change waits for you.', scopes: preset('allow', 'allow', 'ask', 'ask', 'ask', 'ask', 'ask', 'ask') },
+];
+export const PRESET_IDS = PRESETS.map((p) => p.id);
+export const scopesFor = (id) => ({ ...(PRESETS.find((p) => p.id === id) || PRESETS[0]).scopes });
+
+// Text from a webhook may try to steer the agent. Once it has read some, these
+// need a person even where they are normally allowed.
+const SENSITIVE_AFTER_READING = new Set(['external', 'secrets:write', 'delete']);
+
+// → 'allow' | 'ask' | 'deny' for one call that needs several scopes.
+export function decide(agent, scopes, { always = false } = {}) {
+  let level = 'allow';
+  for (const scope of scopes) {
+    let own = agent.scopes[scope] || 'deny';
+    if (own === 'allow' && agent.readPayload && SENSITIVE_AFTER_READING.has(scope)) own = 'ask';
+    if (own === 'deny') return 'deny';
+    if (own === 'ask') level = 'ask';
+  }
+  return always ? 'ask' : level;
+}

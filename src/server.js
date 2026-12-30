@@ -17,6 +17,9 @@ import { EventDispatcher } from './event-dispatcher.js';
 import { RealtimeHub } from './realtime-hub.js';
 import { RateLimiter } from './lib/ratelimit.js';
 import { Tailscale } from './lib/tailscale.js';
+import { Agents } from './mcp/agents.js';
+import { McpEndpoint } from './mcp/server.js';
+import { forgetRuntime, writeRuntime } from './mcp/runtime.js';
 import { createApiRouter } from './api/routes.js';
 import { callRoute } from './api/call.js';
 import { sendJson, readJsonBody, ApiError } from './api/router.js';
@@ -85,9 +88,10 @@ function makeAdminHandler(ctx) {
     try { url = new URL(req.url, `http://${req.headers.host || 'localhost'}`); }
     catch { return sendJson(res, 400, { error: 'Bad request' }); }
     const path = url.pathname;
-    const problem = adminRequestProblem(req, ctx.config, { api: path.startsWith('/__sd/'), open: path === '/__sd/api/health' });
+    const problem = adminRequestProblem(req, ctx.config, { api: path.startsWith('/__sd/') || path === '/mcp', open: path === '/__sd/api/health' || path === '/mcp' });
     if (problem) return sendJson(res, problem.status, { error: problem.error, code: problem.code || 'forbidden' });
     try {
+      if (path === '/mcp') return await ctx.mcp.handle(req, res);
       if (path === '/__sd/api/events' && req.method === 'GET') { ctx.events.subscribe(res, req.headers['last-event-id'] || url.searchParams.get('lastEventId')); return; }
       if (path === '/__sd/api/health') return sendJson(res, 200, { ok: true, callbacks: ctx.dispatcher && ctx.dispatcher.lastError ? 'paused' : 'ok' });
       if (path.startsWith('/__sd/api/')) return await dispatchApi(ctx, req, res, url);
@@ -110,6 +114,8 @@ export function createApp(overrides = {}) {
   ctx.dispatcher = overrides.dispatcher || new EventDispatcher({ store, events, ctx, fetchImpl: overrides.eventFetch || globalThis.fetch });
   ctx.realtime = overrides.realtime || new RealtimeHub(ctx);
 
+  ctx.agents = new Agents({ db, events });
+  ctx.mcp = new McpEndpoint(ctx);
   const apiRouter = createApiRouter();
   ctx.router = apiRouter;
   const adminServer = http.createServer(makeAdminHandler(ctx));
@@ -153,6 +159,7 @@ export function createApp(overrides = {}) {
     store.closeOpenRealtimeSessions();
     store.interruptPendingRequests();
     stopRetention = startRetention(store);
+    if (overrides.announce) writeRuntime(ctx);
     if (ctx.dispatcher && ctx.dispatcher.start) ctx.dispatcher.start();
     return app;
   }
@@ -168,6 +175,8 @@ export function createApp(overrides = {}) {
   async function close() {
     if (pollTimer) clearInterval(pollTimer);
     stopRetention();
+    if (overrides.announce) forgetRuntime(ctx);
+    await ctx.mcp.close();
     // Starts first: closing Socket.IO also waits for every open connection.
     const deadline = setTimeout(() => { for (const socket of sockets) socket.destroy(); }, SHUTDOWN_GRACE_MS);
     if (ctx.dispatcher && ctx.dispatcher.stop) await ctx.dispatcher.stop();
@@ -190,7 +199,7 @@ export function createApp(overrides = {}) {
 
 export async function boot(overrides) {
   let app;
-  try { app = createApp(overrides); await app.start(); }
+  try { app = createApp({ announce: true, ...overrides }); await app.start(); }
   catch (error) {
     // eslint-disable-next-line no-console
     console.error(`\n  Sidedoor could not start.\n  ${error.message}\n`);

@@ -25,6 +25,7 @@
     "test:e2e": "node --disable-warning=ExperimentalWarning --test test/e2e/ui.e2e.js"
   },
   "dependencies": {
+    "@modelcontextprotocol/server": "2.6.0",
     "graphql": "^16.14.2",
     "graphql-ws": "^6.2.0",
     "socket.io": "^4.8.3",
@@ -32,6 +33,7 @@
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
+    "@modelcontextprotocol/client": "2.6.0",
     "eslint": "^10.17.0",
     "globals": "^17.15.1",
     "playwright": "^1.63.0",

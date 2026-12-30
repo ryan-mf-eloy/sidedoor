@@ -22,6 +22,8 @@ import {
 } from '../lib/realtime.js';
 import { compileGraphqlSchema, DEFAULT_GRAPHQL_SDL, GraphqlConfigError, validateGraphqlSdl } from '../lib/graphql.js';
 import { ownerOf } from './owner.js';
+import { addAgentRoutes } from './agentRoutes.js';
+import { verifyRequests, waitForRequest } from '../lib/verify.js';
 import { SOCKET_IO_PATH } from '../realtime-hub.js';
 import { targetProblem } from '../lib/target.js';
 import { sendRequest } from '../lib/proxy.js';
@@ -768,6 +770,20 @@ export function createApiRouter() {
     return { ok: true };
   });
 
+  r.post('/endpoints/:id/requests/verify', ({ ctx, params, body }) => {
+    if (!ctx.store.getRawEndpoint(params.id)) throw new ApiError(404, 'Endpoint not found');
+    const { criteria, afterSeq, ...count } = body;
+    const requests = ctx.store.listRequests({ endpointId: params.id, after: afterSeq || 0, limit: 5000 });
+    return verifyRequests(requests, criteria, count);
+  });
+  r.post('/endpoints/:id/requests/wait', async ({ ctx, params, body, res }) => {
+    if (!ctx.store.getRawEndpoint(params.id)) throw new ApiError(404, 'Endpoint not found');
+    const gone = new AbortController();
+    if (res) res.on('close', () => gone.abort());
+    const request = await waitForRequest(ctx, { endpointId: params.id, criteria: body.criteria, afterSeq: body.afterSeq, timeoutMs: body.timeoutMs ?? 30_000, signal: gone.signal });
+    return { matched: !!request, request };
+  });
+
   // NOTE: static '/requests/diff' and '/requests/overview' must be
   // registered before '/requests/:id' (router matches in registration
   // order; :id would otherwise swallow them).
@@ -877,6 +893,7 @@ export function createApiRouter() {
   r.post('/funnel/disable', async ({ ctx }) => funnelPayload(ctx, await ctx.tailscale.disable()));
   r.get('/funnel/history', ({ ctx }) => ctx.store.listFunnelHistory(20));
 
+  addAgentRoutes(r);
   return r;
 }
 

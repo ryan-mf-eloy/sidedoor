@@ -43,6 +43,30 @@ const MIGRATIONS = {
     db.exec('UPDATE endpoints SET next_seq = COALESCE((SELECT MAX(seq) FROM requests WHERE endpoint_id = endpoints.id), 0) + 1');
     db.exec('CREATE INDEX IF NOT EXISTS idx_requests_received ON requests(received_at, endpoint_id, status)');
   },
+  7: (db) => {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS agents (
+        id TEXT PRIMARY KEY, name TEXT NOT NULL, client TEXT NOT NULL, token_hash TEXT UNIQUE, preset TEXT NOT NULL,
+        scopes TEXT NOT NULL, workspaces TEXT, status TEXT NOT NULL CHECK (status IN ('pending','active','revoked')),
+        pairing_code TEXT, destinations TEXT, read_payload INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL, last_used_at INTEGER, expires_at INTEGER
+      );
+      CREATE TABLE IF NOT EXISTS agent_approvals (
+        id TEXT PRIMARY KEY, agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE, tool TEXT NOT NULL, key TEXT NOT NULL,
+        title TEXT NOT NULL, summary TEXT NOT NULL, effects TEXT, destination TEXT, read_requests TEXT,
+        status TEXT NOT NULL CHECK (status IN ('pending','approved','denied','used','expired')),
+        created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, decided_at INTEGER
+      );
+      CREATE INDEX IF NOT EXISTS idx_agent_approvals ON agent_approvals(status, expires_at);
+      CREATE INDEX IF NOT EXISTS idx_agent_approvals_key ON agent_approvals(key, created_at);
+      CREATE TABLE IF NOT EXISTS agent_audit (
+        id TEXT PRIMARY KEY, at INTEGER NOT NULL, agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE, tool TEXT NOT NULL,
+        summary TEXT NOT NULL, decision TEXT NOT NULL, ok INTEGER NOT NULL, error TEXT, duration_ms INTEGER, reads TEXT
+      );
+      CREATE INDEX IF NOT EXISTS idx_agent_audit ON agent_audit(agent_id, at);
+      CREATE INDEX IF NOT EXISTS idx_agent_audit_at ON agent_audit(at);
+    `);
+  },
 };
 const SCHEMA_VERSION = Math.max(...Object.keys(MIGRATIONS).map(Number));
 const KEPT_BACKUPS = 3;

@@ -10,12 +10,22 @@ Commands:
   start            Start Sidedoor (default)
   seed             Load demo data into an empty database
   backup           Copy the database next to itself
+  mcp              Connect an AI agent over stdin/stdout (started by the agent)
+  mcp install --client <id>    Add Sidedoor to an agent, for example claude-code
+  mcp uninstall --client <id>  Remove it again
+  mcp clients      List supported agents
+  mcp list         List connected agents
+  mcp stop         Pause every agent (resume in the app)
+  mcp doctor       Check the connection
 
 Options:
   --port <n>         Admin UI and API port (4600)
   --ingest-port <n>  Webhook and mock port (4601)
   --db <path>        Database file, or :memory:
   --open             Open the UI in the browser
+  --client <id>      Agent, for mcp commands
+  --dry-run          Show the change without making it
+  --no-autostart     Do not start Sidedoor from mcp
   -v, --version      Show the version
   -h, --help         Show this help
 `;
@@ -46,7 +56,7 @@ export async function main(argv) {
       args: argv, allowPositionals: true,
       options: {
         port: { type: 'string' }, 'ingest-port': { type: 'string' }, db: { type: 'string' }, open: { type: 'boolean' },
-        reset: { type: 'boolean' }, version: { type: 'boolean', short: 'v' }, help: { type: 'boolean', short: 'h' },
+        reset: { type: 'boolean' }, client: { type: 'string' }, name: { type: 'string' }, 'dry-run': { type: 'boolean' }, 'no-autostart': { type: 'boolean' }, version: { type: 'boolean', short: 'v' }, help: { type: 'boolean', short: 'h' },
       },
     });
   } catch (error) { fail(`${error.message}\n\n${HELP}`); }
@@ -73,5 +83,6 @@ export async function main(argv) {
     db.close();
     return print(file || 'An in-memory database cannot be backed up');
   }
+  if (command === 'mcp') { const { mcpCommand } = await import('./mcp/cli.js'); return mcpCommand(positionals[1], values, { print, fail }); }
   fail(`Unknown command: ${command}\n\n${HELP}`);
 }

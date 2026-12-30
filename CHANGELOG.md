@@ -7,6 +7,10 @@ All notable changes are listed here. The format follows
 ## [Unreleased]
 
 ### Added
+- AI agents over MCP: 32 tools, ready-made prompts, one-command setup for 13
+  clients, permission presets, approvals on screen, masking of credentials, an
+  activity record and a switch that pauses every agent.
+- `POST /endpoints/:id/requests/verify` and `/wait` for tests.
 - Exact capture: original bytes, header order and case, repeated query values,
   duration, and decoded gzip, brotli, form and multipart bodies.
 - Signature providers: Standard Webhooks, Meta, Mercado Pago, PagBank, Woovi and

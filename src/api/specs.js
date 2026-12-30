@@ -5,6 +5,7 @@ import { anything, bool, headerMap, int, list, nullable, obj, oneOf, str, text }
 import { AUTH_METHODS } from '../lib/auth.js';
 import { HMAC_ALGOS, HMAC_ENCODINGS, HMAC_PROVIDERS } from '../lib/hmac.js';
 import { RULE_FIELDS, RULE_OPS } from '../lib/match.js';
+import { LEVELS, PRESET_IDS } from '../mcp/policy.js';
 
 export const HTTP_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS', 'QUERY'];
 const PROTOCOLS = ['http', 'websocket', 'socketio', 'graphql'];
@@ -71,6 +72,12 @@ const fixture = obj({
   name: str(), operationName: nullable(str()), documentHash: nullable(str()), operationType: oneOf(['query', 'mutation', 'subscription']),
   variablesMatch: anything(), response: anything(), subscriptionEvents: { type: 'array' }, delayMs: anything(), enabled: bool(),
 });
+
+const criteriaSchema = obj({
+  method: oneOf(HTTP_METHODS), path: str({ maxLength: 2000 }), status: int(100, 599), outcome: str(), signature: oneOf(['valid', 'invalid', 'skipped']), scenarioId: str(),
+  where: list(obj({ field: oneOf(RULE_FIELDS), key: str(), op: oneOf(RULE_OPS), value: text({ maxLength: 10_000 }) }, ['field']), { maxItems: 20 }),
+});
+const agentFields = { name: name(), preset: oneOf(PRESET_IDS), scopes: { type: 'object', additionalProperties: oneOf(LEVELS) }, workspaces: nullable(list(str(), { maxItems: 200 })), expiresInDays: nullable(int(1, 3650)) };
 
 const read = (summary, extra = {}) => ({ summary, ...extra });
 const write = (entity, action, summary, body = none, extra = {}) => ({ summary, entity, action, body, ...extra });
@@ -149,6 +156,8 @@ export const ROUTES = {
   'GET /endpoints/:id/requests': read('Captured requests, oldest first, with bodies', { owner: 'endpoint' }),
   'GET /endpoints/:id/requests/page': read('Captured requests, newest first, without bodies', { owner: 'endpoint' }),
   'DELETE /endpoints/:id/requests': write('request', 'cleared', 'Clear the history of an endpoint', none, { owner: 'endpoint' }),
+  'POST /endpoints/:id/requests/verify': { summary: 'Check how many requests match', owner: 'endpoint', body: obj({ criteria: criteriaSchema, afterSeq: int(0, 1e12), exactly: int(0, 1e6), atLeast: int(0, 1e6), atMost: int(0, 1e6) }) },
+  'POST /endpoints/:id/requests/wait': { summary: 'Wait for a matching request', owner: 'endpoint', body: obj({ criteria: criteriaSchema, afterSeq: int(0, 1e12), timeoutMs: int(0, 120_000) }) },
   'GET /requests/diff': read('Compare two requests'),
   'GET /requests/overview': read('Traffic over time'),
   'GET /requests/:id': read('One captured request', { owner: 'request' }),
@@ -162,6 +171,19 @@ export const ROUTES = {
   'GET /requests/:id/export': read('Download one request', { owner: 'request' }),
   'GET /endpoints/:id/requests/export': read('Download the history of an endpoint', { owner: 'endpoint' }),
   'GET /activity': read('Latest requests across endpoints'),
+
+  'GET /agents': read('Connected agents'),
+  'GET /agents/options': read('Permission presets and supported clients'),
+  'GET /agents/audit': read('What agents did'),
+  'POST /agents': { summary: 'Give an agent access', body: obj({ ...agentFields, client: str() }, ['name']) },
+  'PATCH /agents/:id': { summary: 'Change or approve an agent', body: obj({ ...agentFields, approve: bool(), clearPayloadFlag: bool() }) },
+  'POST /agents/:id/rotate': { summary: 'Replace the token of an agent', body: none },
+  'DELETE /agents/:id': { summary: 'Revoke an agent', body: none },
+  'POST /agents/stop': { summary: 'Pause or resume all agents', body: obj({ stopped: bool() }, ['stopped']) },
+  'POST /agents/install': { summary: 'Add Sidedoor to the configuration of a client', body: obj({ client: str(), agentId: str(), dryRun: bool() }, ['client']) },
+  'GET /approvals': read('Requests waiting for a decision'),
+  'POST /approvals/:id/decision': { summary: 'Approve or deny a request', body: obj({ decision: oneOf(['approve', 'approve_type', 'deny']) }, ['decision']) },
+  'POST /pairing': { summary: 'Ask for access on behalf of a new agent', body: obj({ name: name(), client: str() }, ['name']) },
 
   'GET /funnel': read('Public exposure state'),
   'POST /funnel/refresh': { summary: 'Read the exposure state again', body: none },
