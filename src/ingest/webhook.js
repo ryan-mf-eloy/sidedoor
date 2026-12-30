@@ -1,109 +1,67 @@
-// Webhook (inspector) pipeline: capture every request, enforce auth + HMAC +
-// rate limiting, then apply forwarding rules (forward / drop / respond /
-// transform / tag) or accept-and-capture by default.
-import { verifyAuth, failStatus } from '../lib/auth.js';
-import { verify as verifyHmac } from '../lib/hmac.js';
+// Webhook (inspector) pipeline: enforce access, then apply forwarding rules
+// (forward / drop / respond / transform / tag) or accept. Everything is stored.
 import { evaluateForwarding } from '../lib/match.js';
-import { clampStatus } from './handler.js';
-import { createRecorder, eventLabelFor } from './capture.js';
-import { HOP_HEADER, hopCount, targetProblem } from '../lib/target.js';
+import { hopCount } from '../lib/target.js';
+import { sendRequest } from '../lib/proxy.js';
+import { clampStatus } from './status.js';
+import { captureBase, createRecorder, eventLabelFor } from './capture.js';
+import { checkAccess } from './policy.js';
 
 const JSON_H = { 'Content-Type': 'application/json' };
-
-async function relay(target, method, headers, body, { adminPort } = {}) {
-  const problem = targetProblem(target, { adminPort });
-  if (problem) return { status: 502, headers: JSON_H, body: JSON.stringify({ error: 'forward failed', reason: problem }), error: problem };
-  const skip = new Set(['host', 'content-length', 'connection', 'transfer-encoding', 'accept-encoding']);
-  const out = {};
-  for (const [k, v] of Object.entries(headers || {})) if (!skip.has(k.toLowerCase())) out[k] = v;
-  out[HOP_HEADER] = String(hopCount(headers) + 1);
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 10000);
-  try {
-    const hasBody = method !== 'GET' && method !== 'HEAD' && body != null && body !== '';
-    const resp = await fetch(target, { method, headers: out, body: hasBody ? body : undefined, redirect: 'manual', signal: controller.signal });
-    const text = await resp.text();
-    const rh = {};
-    resp.headers.forEach((v, k) => { rh[k] = v; });
-    return { status: resp.status, headers: rh, body: text };
-  } catch (e) {
-    return { status: 502, headers: JSON_H, body: JSON.stringify({ error: 'forward failed' }), error: String(e && e.message || e) };
-  } finally {
-    clearTimeout(timer);
-  }
-}
+const json = (value) => JSON.stringify(value);
 
 export async function handleWebhook(ctx, ep, rc, respond) {
-  const now = Date.now();
   const cfg = ep.config;
-  const base = {
-    endpointId: ep.id, method: rc.method, path: rc.path, ip: rc.ip, size: rc.size, receivedAt: now,
-    contentType: rc.contentType, headers: rc.headers, query: rc.query, body: rc.rawBody,
-    eventLabel: eventLabelFor(rc.bodyObj) || `${rc.method} ${rc.path}`,
-  };
+  const base = { ...captureBase(ep, rc), eventLabel: eventLabelFor(rc.bodyObj) || `${rc.method} ${rc.path}` };
   const record = createRecorder(ctx, ep, base, respond);
 
-  // 1. Auth
-  const authRes = verifyAuth(cfg.auth, { headers: rc.headers, query: rc.query });
-  if (!authRes.ok) {
-    const st = failStatus(cfg.auth);
-    record(st, JSON_H, JSON.stringify({ error: 'unauthorized', reason: authRes.reason }), { outcome: 'unauthorized', note: authRes.reason });
+  const { signature, note: signatureNote, refusal } = checkAccess(ctx, ep, rc);
+  if (refusal) {
+    const body = json(refusal.body);
+    record(refusal.status, { ...JSON_H, ...refusal.headers }, body, { ...refusal.extra, responseBody: body });
     return;
   }
 
-  // 2. HMAC signature
-  let signature = null;
-  if (cfg.hmac.enabled) {
-    const v = verifyHmac(cfg.hmac, { headers: rc.headers, rawBody: rc.rawBody, now });
-    signature = v.result;
-    if (v.result === 'invalid' && cfg.hmac.reject) {
-      record(401, JSON_H, JSON.stringify({ error: 'invalid signature' }), { outcome: 'unauthorized', signature, note: v.reason });
-      return;
-    }
-  }
-
-  // 3. Rate limit
-  if (cfg.rate.enabled) {
-    const rl = ctx.rateLimiter.check(ep.id, cfg.rate, { ip: rc.ip, headers: rc.headers }, now);
-    if (!rl.allowed) {
-      const st = clampStatus(cfg.rate.status, 429);
-      const headers = { ...JSON_H };
-      if (cfg.rate.retryAfter && rl.retryAfter) headers['Retry-After'] = String(rl.retryAfter);
-      record(st, headers, JSON.stringify({ error: 'rate_limited', retryAfter: rl.retryAfter }), { outcome: 'rate_limited', signature });
-      return;
-    }
-  }
-
-  // 4. Forwarding rules
-  const mctx = { method: rc.method, path: rc.path, headers: rc.headers, query: rc.query, bodyObj: rc.bodyObj };
-  const rule = evaluateForwarding(cfg.rules, cfg.ruleMatch, mctx);
+  const rule = evaluateForwarding(cfg.rules, cfg.ruleMatch, { method: rc.method, path: rc.path, headers: rc.headers, query: rc.query, bodyObj: rc.bodyObj });
   const action = rule ? rule.action : (ep.forward_target ? 'forward' : 'accept');
-  const note = rule ? `rule:${rule.action}` : null;
+  const note = rule ? `rule:${rule.action}` : signatureNote;
+  const common = { signature, note, ruleId: rule && rule.id || null };
+  const answer = (status, body, extra) => record(status, JSON_H, body, { ...common, responseBody: body, responseHeaders: JSON_H, ...extra });
 
-  if (action === 'drop') {
-    record(200, JSON_H, JSON.stringify({ dropped: true }), { outcome: 'dropped', signature, note });
-    return;
-  }
+  if (action === 'drop') return void answer(200, json({ dropped: true }), { outcome: 'dropped' });
   if (action === 'respond') {
-    const st = clampStatus(rule.respondStatus, 200);
-    const body = rule.respondBody != null ? String(rule.respondBody) : '{}';
-    record(st, JSON_H, body, { outcome: 'responded', signature, note, responseBody: body, responseHeaders: JSON_H });
-    return;
+    return void answer(clampStatus(rule.respondStatus, 200), rule.respondBody != null ? String(rule.respondBody) : '{}', { outcome: 'responded' });
   }
-  if (action === 'tag') {
-    record(200, JSON_H, JSON.stringify({ received: true }), { outcome: 'captured', signature, note: `tag:${rule.value || rule.key || ''}` });
-    return;
-  }
+  if (action === 'tag') return void answer(200, json({ received: true }), { note: `tag:${rule.value || rule.key || ''}` });
+
   if ((action === 'forward' || action === 'transform') && ep.forward_target) {
-    const outBody = action === 'transform' && rule && rule.transform ? String(rule.transform) : rc.rawBody;
-    const fwd = await relay(ep.forward_target, rc.method, rc.headers, outBody, { adminPort: ctx.adminPort });
-    record(fwd.status, fwd.headers, fwd.body, {
-      responseHeaders: fwd.headers, responseBody: fwd.body,
-      outcome: 'forwarded', signature, note: fwd.error ? `forward error: ${fwd.error}` : note,
+    if (!record.begin({ ...common, forwardedTo: ep.forward_target })) return;
+    const options = ep.forwardOptions;
+    const replacement = action === 'transform' && rule.transform ? Buffer.from(String(rule.transform)) : null;
+    const sent = await sendRequest({
+      target: ep.forward_target,
+      method: rc.method,
+      rawHeaders: rc.rawHeaders,
+      extraHeaders: {
+        'X-Forwarded-For': rc.ip, 'X-Forwarded-Host': rc.headers.host, 'X-Forwarded-Proto': rc.proto,
+        ...(replacement ? { 'Content-Encoding': null } : {}),
+      },
+      body: replacement || rc.rawBytes,
+      subpath: options.path ? rc.rawSubpath : '',
+      rawQuery: options.query ? rc.rawQuery : '',
+      hop: hopCount(rc.headers),
+      adminPort: ctx.adminPort,
+      timeoutMs: options.timeoutMs,
+      maxResponseBytes: ctx.config.maxBodyBytes,
     });
+    if (!sent.ok) {
+      const body = json({ error: 'forward failed', reason: sent.error });
+      record(502, JSON_H, body, { outcome: 'forward_failed', signature, note: `forward error: ${sent.error}`, forwardedTo: sent.target, responseBody: body, responseHeaders: JSON_H });
+      return;
+    }
+    record(sent.status, sent.headers, sent.bytes, { outcome: 'forwarded', ...common, forwardedTo: sent.target, responseHeaders: sent.headers, responseBody: sent.text });
     return;
   }
 
-  // 5. Default: accept + capture (webhook.site-style receiver)
-  record(200, JSON_H, JSON.stringify({ received: true }), { outcome: 'captured', signature, note });
+  answer(200, json({ received: true }), {});
 }

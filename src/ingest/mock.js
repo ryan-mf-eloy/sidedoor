@@ -1,10 +1,10 @@
 // Mock pipeline: enforce auth + rate limiting, resolve the scenario (matching
 // rule override → sequential rotation → active), apply the artificial delay,
 // and return the configured response while capturing the request.
-import { verifyAuth, failStatus } from '../lib/auth.js';
 import { resolveScenarioRule } from '../lib/match.js';
-import { clampStatus } from './handler.js';
-import { createRecorder } from './capture.js';
+import { clampStatus } from './status.js';
+import { captureBase, createRecorder } from './capture.js';
+import { checkAccess } from './policy.js';
 import { allowedMethods, methodMatches, pathMatches, renderScenarioBody } from '../lib/mockPath.js';
 import { buildEventContext } from '../lib/eventTemplate.js';
 
@@ -36,14 +36,8 @@ export function pickScenario(store, ep, mctx) {
 }
 
 export async function handleMock(ctx, ep, rc, respond) {
-  const now = Date.now();
   const store = ctx.store;
-  const cfg = ep.config;
-  const base = {
-    endpointId: ep.id, method: rc.method, path: rc.path, ip: rc.ip, size: rc.size, receivedAt: now,
-    contentType: rc.contentType, headers: rc.headers, query: rc.query, body: rc.rawBody,
-  };
-  const record = createRecorder(ctx, ep, base, respond);
+  const record = createRecorder(ctx, ep, captureBase(ep, rc), respond);
 
   // 0. Method + path must match this mock's configured shape (exact or prefix).
   if (!methodMatches(ep, rc.method)) {
@@ -56,45 +50,36 @@ export async function handleMock(ctx, ep, rc, respond) {
     return;
   }
 
-  // 1. Auth
-  const authRes = verifyAuth(cfg.auth, { headers: rc.headers, query: rc.query });
-  if (!authRes.ok) {
-    const st = failStatus(cfg.auth);
-    record(st, JSON_H, JSON.stringify({ error: 'unauthorized', reason: authRes.reason }), { outcome: 'unauthorized', eventLabel: 'Unauthorized', note: authRes.reason });
+  // 1. Auth, signature and rate limit
+  const { signature, refusal } = checkAccess(ctx, ep, rc);
+  if (refusal) {
+    const body = JSON.stringify(refusal.body);
+    record(refusal.status, { ...JSON_H, ...refusal.headers }, body, { eventLabel: refusal.kind === 'rate' ? 'Rate limited' : 'Unauthorized', ...refusal.extra, responseBody: body });
     return;
   }
 
-  // 2. Rate limit
-  if (cfg.rate.enabled) {
-    const rl = ctx.rateLimiter.check(ep.id, cfg.rate, { ip: rc.ip, headers: rc.headers }, now);
-    if (!rl.allowed) {
-      const st = clampStatus(cfg.rate.status, 429);
-      const headers = { ...JSON_H };
-      if (cfg.rate.retryAfter && rl.retryAfter) headers['Retry-After'] = String(rl.retryAfter);
-      record(st, headers, JSON.stringify({ error: 'rate_limited', retryAfter: rl.retryAfter }), { outcome: 'rate_limited', eventLabel: 'Rate limited' });
-      return;
-    }
-  }
-
-  // 3. Scenario resolution
+  // 2. Scenario resolution
   const mctx = { method: rc.method, path: rc.path, subpath: rc.subpath, headers: rc.headers, query: rc.query, bodyObj: rc.bodyObj };
-  const { scenario } = pickScenario(store, ep, mctx);
+  const { scenario, ruleId } = pickScenario(store, ep, mctx);
   if (!scenario) {
     record(200, JSON_H, JSON.stringify({}), { outcome: 'mock', eventLabel: 'No scenario', responseBody: '{}' });
     return;
   }
 
-  // 4. Delay
+  // 3. Delay
   const delay = Math.min(Math.max(0, Number(scenario.delay) || 0), MAX_DELAY);
-  if (delay > 0) await sleep(delay);
+  if (delay > 0) {
+    if (!record.begin({ scenarioId: scenario.id, eventLabel: scenario.name })) return;
+    await sleep(delay);
+  }
 
-  // 5. Respond with the scenario
+  // 4. Respond with the scenario
   const st = clampStatus(scenario.status, 200);
   const headers = scenarioHeaders(scenario);
   const body = scenario.body == null ? '' : renderScenarioBody(String(scenario.body), mctx);
   const captured = record(st, headers, body, {
     responseHeaders: headers, responseBody: body,
-    outcome: 'mock', scenarioId: scenario.id, eventLabel: scenario.name,
+    outcome: 'mock', signature, ruleId: ruleId || null, scenarioId: scenario.id, eventLabel: scenario.name,
   });
   if (!captured) return;
   // The response has been written and its valid call captured before event

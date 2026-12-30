@@ -2,20 +2,26 @@
 // ingest server (webhook/mock runtime, funnel-exposed) sharing one SQLite store.
 import './lib/quiet.js';
 import http from 'node:http';
+import { randomUUID } from 'node:crypto';
+import { realpathSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { readFile, stat } from 'node:fs/promises';
-import { join, normalize, extname, sep } from 'node:path';
-import { loadConfig, localBase } from './config.js';
+import { dirname, join, normalize, extname, sep } from 'node:path';
+import { dataDir, loadConfig, localBase } from './config.js';
 import { openDb } from './db.js';
+import { acquireLock } from './lib/instanceLock.js';
+import { startRetention } from './retention.js';
 import { Store } from './store.js';
 import { Events } from './events.js';
 import { EventDispatcher } from './event-dispatcher.js';
 import { RealtimeHub } from './realtime-hub.js';
 import { RateLimiter } from './lib/ratelimit.js';
 import { Tailscale } from './lib/tailscale.js';
-import { createApiRouter, } from './api/routes.js';
+import { createApiRouter } from './api/routes.js';
+import { callRoute } from './api/call.js';
 import { sendJson, readJsonBody, ApiError } from './api/router.js';
 import { createIngestHandler } from './ingest/handler.js';
-import { SECURITY_HEADERS, adminRequestProblem } from './api/guard.js';
+import { SECURITY_HEADERS, adminRequestProblem, ensureAdminToken } from './api/guard.js';
 
 const SHUTDOWN_GRACE_MS = 3_000;
 
@@ -28,10 +34,10 @@ const MIME = {
 
 function sendError(res, e) {
   if (res.writableEnded) return;
-  if (e instanceof ApiError) return sendJson(res, e.status, { error: e.message, fields: e.fields });
+  if (e instanceof ApiError) return sendJson(res, e.status, { error: e.message, code: e.code, fields: e.fields });
   // eslint-disable-next-line no-console
   console.error('[sidedoor] handler error:', e && e.stack || e);
-  return sendJson(res, 500, { error: 'Internal error' });
+  return sendJson(res, 500, { error: 'Internal error', code: 'internal' });
 }
 
 async function serveStatic(config, req, res, path) {
@@ -59,37 +65,32 @@ async function serveStatic(config, req, res, path) {
   }
 }
 
-async function dispatchApi(ctx, apiRouter, req, res, url) {
-  const apiPath = url.pathname.slice('/__sd/api'.length) || '/';
-  const match = apiRouter.match(req.method, apiPath);
-  if (!match) return sendJson(res, 404, { error: 'Not found' });
-  if (match.methodNotAllowed) return sendJson(res, 405, { error: 'Method not allowed' });
-  let body = {};
-  if (['POST', 'PATCH', 'PUT', 'DELETE'].includes(req.method)) {
-    try { body = await readJsonBody(req, ctx.config.maxBodyBytes); }
-    catch (e) { return sendError(res, e); }
-  }
-  const query = Object.fromEntries(url.searchParams.entries());
-  const rc = { ctx, params: match.params, query, body, req, res };
+async function dispatchApi(ctx, req, res, url) {
+  // /__sd/api/v1 is the published address; the short one is kept for the UI.
+  const apiPath = url.pathname.replace(/^\/__sd\/api(\/v1)?(?=\/|$)/, '') || '/';
   try {
-    const result = await match.handler(rc);
+    const body = ['POST', 'PATCH', 'PUT', 'DELETE'].includes(req.method) ? await readJsonBody(req, ctx.config.maxBodyBytes) : {};
+    const client = String(req.headers['x-sidedoor-client'] || '').slice(0, 64) || undefined;
+    const actor = { kind: req.headers['sec-fetch-site'] ? 'ui' : 'api', client };
+    const query = Object.fromEntries(url.searchParams.entries());
+    const result = await callRoute(ctx, req.method, apiPath, { query, body, actor, req, res });
     if (result !== undefined && !res.writableEnded) sendJson(res, 200, result);
-  } catch (e) { sendError(res, e); }
+  } catch (error) { sendError(res, error); }
 }
 
-function makeAdminHandler(ctx, apiRouter) {
+function makeAdminHandler(ctx) {
   return async (req, res) => {
     for (const [name, value] of Object.entries(SECURITY_HEADERS)) res.setHeader(name, value);
     let url;
     try { url = new URL(req.url, `http://${req.headers.host || 'localhost'}`); }
     catch { return sendJson(res, 400, { error: 'Bad request' }); }
     const path = url.pathname;
-    const problem = adminRequestProblem(req, ctx.config, { api: path.startsWith('/__sd/') });
-    if (problem) return sendJson(res, problem.status, { error: problem.error });
+    const problem = adminRequestProblem(req, ctx.config, { api: path.startsWith('/__sd/'), open: path === '/__sd/api/health' });
+    if (problem) return sendJson(res, problem.status, { error: problem.error, code: problem.code || 'forbidden' });
     try {
-      if (path === '/__sd/api/events' && req.method === 'GET') { ctx.events.subscribe(res); return; }
+      if (path === '/__sd/api/events' && req.method === 'GET') { ctx.events.subscribe(res, req.headers['last-event-id'] || url.searchParams.get('lastEventId')); return; }
       if (path === '/__sd/api/health') return sendJson(res, 200, { ok: true, callbacks: ctx.dispatcher && ctx.dispatcher.lastError ? 'paused' : 'ok' });
-      if (path.startsWith('/__sd/api/')) return await dispatchApi(ctx, apiRouter, req, res, url);
+      if (path.startsWith('/__sd/api/')) return await dispatchApi(ctx, req, res, url);
       return await serveStatic(ctx.config, req, res, path);
     } catch (e) { sendError(res, e); }
   };
@@ -97,17 +98,21 @@ function makeAdminHandler(ctx, apiRouter) {
 
 export function createApp(overrides = {}) {
   const config = loadConfig(overrides);
-  const db = openDb(config.dbPath);
+  const tokenFile = ensureAdminToken(config, config.dbPath === ':memory:' ? dataDir() : dirname(config.dbPath));
+  const release = acquireLock(config.dbPath);
+  let db;
+  try { db = openDb(config.dbPath); } catch (error) { release(); throw error; }
   const store = new Store(db);
   const events = new Events();
   const rateLimiter = new RateLimiter();
-  const ctx = { config, db, store, events, rateLimiter };
+  const ctx = { config, db, store, events, rateLimiter, instanceId: randomUUID() };
   ctx.tailscale = overrides.tailscale || new Tailscale({ store, config, events });
-  ctx.dispatcher = overrides.dispatcher || new EventDispatcher({ store, events, fetchImpl: overrides.eventFetch || globalThis.fetch });
+  ctx.dispatcher = overrides.dispatcher || new EventDispatcher({ store, events, ctx, fetchImpl: overrides.eventFetch || globalThis.fetch });
   ctx.realtime = overrides.realtime || new RealtimeHub(ctx);
 
   const apiRouter = createApiRouter();
-  const adminServer = http.createServer(makeAdminHandler(ctx, apiRouter));
+  ctx.router = apiRouter;
+  const adminServer = http.createServer(makeAdminHandler(ctx));
   const ingestServer = http.createServer({
     // Only WebSocket is an upgrade here. Clients that offer h2c (Java's default
     // HttpClient, curl --http2) are plain HTTP requests and must be captured.
@@ -120,6 +125,7 @@ export function createApp(overrides = {}) {
   if (ctx.realtime && ctx.realtime.attach) ctx.realtime.attach(ingestServer);
 
   let pollTimer = null;
+  let stopRetention = () => {};
 
   function listen(server, port, host, variable) {
     return new Promise((resolve, reject) => {
@@ -145,6 +151,8 @@ export function createApp(overrides = {}) {
     // Only now is this known to be the running instance. Connections cannot be
     // resumed after process loss, so give old ones an explicit end state.
     store.closeOpenRealtimeSessions();
+    store.interruptPendingRequests();
+    stopRetention = startRetention(store);
     if (ctx.dispatcher && ctx.dispatcher.start) ctx.dispatcher.start();
     return app;
   }
@@ -159,6 +167,7 @@ export function createApp(overrides = {}) {
 
   async function close() {
     if (pollTimer) clearInterval(pollTimer);
+    stopRetention();
     // Starts first: closing Socket.IO also waits for every open connection.
     const deadline = setTimeout(() => { for (const socket of sockets) socket.destroy(); }, SHUTDOWN_GRACE_MS);
     if (ctx.dispatcher && ctx.dispatcher.stop) await ctx.dispatcher.stop();
@@ -172,15 +181,16 @@ export function createApp(overrides = {}) {
     await Promise.all(stopped);
     clearTimeout(deadline);
     try { db.close(); } catch { /* already closed */ }
+    release();
   }
 
-  const app = { config, db, store, events, rateLimiter, dispatcher: ctx.dispatcher, realtime: ctx.realtime, ctx, adminServer, ingestServer, start, startFunnelPoll, close };
+  const app = { tokenFile, config, db, store, events, rateLimiter, dispatcher: ctx.dispatcher, realtime: ctx.realtime, ctx, adminServer, ingestServer, start, startFunnelPoll, close };
   return app;
 }
 
-async function boot() {
-  const app = createApp();
-  try { await app.start(); }
+export async function boot(overrides) {
+  let app;
+  try { app = createApp(overrides); await app.start(); }
   catch (error) {
     // eslint-disable-next-line no-console
     console.error(`\n  Sidedoor could not start.\n  ${error.message}\n`);
@@ -190,7 +200,7 @@ async function boot() {
   const { adminHost, adminPort } = app.config;
   const shownHost = adminHost === '0.0.0.0' ? 'localhost' : adminHost;
   // eslint-disable-next-line no-console
-  console.log(`\n  Sidedoor\n  ▸ Admin UI   http://${shownHost}:${adminPort}\n  ▸ Ingest     ${localBase(app.config)}  (funnel-exposed)\n  ▸ Database   ${app.config.dbPath}\n`);
+  console.log(`\n  Sidedoor\n  ▸ Admin UI   http://${shownHost}:${adminPort}\n  ▸ Ingest     ${localBase(app.config)}  (funnel-exposed)\n  ▸ Database   ${app.config.dbPath}\n${app.tokenFile ? `  ▸ Sign-in    token stored in ${app.tokenFile}\n` : ''}`);
   let stopping = false;
   const shutdown = async (code) => {
     if (stopping) process.exit(code || 130); // second signal: leave now
@@ -209,6 +219,8 @@ async function boot() {
   };
   process.on('uncaughtException', crash);
   process.on('unhandledRejection', crash);
+  return app;
 }
 
-if (import.meta.main) boot();
+// `node src/server.js` and `npm start`; the installed command is bin/sidedoor.js.
+if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) boot();

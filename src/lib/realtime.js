@@ -107,13 +107,17 @@ function jsonValue(value, field, fallback = {}) {
 function normalizeAction(value, field) {
   const raw = object(value, field);
   const type = text(raw.type, `${field}.type`, { max: 32, allowEmpty: false });
-  if (!['send', 'emit', 'close'].includes(type)) throw new RealtimeConfigError(`${field}.type must be send, emit, or close`, `${field}.type`);
+  if (!['send', 'emit', 'ack', 'close', 'terminate'].includes(type)) throw new RealtimeConfigError(`${field}.type must be send, emit, ack, close, or terminate`, `${field}.type`);
   const delayMs = int(raw.delayMs, 0, 0, MAX_DELAY_MS, `${field}.delayMs`);
+  if (type === 'terminate') return { type, delayMs };
   if (type === 'close') {
+    const code = int(raw.code, 1000, 1000, 4999, `${field}.code`);
+    if ((code > 1003 && code < 1007) || (code > 1014 && code < 3000)) throw new RealtimeConfigError(`${field}.code ${code} is reserved and cannot be sent`, `${field}.code`);
+    if (Buffer.byteLength(String(raw.reason || '')) > 123) throw new RealtimeConfigError(`${field}.reason can have at most 123 bytes`, `${field}.reason`);
     return {
       type,
       delayMs,
-      code: int(raw.code, 1000, 1000, 4999, `${field}.code`),
+      code,
       reason: text(raw.reason, `${field}.reason`, { max: 123 }),
     };
   }

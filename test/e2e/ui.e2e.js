@@ -130,7 +130,7 @@ test('typing survives live requests in modals, scenarios and settings', options,
   await secret.fill('');
   await underTraffic('typing', () => types(settings, secret, 'token-1234567890'));
   await settings.waitForTimeout(500);
-  assert.equal((await api(app, 'GET', `/endpoints/${hook.id}`)).json.config.auth.token, 'token-1234567890');
+  assert.equal((await api(app, 'GET', `/endpoints/${hook.id}/secrets`)).json.auth.token, 'token-1234567890');
 });
 
 test('script and schema drafts survive live realtime traffic', options, async (t) => {

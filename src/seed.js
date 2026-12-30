@@ -3,12 +3,20 @@
 // immediately explorable. `npm run reset` (or `--reset`) clears everything first.
 import './lib/quiet.js';
 import { loadConfig } from './config.js';
-import { openDb } from './db.js';
+import { backupDb, openDb } from './db.js';
+import { acquireLock } from './lib/instanceLock.js';
 import { Store } from './store.js';
 import { presetFor } from './lib/hmac.js';
 import { defaultAuth, defaultHmac, defaultRate } from './store.js';
 
 const config = loadConfig();
+let release;
+try { release = acquireLock(config.dbPath); }
+catch (error) {
+  // eslint-disable-next-line no-console
+  console.error(error.message);
+  process.exit(1);
+}
 const db = openDb(config.dbPath);
 const store = new Store(db);
 const reset = process.argv.includes('--reset');
@@ -85,7 +93,11 @@ function seedMock(wsId, projectId, def, scenarios, rules, reqCount) {
 }
 
 function run() {
-  if (reset) clearAll();
+  if (reset) {
+    const saved = backupDb(db, config.dbPath, 'reset');
+    if (saved) console.log(`Previous data saved to ${saved}`);
+    clearAll();
+  }
   if (store.listEndpoints({}).length > 0 && !reset) {
     console.log('Database already has endpoints. Use `npm run reset` to reseed from scratch.');
     return;
@@ -147,3 +159,4 @@ function run() {
 
 run();
 db.close();
+release();

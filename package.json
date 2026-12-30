@@ -13,7 +13,7 @@
     "node": ">=24.2.0"
   },
   "bin": {
-    "sidedoor": "src/server.js"
+    "sidedoor": "bin/sidedoor.js"
   },
   "scripts": {
     "start": "node --disable-warning=ExperimentalWarning src/server.js",
@@ -36,5 +36,13 @@
     "globals": "^17.15.1",
     "playwright": "^1.63.0",
     "socket.io-client": "^4.8.3"
-  }
+  },
+  "files": [
+    "bin/",
+    "src/",
+    "public/",
+    "README.md",
+    "LICENSE",
+    "CHANGELOG.md"
+  ]
 }

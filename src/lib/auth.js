@@ -62,5 +62,5 @@ export function verifyAuth(cfg, { headers = {}, query = {} } = {}) {
 
 export function failStatus(cfg) {
   const n = parseInt(cfg && cfg.failStatus, 10);
-  return Number.isInteger(n) && n >= 100 && n <= 599 ? n : 401;
+  return Number.isInteger(n) && n >= 200 && n <= 599 ? n : 401;
 }

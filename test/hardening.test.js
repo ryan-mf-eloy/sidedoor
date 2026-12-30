@@ -273,13 +273,18 @@ test('a busy port is explained, leaves the running database alone, and shutdown 
   const ws = new WebSocket(`${app.ingestUrl.replace('http', 'ws')}/w`);
   ws.on('error', () => {});
   await new Promise((resolve) => ws.on('open', resolve));
-  const env = { ...process.env, SIDEDOOR_DB: dbPath, SIDEDOOR_PORT: String(app.ctx.adminPort), SIDEDOOR_FUNNEL_POLL_MS: '0' };
-  const child = spawn(process.execPath, ['src/server.js'], { env });
-  let err = '';
-  child.stderr.on('data', (d) => { err += d; });
-  assert.equal(await new Promise((resolve) => child.on('exit', resolve)), 1);
-  assert.match(err, /already in use\. Set SIDEDOOR_PORT/);
-  assert.doesNotMatch(err, /at Server/);
+  const run = (db) => new Promise((resolve) => {
+    let err = '';
+    const child = spawn(process.execPath, ['bin/sidedoor.js'], { env: { ...process.env, SIDEDOOR_DB: db, SIDEDOOR_PORT: String(app.ctx.adminPort), SIDEDOOR_FUNNEL_POLL_MS: '0' } });
+    child.stderr.on('data', (d) => { err += d; });
+    child.on('exit', (code) => resolve({ code, err }));
+  });
+  const [samePort, sameDb] = await Promise.all([run(':memory:'), run(dbPath)]);
+  assert.equal(samePort.code, 1);
+  assert.match(samePort.err, /already in use\. Set SIDEDOOR_PORT/);
+  assert.equal(sameDb.code, 1);
+  assert.match(sameDb.err, /already running with this database/);
+  assert.doesNotMatch(samePort.err + sameDb.err, /\n\s+at /);
   assert.equal(app.db.prepare("SELECT COUNT(*) AS n FROM realtime_sessions WHERE state='connected'").get().n, 1);
   fetch(`${app.ingestUrl}/s`, { method: 'POST', body: '{}' }).catch(() => {});
   await pause(100);

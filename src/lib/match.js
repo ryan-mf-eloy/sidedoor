@@ -2,6 +2,10 @@
 // forwarding rules.
 import { getHeader } from './hmac.js';
 import { getPath } from './json.js';
+import { regexTest } from './safeRegex.js';
+
+export const RULE_FIELDS = ['header', 'body', 'query', 'method', 'path'];
+export const RULE_OPS = ['equals', '≠', 'ne', 'not_equal', 'contains', 'exists', 'regex', '>', '<'];
 
 // Extract a value from the request context for a given field/key.
 // ctx: { method, path, headers, query, bodyObj }
@@ -17,6 +21,11 @@ export function extractField(field, key, ctx) {
 }
 
 export function compareOp(op, actual, expected) {
+  // A repeated query or form field matches when any of its values does.
+  if (Array.isArray(actual) && op !== 'exists' && actual.every((v) => v == null || typeof v !== 'object')) {
+    const negated = op === '≠' || op === 'ne' || op === 'not_equal';
+    return negated ? actual.every((v) => compareOp(op, v, expected)) : actual.some((v) => compareOp(op, v, expected));
+  }
   const a = actual;
   const e = expected;
   switch (op) {
@@ -27,8 +36,7 @@ export function compareOp(op, actual, expected) {
     case 'contains': return a != null && String(a).includes(String(e));
     case 'exists': return a != null && a !== '';
     case 'regex':
-      try { return new RegExp(String(e)).test(String(a == null ? '' : a)); }
-      catch { return false; }
+      return regexTest(e, a == null ? '' : a);
     case '>': return Number(a) > Number(e);
     case '<': return Number(a) < Number(e);
     default: return false;

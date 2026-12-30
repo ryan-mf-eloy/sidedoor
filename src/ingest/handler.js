@@ -1,7 +1,9 @@
 // Ingest dispatch. Every request to the funnel-exposed port lands here: resolve
 // the endpoint by its first path segment (globally-unique slug), read the body,
 // and hand off to the webhook or mock pipeline.
-import { tryParse } from '../lib/json.js';
+import { multiMap, readableBody } from '../lib/body.js';
+import { isLoopbackHost } from '../lib/target.js';
+import { captureBase, eventLabelFor, requestSummary } from './capture.js';
 import { verifyAuth } from '../lib/auth.js';
 import { HOP_HEADER, MAX_HOPS, hopCount } from '../lib/target.js';
 import { BodyBudget, readBody } from './body.js';
@@ -9,30 +11,40 @@ import { handleWebhook } from './webhook.js';
 import { handleMock } from './mock.js';
 import { handleGraphqlHttp } from './graphql.js';
 
-function clientIp(req) {
-  const xff = req.headers['x-forwarded-for'];
-  let ip = xff ? String(xff).split(',')[0].trim() : (req.socket && req.socket.remoteAddress) || '';
-  if (ip.startsWith('::ffff:')) ip = ip.slice(7);
-  if (ip === '::1') ip = '127.0.0.1';
-  return ip;
+// X-Forwarded-For is only believed from a proxy on this machine (Tailscale
+// Funnel) or when SIDEDOOR_TRUST_PROXY says one is in front; anyone else could
+// use it to dodge per-IP limits.
+export function clientAddress(req, config) {
+  const plain = (value) => String(value || '').replace(/^::ffff:/, '').replace(/^::1$/, '127.0.0.1');
+  const peer = plain(req.socket && req.socket.remoteAddress);
+  const forwarded = req.headers && req.headers['x-forwarded-for'];
+  if (forwarded && (config.trustProxy || isLoopbackHost(peer))) return { ip: plain(String(forwarded).split(',')[0].trim()), proxied: true };
+  return { ip: peer, proxied: false };
 }
 
 // Requests that will be refused anyway keep a body only when it is small enough
 // to be useful for debugging; larger ones are never buffered.
 const UNAUTHENTICATED_BODY_LIMIT = 64 * 1024;
+// Wrong credentials per address and minute before attempts stop being checked.
+const AUTH_FAILURES = { enabled: true, limit: 60, burst: 0, window: 'minute', key: 'ip' };
 
 export function createIngestHandler(ctx) {
   const budget = ctx.bodyBudget || (ctx.bodyBudget = new BodyBudget(ctx.config.maxInflightBytes));
   return async (req, res) => {
     const respond = (status, headers, body) => {
       if (res.writableEnded) return;
-      const h = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Expose-Headers': 'Allow,Retry-After', ...(headers || {}) };
+      const h = { ...(headers || {}) };
+      const own = new Set(Object.keys(h).map((name) => name.toLowerCase()));
+      if (!own.has('access-control-allow-origin')) h['Access-Control-Allow-Origin'] = '*';
+      if (!own.has('access-control-expose-headers')) h['Access-Control-Expose-Headers'] = 'Allow,Retry-After';
       res.writeHead(status, h);
       res.end(body == null ? undefined : body);
     };
 
     let url;
-    try { url = new URL(req.url, `http://${req.headers.host || 'localhost'}`); }
+    // A fixed base: a hostile Host or a path starting with // must not change
+    // which endpoint is meant.
+    try { url = new URL(`http://ingest${String(req.url).replace(/^\/*/, '/')}`); }
     catch { return respond(400, { 'Content-Type': 'application/json' }, JSON.stringify({ error: 'bad request' })); }
 
     // CORS preflight — answered without capture.
@@ -60,28 +72,58 @@ export function createIngestHandler(ctx) {
       return respond(508, jsonHeaders, JSON.stringify({ error: 'forwarding loop detected', header: HOP_HEADER }));
     }
 
-    const query = Object.fromEntries(url.searchParams.entries());
+    const receivedAt = Date.now();
+    const { ip, proxied } = clientAddress(req, ctx.config);
+    const query = multiMap(url.searchParams);
     const authenticated = verifyAuth(ep.config.auth, { headers: req.headers, query }).ok;
+    if (!authenticated && !ctx.rateLimiter.check(`auth:${ep.id}`, AUTH_FAILURES, { ip }, receivedAt).allowed) {
+      req.resume();
+      return respond(429, { ...jsonHeaders, 'Retry-After': '60' }, JSON.stringify({ error: 'too many failed attempts' }));
+    }
     const cap = authenticated ? ctx.config.maxBodyBytes : Math.min(ctx.config.maxBodyBytes, UNAUTHENTICATED_BODY_LIMIT);
     const { bytes, size, state } = await readBody(req, cap, budget);
     if (state === 'aborted') return; // the client left mid-upload: there is no request to record
     if (state === 'overloaded') return respond(503, { ...jsonHeaders, 'Retry-After': '1' }, JSON.stringify({ error: 'too many uploads in progress' }));
-    if (state === 'too_large' && authenticated) return respond(413, jsonHeaders, JSON.stringify({ error: 'payload too large' }));
-    const raw = bytes.toString('utf8');
 
-    const bodyObj = tryParse(raw).value;
+    const rawPairs = [];
+    for (let i = 0; i < req.rawHeaders.length; i += 2) rawPairs.push([req.rawHeaders[i], req.rawHeaders[i + 1]]);
+    const readable = readableBody(bytes, req.headers, ctx.config.maxBodyBytes);
+    const proto = proxied && req.headers['x-forwarded-proto'] || 'http';
+    const funnel = ctx.store.getFunnel();
     const rc = {
       method: req.method,
       path: url.pathname,
       subpath: '/' + segments.slice(1).join('/'),
+      rawSubpath: url.pathname.slice(1).includes('/') ? url.pathname.slice(url.pathname.indexOf('/', 1)) : '',
       headers: req.headers,
+      rawHeaders: rawPairs,
       query,
-      rawBody: raw,
-      bodyObj: bodyObj !== undefined && typeof bodyObj === 'object' ? bodyObj : (bodyObj !== undefined ? bodyObj : undefined),
-      ip: clientIp(req),
+      rawQuery: url.search,
+      rawBytes: bytes,
+      rawBody: readable.text,
+      bodyExact: readable.exact,
+      bodyObj: readable.value,
+      form: readable.form,
+      proto,
+      // Addresses the sender may have used, for signatures that cover the URL.
+      publicUrls: [funnel && funnel.base_url, `${proto}://${req.headers.host || 'localhost'}`, `https://${req.headers.host || 'localhost'}`].filter(Boolean).map((origin) => origin + req.url),
+      ip,
       size,
+      receivedAt,
       contentType: req.headers['content-type'] || null,
     };
+    // Outside the normal pipeline, but still worth seeing in the feed.
+    const recordOnly = (status, outcome, note) => {
+      try {
+        const row = ctx.store.insertRequest({ ...captureBase(ep, rc), status, responseStatus: status, outcome, note, eventLabel: eventLabelFor(rc.bodyObj) || `${rc.method} ${rc.path}` });
+        ctx.store.bumpActivity(ep.id, receivedAt);
+        ctx.events.broadcast('request', { endpointId: ep.id, request: requestSummary(row) });
+      } catch { /* already answering with an error */ }
+    };
+    if (state === 'too_large' && authenticated) {
+      recordOnly(413, 'too_large', `body is larger than ${cap} bytes`);
+      return respond(413, jsonHeaders, JSON.stringify({ error: 'payload too large' }));
+    }
 
     try {
       if (ep.protocol === 'graphql') return await handleGraphqlHttp(ctx, ep, rc, respond);
@@ -93,12 +135,10 @@ export function createIngestHandler(ctx) {
     } catch (e) {
       // eslint-disable-next-line no-console
       console.error('[sidedoor] ingest error:', e && e.stack || e);
+      recordOnly(500, 'error', String(e && e.message || e).slice(0, 500));
       respond(500, { 'Content-Type': 'application/json' }, JSON.stringify({ error: 'ingest error' }));
     }
   };
 }
 
-export function clampStatus(v, dflt) {
-  const n = parseInt(v, 10);
-  return Number.isInteger(n) && n >= 100 && n <= 599 ? n : dflt;
-}
+export { clampStatus } from './status.js';

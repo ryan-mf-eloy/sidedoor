@@ -4,7 +4,7 @@
 import { buildOutboundHmacHeaders } from './hmac.js';
 import { EventConfigError, isRetryableDelivery, redactEventUrl, redactHeaders, redactResponseBody, validateHeader, validateRenderedEventUrl } from './eventConfig.js';
 import { renderEventTemplate } from './eventTemplate.js';
-import { HOP_HEADER, hopCount } from './target.js';
+import { HOP_HEADER, hopCount, targetProblem } from './target.js';
 
 const RESPONSE_BODY_LIMIT = 40_000;
 
@@ -77,7 +77,10 @@ export function buildOutboundEventRequest(event, context, now = Date.now()) {
   const omitBody = method === 'GET' || method === 'HEAD';
   const sentBody = omitBody ? '' : payload;
   const target = addAuth(parsedUrl.toString(), headers, request.auth);
-  const hmacHeaders = buildOutboundHmacHeaders(request.hmac, { body: sentBody, now });
+  const hmacHeaders = buildOutboundHmacHeaders(request.hmac, {
+    body: sentBody, now, url: target, query: Object.fromEntries(parsedUrl.searchParams),
+    form: /x-www-form-urlencoded/i.test(headers['Content-Type'] || '') ? Object.fromEntries(new URLSearchParams(sentBody)) : null,
+  });
   Object.assign(headers, hmacHeaders);
   return {
     url: target,
@@ -98,11 +101,13 @@ function safeError(error, timedOut, unsafeUrl = '', safeUrl = '') {
   return message.slice(0, 1_000);
 }
 
-export async function sendOutboundEvent(event, context, { fetchImpl = globalThis.fetch, signal, now = Date.now } = {}) {
+export async function sendOutboundEvent(event, context, { fetchImpl = globalThis.fetch, signal, now = Date.now, deliveryId = '', adminPort } = {}) {
   const startedAt = now();
   let built;
   try {
     built = buildOutboundEventRequest(event, context, startedAt);
+    const problem = targetProblem(built.url, { adminPort });
+    if (problem) throw new EventConfigError(problem, 'request.url');
   } catch (error) {
     return {
       ok: false, retryable: false, kind: 'configuration', error: safeError(error, false), durationMs: now() - startedAt,
@@ -122,7 +127,7 @@ export async function sendOutboundEvent(event, context, { fetchImpl = globalThis
   try {
     const response = await fetchImpl(built.url, {
       method: built.method,
-      headers: { ...built.headers, [HOP_HEADER]: String(hop + 1) },
+      headers: { ...built.headers, [HOP_HEADER]: String(hop + 1), ...(deliveryId ? { 'X-Sidedoor-Delivery-Id': deliveryId } : {}) },
       body: built.body,
       // Do not follow redirects. Keeping the response visible lets the
       // retry classifier treat 3xx as the required final delivery failure.

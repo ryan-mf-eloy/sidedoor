@@ -101,9 +101,15 @@ export function validateGraphqlSdl(sdl) {
   return { valid: true, schema };
 }
 
+const compiled = new Map();
+
 export function compileGraphqlSchema(sdl) {
+  const key = String(sdl);
+  if (compiled.has(key)) return compiled.get(key);
   const result = validateGraphqlSdl(sdl);
   if (!result.valid) throw new GraphqlConfigError(result.message, 'sdl', result);
+  if (compiled.size >= 50) compiled.delete(compiled.keys().next().value);
+  compiled.set(key, result.schema);
   return result.schema;
 }
 
@@ -170,8 +176,23 @@ export function selectGraphqlFixture(fixtures, operation) {
 }
 
 export function isIntrospectionOperation(operation) {
-  return !!operation && operation.document.definitions.some((definition) => definition.selectionSet
-    && definition.selectionSet.selections.some((selection) => selection.name && (selection.name.value === '__schema' || selection.name.value === '__type')));
+  if (!operation || !operation.operation) return false;
+  const fragments = new Map(operation.document.definitions.filter((d) => d.kind === 'FragmentDefinition').map((d) => [d.name.value, d]));
+  const visited = new Set();
+  const names = [];
+  const collect = (set) => {
+    for (const selection of set.selections) {
+      if (selection.kind === 'Field') names.push(selection.name.value);
+      else if (selection.kind === 'InlineFragment') collect(selection.selectionSet);
+      else if (!visited.has(selection.name.value)) {
+        visited.add(selection.name.value);
+        if (fragments.has(selection.name.value)) collect(fragments.get(selection.name.value).selectionSet);
+      }
+    }
+  };
+  collect(operation.operation.selectionSet);
+  // Answered by the schema alone: nothing the fixtures would have to supply.
+  return names.every((name) => name.startsWith('__')) && names.length > 0;
 }
 
 export function fixtureNotFoundResult() {
@@ -193,6 +214,19 @@ export async function executeIntrospection(operation) {
     operationName: operation.operationName || undefined,
     variableValues: operation.variables,
   });
+}
+
+// Shapes fixture data the way a GraphQL server would: requested fields only,
+// aliases applied, __typename filled in. Data that does not fit the schema is
+// returned as written, because mocking a broken server is a valid use.
+export async function fixtureResult(operation, fixture) {
+  const { response } = fixture;
+  if (!response || !response.data || typeof response.data !== 'object') return response;
+  const shaped = await graphqlExecute({
+    schema: operation.schema, document: operation.document, rootValue: response.data,
+    operationName: operation.operationName || undefined, variableValues: operation.variables,
+  });
+  return shaped.errors ? response : { ...response, data: shaped.data };
 }
 
 export function sleep(ms) {

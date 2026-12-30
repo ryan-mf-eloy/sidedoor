@@ -2,35 +2,131 @@
 // schema idempotently, and guarantees baseline rows exist.
 import './lib/quiet.js';
 import { DatabaseSync } from 'node:sqlite';
-import { readFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, readFileSync, readdirSync, statSync, unlinkSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { newId, slugify } from './lib/ids.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const SCHEMA = readFileSync(join(__dirname, 'schema.sql'), 'utf8');
-const SCHEMA_VERSION = '5';
+
+// schema.sql describes version 5. Later versions are the steps below, applied in
+// order and one transaction each, to new and existing databases alike, so both
+// always end up with the same shape. Never edit a released step; add another.
+const MIGRATIONS = {
+  6: (db) => {
+    addColumns(db, 'requests', {
+      body_raw: 'BLOB',            // original bytes, when the text body cannot reproduce them
+      headers_raw: 'TEXT',         // [[name, value], …] in arrival order and case
+      query_raw: 'TEXT',
+      response_raw: 'BLOB',
+      duration_ms: 'INTEGER',
+      replay_of: 'TEXT',
+      rule_id: 'TEXT',
+      forwarded_to: 'TEXT',
+      pinned: 'INTEGER NOT NULL DEFAULT 0',
+    });
+    addColumns(db, 'endpoints', {
+      next_seq: 'INTEGER NOT NULL DEFAULT 1', // never goes back, so cursors stay valid
+      forward_options: 'TEXT',
+      retention: 'TEXT',
+      updated_at: 'INTEGER',
+      version: 'INTEGER NOT NULL DEFAULT 1',
+    });
+    db.exec(`CREATE TABLE IF NOT EXISTS request_replays (
+      id TEXT PRIMARY KEY,
+      request_id TEXT NOT NULL REFERENCES requests(id) ON DELETE CASCADE,
+      target TEXT NOT NULL, method TEXT NOT NULL, status INTEGER, error TEXT,
+      response_headers TEXT, response_body TEXT, duration_ms INTEGER, at INTEGER NOT NULL
+    )`);
+    db.exec('CREATE INDEX IF NOT EXISTS idx_request_replays ON request_replays(request_id, at)');
+    db.exec('UPDATE endpoints SET next_seq = COALESCE((SELECT MAX(seq) FROM requests WHERE endpoint_id = endpoints.id), 0) + 1');
+    db.exec('CREATE INDEX IF NOT EXISTS idx_requests_received ON requests(received_at, endpoint_id, status)');
+  },
+};
+const SCHEMA_VERSION = Math.max(...Object.keys(MIGRATIONS).map(Number));
+const KEPT_BACKUPS = 3;
+
+function addColumns(db, table, columns) {
+  const present = new Set(db.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name));
+  for (const [name, type] of Object.entries(columns)) {
+    if (!present.has(name)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${type}`);
+  }
+}
+
+function currentVersion(db) {
+  const tracked = db.prepare('PRAGMA user_version').get().user_version;
+  if (tracked) return tracked;
+  // Databases from before user_version was used: anything up to 5, or empty.
+  return db.prepare("SELECT 1 AS found FROM sqlite_master WHERE type='table' AND name='endpoints'").get() ? 5 : 0;
+}
+
+// Writes a consistent copy next to the database and keeps the latest few.
+export function backupDb(db, dbPath, label) {
+  if (!dbPath || dbPath === ':memory:') return null;
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+  const file = `${dbPath}.backup-${label}-${stamp}`;
+  db.prepare('VACUUM INTO ?').run(file);
+  chmodSync(file, 0o600);
+  const prefix = `${basename(dbPath)}.backup-`;
+  const old = readdirSync(dirname(dbPath)).filter((name) => name.startsWith(prefix))
+    .map((name) => ({ name, at: statSync(join(dirname(dbPath), name)).mtimeMs }))
+    .sort((x, y) => y.at - x.at).slice(KEPT_BACKUPS);
+  for (const { name } of old) unlinkSync(join(dirname(dbPath), name));
+  return file;
+}
 
 export function openDb(dbPath) {
+  if (dbPath !== ':memory:') mkdirSync(dirname(dbPath), { recursive: true });
   const db = new DatabaseSync(dbPath);
-  db.exec('PRAGMA journal_mode = WAL');
-  db.exec('PRAGMA foreign_keys = ON');
+  // Requests may carry credentials, so the file is private to its owner.
+  if (dbPath !== ':memory:') { try { chmodSync(dbPath, 0o600); } catch { /* not supported on this file system */ } }
   db.exec('PRAGMA busy_timeout = 1000');
+  const from = currentVersion(db);
+  if (from > SCHEMA_VERSION) {
+    db.close();
+    throw new Error(`The database ${dbPath} was written by a newer version (schema ${from}, this one supports ${SCHEMA_VERSION}). Update Sidedoor, or restore a backup from the same folder.`);
+  }
+  if (from === 0) db.exec('PRAGMA auto_vacuum = INCREMENTAL');
+  db.exec('PRAGMA journal_mode = WAL');
+  // In WAL mode NORMAL cannot corrupt the file; only the last commits before a
+  // power cut are at risk.
+  db.exec('PRAGMA synchronous = NORMAL');
+  if (from > 0 && from < SCHEMA_VERSION) backupDb(db, dbPath, `v${from}`);
 
-  // Migrations run against whatever pre-existing tables a database file
-  // already has, BEFORE the idempotent schema.sql bootstrap below (which
-  // only ever CREATEs TABLE IF NOT EXISTS, so it can't widen a constraint on
-  // a table that already exists with the old shape).
+  // Rebuilding a referenced table with foreign keys on would cascade deletes.
+  db.exec('PRAGMA foreign_keys = OFF');
   migrateMatchRulesV2(db);
   migrateEndpointPathMode(db);
   migrateRealtimeV5(db);
-
   db.exec(SCHEMA);
+  for (let version = Math.max(from, 5) + 1; version <= SCHEMA_VERSION; version++) {
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      MIGRATIONS[version](db);
+      db.exec(`PRAGMA user_version = ${version}`);
+      db.exec('COMMIT');
+    } catch (error) {
+      db.exec('ROLLBACK');
+      db.close();
+      throw new Error(`Could not update the database to schema ${version}: ${error.message}. Nothing was changed.`, { cause: error });
+    }
+  }
+  db.exec('PRAGMA foreign_keys = ON');
+  db.prepare('INSERT INTO meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value')
+    .run('schema_version', String(SCHEMA_VERSION));
 
-  db.prepare(
-    'INSERT INTO meta(key,value) VALUES(?,?) ' +
-    'ON CONFLICT(key) DO UPDATE SET value=excluded.value'
-  ).run('schema_version', SCHEMA_VERSION);
+  // Preparing is a large share of the cost of small statements: do it once.
+  const prepare = db.prepare.bind(db);
+  const cache = new Map();
+  db.prepare = (sql) => {
+    let statement = cache.get(sql);
+    if (!statement) {
+      statement = prepare(sql);
+      if (cache.size < 500) cache.set(sql, statement);
+    }
+    return statement;
+  };
 
   ensureDefaults(db);
   return db;
@@ -143,4 +239,5 @@ export function setAppState(db, key, value) {
   ).run(key, String(value));
 }
 
-export { SCHEMA_VERSION, slugify };
+const VERSION_TEXT = String(SCHEMA_VERSION);
+export { VERSION_TEXT as SCHEMA_VERSION, slugify };

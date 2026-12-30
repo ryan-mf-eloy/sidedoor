@@ -25,6 +25,14 @@ jobs:
         env:
           PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
       - run: npm test
+      - name: Installed package starts
+        shell: bash
+        run: |
+          npm pack --pack-destination "$RUNNER_TEMP"
+          cd "$RUNNER_TEMP"
+          npm init -y > /dev/null
+          npm install ./sidedoor-*.tgz
+          npx --no-install sidedoor --version
   quality:
     runs-on: ubuntu-latest
     steps:

@@ -1,6 +1,9 @@
 // Browser-side protection for the admin listener. Binding to localhost does not
 // stop a web page: it can post across origins, or point its own DNS name at
 // 127.0.0.1. Names are therefore checked, and cross-origin callers are refused.
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { isIP } from 'node:net';
 import { HOP_HEADER, isLoopbackHost } from '../lib/target.js';
 
@@ -13,6 +16,29 @@ export const SECURITY_HEADERS = {
   'Cross-Origin-Resource-Policy': 'same-origin',
 };
 
+function tokenMatches(header, token) {
+  const given = /^Bearer\s+(.+)$/i.exec(header || '');
+  const digest = (value) => createHash('sha256').update(value).digest();
+  return !!given && timingSafeEqual(digest(given[1].trim()), digest(token));
+}
+
+// An admin listener others can reach needs a password. Created once and kept in
+// the data folder, readable by the owner only.
+export function ensureAdminToken(config, folder) {
+  // 0.0.0.0 and :: also mean "this machine" as a destination, but as a
+  // listening address they mean everyone.
+  const everyone = ['0.0.0.0', '::'].includes(config.adminHost);
+  if (config.adminToken || (isLoopbackHost(config.adminHost) && !everyone)) return null;
+  const file = join(folder, 'admin-token');
+  try { config.adminToken = readFileSync(file, 'utf8').trim(); } catch { /* first start */ }
+  if (!config.adminToken) {
+    config.adminToken = randomBytes(24).toString('base64url');
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(file, `${config.adminToken}\n`, { mode: 0o600 });
+  }
+  return file;
+}
+
 function hostAllowed(header, config) {
   let hostname;
   try { hostname = new URL(`http://${header}`).hostname.toLowerCase(); } catch { return false; }
@@ -22,7 +48,7 @@ function hostAllowed(header, config) {
 }
 
 // Returns { status, error } when the request must be refused, otherwise null.
-export function adminRequestProblem(req, config, { api }) {
+export function adminRequestProblem(req, config, { api, open = false }) {
   const host = req.headers.host;
   if (!host || !hostAllowed(host, config)) {
     return { status: 403, error: 'Host not allowed. Add it to SIDEDOOR_ALLOWED_HOSTS to use this name.' };
@@ -36,6 +62,9 @@ export function adminRequestProblem(req, config, { api }) {
   const hasBody = Number(req.headers['content-length']) > 0 || req.headers['transfer-encoding'];
   if (hasBody && !/^application\/([\w.+-]+\+)?json\b/i.test(req.headers['content-type'] || '')) {
     return { status: 415, error: 'Send request bodies as application/json' };
+  }
+  if (config.adminToken && !open && !tokenMatches(req.headers.authorization, config.adminToken)) {
+    return { status: 401, code: 'unauthenticated', error: 'Sign in with the admin token' };
   }
   return null;
 }

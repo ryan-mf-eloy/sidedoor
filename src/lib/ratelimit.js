@@ -3,6 +3,7 @@
 // so the settings screen can show real "current window usage".
 import { getHeader } from './hmac.js';
 
+const MAX_BUCKETS = 20_000;
 const WINDOW_MS = { second: 1000, minute: 60000, hour: 3600000 };
 
 export class RateLimiter {
@@ -18,6 +19,16 @@ export class RateLimiter {
     if (cfg.key === 'ip') part = (ctx.ip || '?');
     else if (cfg.key === 'header') part = String(getHeader(ctx.headers, cfg.keyHeader || '') || '?');
     return `${endpointId}|${cfg.key}|${part}`;
+  }
+
+  // Forget keys unused for longer than any window; if that is not enough, the
+  // oldest go first.
+  prune(now) {
+    for (const [key, bucket] of this.buckets) if (now - bucket.last > WINDOW_MS.hour) this.buckets.delete(key);
+    for (const key of this.buckets.keys()) {
+      if (this.buckets.size <= MAX_BUCKETS / 2) break;
+      this.buckets.delete(key);
+    }
   }
 
   // Record a hit for usage tracking, pruning old timestamps.
@@ -48,6 +59,7 @@ export class RateLimiter {
     const refillPerMs = limit > 0 ? limit / w : 0;
     const key = this.bucketKey(endpointId, cfg, ctx);
 
+    if (this.buckets.size > MAX_BUCKETS) this.prune(now);
     let b = this.buckets.get(key);
     if (!b) { b = { tokens: capacity, last: now }; this.buckets.set(key, b); }
     if (refillPerMs > 0) b.tokens = Math.min(capacity, b.tokens + (now - b.last) * refillPerMs);

@@ -6,7 +6,8 @@ import WebSocket, { WebSocketServer } from 'ws';
 import { useServer } from 'graphql-ws/use/ws';
 import { GraphQLError, execute as graphqlExecute } from 'graphql';
 import { verifyAuth, failStatus } from './lib/auth.js';
-import { clampStatus } from './ingest/handler.js';
+import { clampStatus } from './ingest/status.js';
+import { clientAddress } from './ingest/handler.js';
 import {
   safeRealtimeHeaders,
   safeRealtimePayload,
@@ -18,6 +19,7 @@ import {
   executeIntrospection,
   fixtureEventStream,
   fixtureNotFoundResult,
+  fixtureResult,
   inspectorOnlyResult,
   isIntrospectionOperation,
   selectGraphqlFixture,
@@ -28,18 +30,11 @@ const MAX_REALTIME_FRAME_BYTES = 16 * 1024 * 1024;
 const SOCKET_IO_PATH = '/_sidedoor/socket.io/';
 const HEARTBEAT_MS = 30_000;
 const CLOSE_GRACE_MS = 1_000;
+const MAX_QUEUED = 1_000;
 
 function reportError(where, error) {
   // eslint-disable-next-line no-console
   console.error(`[sidedoor] realtime ${where}:`, error && error.message || error);
-}
-
-function clientIp(req) {
-  const xff = req.headers && req.headers['x-forwarded-for'];
-  let ip = xff ? String(xff).split(',')[0].trim() : req.socket && req.socket.remoteAddress || '';
-  if (ip.startsWith('::ffff:')) ip = ip.slice(7);
-  if (ip === '::1') ip = '127.0.0.1';
-  return ip;
 }
 
 function requestUrl(req) {
@@ -103,6 +98,21 @@ function messageKind(value, binary = false) {
     try { JSON.parse(value); return 'json'; } catch { return 'text'; }
   }
   return 'message';
+}
+
+// Real size of a Socket.IO payload, counting binary attachments as sent.
+function measure(value) {
+  let attachments = 0, binary = false;
+  const text = JSON.stringify(value === undefined ? null : value, function replace(key, item) {
+    const original = this[key];
+    if (Buffer.isBuffer(original) || original instanceof ArrayBuffer || ArrayBuffer.isView(original)) {
+      binary = true;
+      attachments += original.byteLength;
+      return null;
+    }
+    return item;
+  });
+  return { size: attachments + Buffer.byteLength(text || ''), binary };
 }
 
 function parsedPayload(value) {
@@ -231,8 +241,7 @@ export class RealtimeHub {
   }
 
   socketIoOriginAllowed(origin) {
-    const endpoints = this.ctx.store.listEndpoints({}).filter((endpoint) => endpoint.protocol === 'socketio');
-    return endpoints.some((endpoint) => originAllowed(endpoint.config.realtime, origin));
+    return this.ctx.store.realtimeConfigs('socketio').some((config) => originAllowed(config, origin));
   }
 
   endpointForSocketIo(socket) {
@@ -249,6 +258,22 @@ export class RealtimeHub {
       socket.on('error', () => {});
       try { socket.close(1011, 'internal_error'); } catch { socket.terminate(); }
     }
+  }
+
+  // Messages of one connection are handled one after another, connect actions
+  // first, so replies keep the order of the conversation.
+  enqueue(live, handler) {
+    if (live.queued >= MAX_QUEUED) return this.closeLive(live, { code: 1013, reason: 'too_many_pending_messages' });
+    live.queued++;
+    live.queue = live.queue.then(() => this.guard(live, handler)).finally(() => { live.queued--; });
+    return live.queue;
+  }
+
+  markActive(live) {
+    const now = Date.now();
+    if (now - (live.activeAt || 0) < 1000) return;
+    live.activeAt = now;
+    this.ctx.store.touchEndpoint(live.endpoint.id, now);
   }
 
   // Runs a message handler so that no input can escape as an uncaught error.
@@ -279,7 +304,7 @@ export class RealtimeHub {
     if (segments.length !== 1) return rejectUpgrade(socket, 404, 'Not Found');
     const endpoint = this.ctx.store.getEndpointBySlug(segments[0]);
     if (!endpoint || !['websocket', 'graphql'].includes(endpoint.protocol)) return rejectUpgrade(socket, 404, 'Not Found');
-    const authorized = this.authorizeHandshake(endpoint, { headers: req.headers, query: Object.fromEntries(url.searchParams.entries()), address: clientIp(req) }, { protocol: endpoint.protocol });
+    const authorized = this.authorizeHandshake(endpoint, { headers: req.headers, query: Object.fromEntries(url.searchParams.entries()), address: clientAddress(req, this.ctx.config).ip }, { protocol: endpoint.protocol });
     if (!authorized.ok) return rejectUpgrade(socket, authorized.status, authorized.reason);
     const target = endpoint.protocol === 'graphql' ? this.graphqlWss : this.rawWss;
     target.handleUpgrade(req, socket, head, (ws) => {
@@ -308,7 +333,7 @@ export class RealtimeHub {
       }
     }
     if (cfg.rate.enabled) {
-      const result = this.ctx.rateLimiter.check(endpoint.id, cfg.rate, { ip: handshake.address || clientIp(handshake), headers }, Date.now());
+      const result = this.ctx.rateLimiter.check(endpoint.id, cfg.rate, { ip: this.addressOf(handshake), headers }, Date.now());
       if (!result.allowed) {
         this.recordRejected(endpoint, protocol, handshake, 'rate_limited');
         return { ok: false, status: clampStatus(cfg.rate.status, 429), reason: 'Rate limited' };
@@ -319,6 +344,12 @@ export class RealtimeHub {
       return { ok: false, status: 429, reason: 'Connection limit reached' };
     }
     return { ok: true };
+  }
+
+  // Socket.IO handshakes carry the peer address; behind the local proxy the real
+  // client is in the forwarded header.
+  addressOf(handshake) {
+    return clientAddress({ headers: handshake.headers || {}, socket: { remoteAddress: handshake.address } }, this.ctx.config).ip;
   }
 
   authorizeProtocol(endpoint, payload) {
@@ -332,7 +363,7 @@ export class RealtimeHub {
       endpointId: endpoint.id,
       protocol,
       transport: protocol === 'socketio' ? 'socket.io' : 'websocket',
-      remoteIp: handshake.address || clientIp(handshake),
+      remoteIp: this.addressOf(handshake),
       headers: safeRealtimeHeaders(handshake.headers || {}),
     });
     const closed = this.ctx.store.closeRealtimeSession(session.id, { state: 'rejected', reason });
@@ -346,7 +377,7 @@ export class RealtimeHub {
       protocol,
       transport,
       source,
-      remoteIp: req ? clientIp(req) : '',
+      remoteIp: req ? clientAddress(req, this.ctx.config).ip : '',
       headers: safeRealtimeHeaders(req && req.headers || {}),
     });
     const live = {
@@ -362,7 +393,10 @@ export class RealtimeHub {
       rate: { start: Date.now(), count: 0 },
       idleTimer: null,
     };
+    live.queue = Promise.resolve();
+    live.queued = 0;
     this.connections.set(live.id, live);
+    this.markActive(live);
     this.scheduleIdle(live);
     this.ctx.events.broadcast('realtime_session', { endpointId: endpoint.id, session });
     return live;
@@ -394,7 +428,8 @@ export class RealtimeHub {
   log(live, data) {
     if (!live || live.closed && data.kind !== 'close') return null;
     if (data.direction === 'out') this.scheduleIdle(live);
-    try { return this.persistMessage(live, data); }
+    try {
+      this.markActive(live); return this.persistMessage(live, data); }
     catch (error) {
       reportError('transcript', error);
       this.closeLive(live, { code: 1011, reason: 'capture_failed' });
@@ -423,7 +458,8 @@ export class RealtimeHub {
     live.closeReason = reason;
     if (live.idleTimer) clearTimeout(live.idleTimer);
     this.connections.delete(live.id);
-    try { if (live.close) live.close(code, reason); } catch { /* socket already gone */ }
+    try { if (live.close) live.close(code, reason); }
+    catch { try { if (live.socket && live.socket.terminate) live.socket.terminate(); } catch { /* socket already gone */ } }
     try {
       const session = this.ctx.store.closeRealtimeSession(live.id, { code, reason, state });
       if (session) this.ctx.events.broadcast('realtime_session', { endpointId: live.endpoint.id, session });
@@ -450,9 +486,9 @@ export class RealtimeHub {
       const payload = binary ? Buffer.from(data) : parsedPayload(data);
       const text = binary ? payloadText(payload) : String(data);
       this.log(live, { direction: 'in', kind: messageKind(payload, binary), payload: typeof payload === 'object' && !binary ? text : payload, size });
-      await this.applyScriptInput(live, { payload, text: binary || typeof payload === 'string' ? text : payloadText(payload), kind: 'message' });
+      this.enqueue(live, () => this.applyScriptInput(live, { payload, text: binary || typeof payload === 'string' ? text : payloadText(payload), kind: 'message' }));
     }));
-    this.runConnectActions(live).catch(() => this.closeLive(live, { code: 1011, reason: 'script_error' }));
+    this.enqueue(live, () => this.runConnectActions(live));
   }
 
   async runConnectActions(live) {
@@ -484,11 +520,19 @@ export class RealtimeHub {
   async executeActions(live, actions) {
     for (const action of actions || []) {
       if (live.closed) return;
-      await sleep(action.delayMs);
+      if (!live.skipDelays) await sleep(action.delayMs);
       if (live.closed) return;
       if (action.type === 'close') {
         this.log(live, { direction: 'system', kind: 'close', payload: { code: action.code, reason: action.reason } });
         this.closeLive(live, { code: action.code, reason: action.reason || 'script_close' });
+      } else if (action.type === 'terminate') {
+        this.log(live, { direction: 'system', kind: 'close', payload: { terminated: true } });
+        const socket = live.socket && (live.protocol === 'socketio' ? live.socket.conn : live.socket);
+        this.closeLive(live, { reason: 'script_terminate' });
+        if (socket && socket.terminate) socket.terminate();
+        else if (socket && socket.close) socket.close(true);
+      } else if (action.type === 'ack') {
+        if (live.ack) live.ack(action.payload);
       } else if (action.type === 'emit') {
         if (live.socket && live.protocol === 'socketio') live.socket.emit(action.event, action.payload);
         this.log(live, { direction: 'out', kind: 'event', eventName: action.event, payload: action.payload });
@@ -520,17 +564,22 @@ export class RealtimeHub {
       if (live.closed || !this.touch(live)) return;
       const acknowledgement = typeof args[args.length - 1] === 'function' ? args.pop() : null;
       const payload = args.length <= 1 ? args[0] : args;
-      const size = Buffer.byteLength(jsonPayload(payload));
+      const { size, binary } = measure(payload);
       if (size > endpoint.config.realtime.maxMessageBytes) return this.closeLive(live, { reason: 'message_too_large' });
-      this.log(live, { direction: 'in', kind: 'event', eventName, payload });
-      const matched = await this.applyScriptInput(live, { kind: 'event', eventName, payload, text: payloadText(payload) });
-      if (acknowledgement) {
-        const response = matched ? { ok: true } : { ok: false, error: 'SIDEDOOR_SCRIPT_MISMATCH' };
-        acknowledgement(response);
-        this.log(live, { direction: 'out', kind: 'ack', eventName, payload: response });
-      }
+      this.log(live, { direction: 'in', kind: binary ? 'binary' : 'event', eventName, payload, size });
+      this.enqueue(live, async () => {
+        const reply = (response) => {
+          live.ack = null;
+          if (!acknowledgement) return;
+          acknowledgement(response);
+          this.log(live, { direction: 'out', kind: 'ack', eventName, payload: response });
+        };
+        live.ack = reply;
+        const matched = await this.applyScriptInput(live, { kind: 'event', eventName, payload, text: payloadText(payload) });
+        if (live.ack) reply(matched ? { ok: true } : { ok: false, error: 'SIDEDOOR_SCRIPT_MISMATCH' });
+      });
     }));
-    this.runConnectActions(live).catch(() => this.closeLive(live, { reason: 'script_error' }));
+    this.enqueue(live, () => this.runConnectActions(live));
   }
 
   observeGraphqlSocket(socket) {
@@ -607,7 +656,7 @@ export class RealtimeHub {
     if (context.introspection) return executeIntrospection(context.operation);
     if (!context.fixture) return fixtureNotFoundResult();
     await sleep(context.fixture.delayMs);
-    return context.fixture.response;
+    return fixtureResult(context.operation, context.fixture);
   }
 
   async subscribeGraphql(args) {
@@ -625,6 +674,7 @@ export class RealtimeHub {
       source: 'test',
       close: null,
     });
+    live.skipDelays = body.skipDelays !== false;
     const messages = Array.isArray(body.messages) ? body.messages : [];
     this.log(live, { direction: 'system', kind: 'test_started', payload: { messages: messages.length } });
     await this.runConnectActions(live);
@@ -661,7 +711,7 @@ export class RealtimeHub {
           this.log(live, { direction: 'out', kind: 'graphql_complete', operationName: body.operationName || '', payload: { complete: true } });
           this.closeLive(live, { reason: 'test_completed' });
           return this.ctx.store.getRealtimeSession(live.id, { details: true });
-        } else { await sleep(fixture.delayMs); result = fixture.response; }
+        } else { await sleep(fixture.delayMs); result = await fixtureResult(operation, fixture); }
       }
     } catch (error) {
       result = { errors: [{ message: error.message, extensions: { code: 'SIDEDOOR_SCHEMA_INVALID' } }] };
@@ -682,6 +732,16 @@ export class RealtimeHub {
     const session = this.ctx.store.closeRealtimeSession(sessionId, { code: 1001, reason: 'admin_disconnect' });
     if (session) this.ctx.events.broadcast('realtime_session', { endpointId: session.endpointId, session });
     return session;
+  }
+
+  // Applies changed settings and scripts to connections that are already open.
+  // The position in a script is kept only while that script still exists.
+  refreshEndpoint(endpointId) {
+    const endpoint = this.ctx.store.getEndpoint(endpointId);
+    if (!endpoint) return;
+    for (const live of this.connections.values()) {
+      if (live.endpoint.id === endpointId) { live.endpoint = endpoint; this.scheduleIdle(live); }
+    }
   }
 
   disconnectEndpoint(endpointId, reason = 'admin_disconnect') {

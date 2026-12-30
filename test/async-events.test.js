@@ -141,7 +141,7 @@ test('rejected, rate-limited, unmatched, and scenario-less mock calls never sche
 
   const mock = await makeMock(app, { auth: 'bearer', authToken: 'example-inbound-token' });
   const scenario = mock.scenarios[0];
-  await api(app, 'PATCH', `/endpoints/${mock.id}`, { rate: { enabled: true, limit: '1', burst: '0', window: 'minute', key: 'global' } });
+  await api(app, 'PATCH', `/endpoints/${mock.id}`, { rate: { enabled: true, limit: '1', burst: '0', window: 'minute', key: 'endpoint' } });
   // Consume the one permitted rate-limit token before any event exists.
   assert.equal((await ingest(app, `/${mock.slug}/orders`, { method: 'POST', headers: { Authorization: 'Bearer example-inbound-token' }, body: '{}' })).status, 202);
   await addEvent(app, scenario.id, {
