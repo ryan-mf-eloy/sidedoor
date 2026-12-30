@@ -707,6 +707,28 @@ test('a workflow of an agent opens no way to a secret or another computer', asyn
   for (const [name, args] of [['list_workflows', { workflowId: far.id }], ['save_workflow', { workflowId: far.id, name: 'x' }], ['save_workflow', { workflowId: far.id, copy: true }], ['run_workflow', { workflowId: far.id }], ['list_workflows', { workspaceId: other.id }], ['delete_tests', { workflowId: far.id }]]) assert.equal((await limited.call(name, args)).code, 'not_found', name);
 });
 
+test('an agent sees, and gives back, steps that run at the same time without what they sign in with', async (t) => {
+  const app = await boot(t);
+  const { call } = await connect(t, app, (await agent(app)).token);
+  await make(app, { type: 'mock', name: 'Echo', slug: 'echo', method: 'POST', path: '/', scenarios: [{ name: 'E', body: '{}' }] });
+  const send = (pass) => ({ request: 'POST {{sidegate}}/echo', auth: { type: 'basic', user: pass.slice(-1), pass } });
+  const { id } = (await api(app, 'POST', '/tests', { name: 'Both', steps: [{ together: [send('first-password-a'), [{ wait: 1 }, send('second-password-b')]], passes: 'any' }] })).json;
+  const seen = await call('list_tests', { testId: id });
+  const text = JSON.stringify(seen);
+  assert.ok(!/first-password|second-password/.test(text), text);
+  assert.match(text, /together/);
+  // Two lanes changed places, and another one came.
+  const MASK = '••••••••';
+  const [first, second] = [{ request: 'POST {{sidegate}}/echo', auth: { type: 'basic', user: 'a', pass: MASK } }, { request: 'POST {{sidegate}}/echo', auth: { type: 'basic', user: 'b', pass: MASK } }];
+  const change = { testId: id, test: { name: 'Both', steps: [{ together: [[{ wait: 2 }, second], first, { wait: 5 }], passes: 'all', stagger: '10ms' }] } };
+  await decideAs(app, (await call('save_test', change)).approvalId, 'approve');
+  const saved = await call('save_test', change);
+  assert.ok(!saved.isError, JSON.stringify(saved));
+  const [{ steps, staggerMs, parallel }] = (await api(app, 'GET', `/tests/${id}`)).json.steps;
+  assert.deepEqual([parallel, staggerMs, steps[0].steps[1].auth.pass, steps[1].auth.pass, steps.length], [true, 10, 'second-password-b', 'first-password-a', 3]);
+  assert.match(JSON.stringify(await call('run_tests', { testIds: [id] })), /"passed"/);
+});
+
 test('an agent finds no way around the person to a stored secret or another computer', async (t) => {
   const app = await boot(t);
   const { call } = await connect(t, app, (await agent(app)).token);

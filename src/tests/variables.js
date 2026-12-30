@@ -23,8 +23,8 @@ class Withheld { constructor(why) { this.why = why; } }
 const alike = (a, b) => Object.is(a, b) || (!!a && !!b && typeof a === 'object' && typeof b === 'object' && JSON.stringify(a) === JSON.stringify(b));
 
 export class Variables {
-  constructor(parent = null, { secrets = parent ? parent.secrets : null, given = parent ? parent.given : null, denied = parent ? parent.denied : null, keeps = false } = {}) {
-    Object.assign(this, { values: Object.create(null), marked: new Set(), parent, secrets, given, denied, keeps, numbers: parent ? parent.numbers : new Set(), clock: parent ? parent.clock : { n: 0, doubtful: false }, meta: Object.create(null) });
+  constructor(parent = null, { secrets = parent ? parent.secrets : null, given = parent ? parent.given : null, denied = parent ? parent.denied : null, keeps = false, echo = null } = {}) {
+    Object.assign(this, { echo, values: Object.create(null), marked: new Set(), parent, secrets, given, denied, keeps, numbers: parent ? parent.numbers : new Set(), clock: parent ? parent.clock : { n: 0, doubtful: false }, meta: Object.create(null) });
   }
   // Values as they are written by a person: they may use other variables.
   write(values, { secret = false } = {}) {
@@ -110,6 +110,8 @@ export class Variables {
     while (!layer.keeps && layer.parent && !has(layer.values, name)) layer = layer.parent;
     layer.put(name, value);
     if (doubtful || by) layer.meta[name] = { doubtful, by };
+    // Steps that run at the same time tell each other what they save.
+    if (layer.echo) layer.echo.set(name, value, { doubtful, by });
   }
   leftBy(name) { for (let layer = this; layer; layer = layer.parent) if (has(layer.values, name)) return layer.meta[name] ? layer.meta[name].by : null; return null; }
   // → [result, whether a doubtful value was part of it]

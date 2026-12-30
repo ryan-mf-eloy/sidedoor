@@ -110,7 +110,7 @@ export function addWorkflowRoutes(r) {
     const old = workflowOf(ctx, params.id);
     const { baseVersion, show, arrange: all, ...input } = body;
     if (baseVersion !== undefined && baseVersion !== old.version) throw new ApiError(409, 'This workflow was changed somewhere else in the meantime. Load it again before saving');
-    const fields = { name: old.name, description: old.description, everyMinutes: old.everyMinutes, nodes: old.nodes, links: old.links };
+    const fields = { name: old.name, description: old.description, everyMinutes: old.everyMinutes, parallel: old.parallel, nodes: old.nodes, links: old.links };
     // Arrows to cards that are gone go with them.
     if (input.nodes && !input.links) { const ids = new Set(input.nodes.map((node) => node && node.id)); fields.links = old.links.filter((link) => ids.has(link.from) && ids.has(link.to)); }
     const value = checkedWorkflow(ctx, old.workspaceId, { ...fields, ...input }, old);

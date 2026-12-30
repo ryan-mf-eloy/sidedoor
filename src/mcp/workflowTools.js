@@ -46,7 +46,7 @@ function extended({ testIds, everything, ...args }, api) {
   return { ...args, add: [...(args.add || []), ...cards_.map((item) => item.card)], show: [...(args.show || []), ...tests] };
 }
 // The workflow as it would be saved, and what that would let it do.
-function composed({ workspaceId, workflowId, version, name, description, nodes, links, add = [], remove = [], change = [], connect = [], disconnect = [] }, api) {
+function composed({ workspaceId, workflowId, version, name, description, parallel, nodes, links, add = [], remove = [], change = [], connect = [], disconnect = [] }, api) {
   const old = workflowId ? own(api, workflowId) : null;
   const workspace = old ? old.workspaceId : api.workspace(workspaceId);
   if (!old && !name) throw new ApiError(400, 'Give the workflow a name', { name: 'Required' });
@@ -75,7 +75,7 @@ function composed({ workspaceId, workflowId, version, name, description, nodes, 
   const apart = (item) => disconnect.some((out) => (cardOf(out.from) || {}).id === item.from && (cardOf(out.to) || {}).id === item.to);
   const present = new Set(all.map((node) => node && node.id));
   const arrows = [...(links || (old ? old.links : []).filter((item) => present.has(item.from) && present.has(item.to))).filter((item) => !apart(item)), ...connect];
-  const value = checkedWorkflow(api.ctx, workspace, { name: name || old.name, description: description ?? (old ? old.description : ''), everyMinutes: old ? old.everyMinutes : null, nodes: all, links: arrows }, old);
+  const value = checkedWorkflow(api.ctx, workspace, { name: name || old.name, description: description ?? (old ? old.description : ''), everyMinutes: old ? old.everyMinutes : null, parallel: parallel ?? (old ? old.parallel : false), nodes: all, links: arrows }, old);
   const gap = new RegExp(MASK);
   value.nodes = value.nodes.map((node) => {
     if (!node.values || !hasGap(node.values, gap)) return node;
@@ -120,7 +120,7 @@ function described(view, api, last) {
   const status = last ? Object.fromEntries(last.results.map((item) => [item.nodeId, item.status])) : {};
   const title = (node, row) => { const card = view.nodes.find((item) => item.id === node); if (!row || !card) return undefined; const content = card.kind === 'test' ? (view.tests[card.ref] || { steps: [] }).steps : (view.endpoints[card.ref] || { routes: [] }).routes; const found = content.find((item) => item.id === row); return found ? found.path !== undefined ? `${found.methods[0] || 'ANY'} ${found.path}` : found.name : undefined; };
   return {
-    id: view.id, workspaceId: view.workspaceId, version: view.version, name: view.name, description: view.description, ...(view.everyMinutes ? { everyMinutes: view.everyMinutes } : {}),
+    id: view.id, workspaceId: view.workspaceId, version: view.version, name: view.name, description: view.description, ...(view.everyMinutes ? { everyMinutes: view.everyMinutes } : {}), ...(view.parallel ? { parallel: true } : {}),
     nodes: view.nodes.map((node, i) => ({
       id: node.id, ...plain.nodes[i], ...(node.values ? { values: hidden(node.values) } : {}), at: [node.x, node.y], ...(node.missing ? { missing: `This ${node.kind} was deleted` } : {}),
       ...(node.kind === 'test' ? { runs: view.order.indexOf(node.id) + 1, ...(status[node.id] ? { last: status[node.id] } : {}) } : {}), ...(view.places[node.id] ? { addresses: view.places[node.id].addresses } : {}), ...(view.absent[node.id] ? { usesWithoutCard: view.absent[node.id].map((item) => item.name || item.ref) } : {}),
@@ -163,6 +163,7 @@ export const workflowTools = [
       workspaceId: str(), workflowId: str(), version: int(1, 1_000_000_000), name: str({ maxLength: 200 }), description: text({ maxLength: 5000 }), nodes: cards('All cards; those that are left out are taken away'), links: list(link, { maxItems: 1000, description: 'All arrows between tests' }),
       add: cards('Cards to add'), remove: ids('Cards to take away; tests and endpoints themselves stay'), change: cards('{ id, … } with the fields to change'), connect: list(link, { maxItems: 300 }), disconnect: list(link, { maxItems: 300 }),
       testIds: ids('Put these tests on it, with what they use'), everything: bool(), show: ids('Cards to complete with what they use'), arrange: bool(), copy: bool({ description: 'Make a copy of workflowId and change that' }),
+      parallel: bool({ description: 'Tests that do not wait for each other run at the same time. Leave it off when they use the same mocks' }),
     }),
     needsFor: (args, api) => need(savedOutlook(args, api)),
     guard(args, api) {
@@ -175,11 +176,11 @@ export const workflowTools = [
       if (copy) { if (!args.workflowId) throw new ApiError(400, 'Say what to copy with workflowId', { workflowId: 'Required' }); own(api, args.workflowId); const made = await api.call('POST', `/workflows/${args.workflowId}/duplicate`); args = { ...args, workflowId: made.id, version: made.version, name: args.name || made.name }; }
       const put = extended({ workspaceId, testIds, everything, show: complete, ...args }, api);
       const found = composed(put, api);
-      const { name, description, nodes, links } = found.value;
+      const { name, description, parallel, nodes, links } = found.value;
       const limits = limitsOf(found);
       const more = { ...(put.show && put.show.length ? { show: put.show } : {}), ...(arrange ? { arrange } : {}) };
-      if (!found.old) return show(await api.call('POST', '/workflows', { body: { name, description, nodes, links, workspaceId: found.workspace, ...more, ...(testIds ? { testIds } : {}), ...(everything ? { everything } : {}) }, limits }), api);
-      const saved = await api.call('PATCH', `/workflows/${found.old.id}`, { body: { name, description, nodes, links, baseVersion: found.old.version, ...more }, limits });
+      if (!found.old) return show(await api.call('POST', '/workflows', { body: { name, description, parallel, nodes, links, workspaceId: found.workspace, ...more, ...(testIds ? { testIds } : {}), ...(everything ? { everything } : {}) }, limits }), api);
+      const saved = await api.call('PATCH', `/workflows/${found.old.id}`, { body: { name, description, parallel, nodes, links, baseVersion: found.old.version, ...more }, limits });
       return show(saved, api);
     },
   },

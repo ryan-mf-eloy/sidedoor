@@ -37,7 +37,10 @@ const TYPES = {
   check: [{}, [], ['variable']],
   websocket: [{ url: str({ minLength: 1, maxLength: 8192 }), headers: headerMap(), messages: list(obj({ send: text(), expect: text(), withinMs: int(0, LIMITS.waitMs) }), { maxItems: 200 }) }, ['url'], ['body', 'text', 'count', 'result', 'variable']],
   test: [{ test: str({ minLength: 1, maxLength: 200 }), values }, ['test'], ['variable']],
-  group: [{ steps: { type: 'array', maxItems: LIMITS.steps }, parallel: bool(), times: int(1, LIMITS.times), each: str({ maxLength: 100_000 }), as: str({ maxLength: 100, pattern: '^[A-Za-z_][\\w-]*$', message: 'Use letters, numbers, _ and -, starting with a letter' }) }, ['steps'], ['variable']],
+  // parallel: its steps, or its rounds when it repeats, run at the same time. The four
+  // fields after it are about that: how many have to pass, what ends it, how many at
+  // once, and how far apart they start.
+  group: [{ steps: { type: 'array', maxItems: LIMITS.steps }, parallel: bool(), passes: { anyOf: [int(0, LIMITS.times), oneOf(['all', 'any'])], message: 'Use all, any or a number' }, until: oneOf(['all', 'first', 'failure']), concurrency: int(1, LIMITS.concurrency), staggerMs: int(0, LIMITS.waitMs), times: int(1, LIMITS.times), each: str({ maxLength: 100_000 }), as: str({ maxLength: 100, pattern: '^[A-Za-z_][\\w-]*$', message: 'Use letters, numbers, _ and -, starting with a letter' }) }, ['steps'], ['time', 'result', 'variable']],
 };
 const testSchema = obj({
   name: str({ minLength: 1, maxLength: 200 }), suite: str({ maxLength: 120 }), description: text({ maxLength: 5000 }), tags: list(str({ minLength: 1, maxLength: 60 }), { maxItems: 30 }), enabled: bool(),
@@ -86,6 +89,9 @@ function longStep(step, depth = 0) {
   // What is nested deeper is refused by checkStep, so there is no need to read it.
   if (!isObject(step) || depth > MAX_DEPTH + 1) return step;
   const out = { ...step };
+  // together: [step, [step, step], …]. What is a list in it runs one after another.
+  const beside = Array.isArray(out.together) ? 'together' : Array.isArray(out.parallel) ? 'parallel' : null;
+  if (beside && !out.type && !('group' in out)) { const lanes = out[beside]; delete out[beside]; Object.assign(out, { type: 'group', parallel: true, steps: lanes }, 'times' in out || 'each' in out ? { together: true } : {}); }
   if (!out.type) {
     out.type = STEP_TYPES.find((type) => type in step && !(type === 'test' && 'request' in step));
     if (!out.type) return out;
@@ -113,7 +119,7 @@ function longStep(step, depth = 0) {
     else if (out.type === 'test') out.test = head;
     else if (out.type === 'group') out.steps = head;
   }
-  for (const [short, long] of [['within', 'withinMs'], ['delay', 'delayMs'], ['timeout', 'timeoutMs'], ['watch', 'watchMs'], ['signedAgo', 'signedAgoMs']]) if (short in out) { out[long] = duration(out[short]); delete out[short]; }
+  for (const [short, long] of [['within', 'withinMs'], ['delay', 'delayMs'], ['timeout', 'timeoutMs'], ['watch', 'watchMs'], ['signedAgo', 'signedAgoMs'], ['stagger', 'staggerMs']]) if (short in out) { out[long] = duration(out[short]); delete out[short]; }
   if (typeof out.retry === 'string' || typeof out.retry === 'number') out.retry = { withinMs: duration(out.retry) };
   else if (isObject(out.retry)) out.retry = Object.fromEntries(Object.entries(out.retry).map(([key, value]) => [{ within: 'withinMs', every: 'everyMs' }[key] || key, duration(value)]));
   if (out.checks !== undefined) out.checks = checks(out.checks);
@@ -134,7 +140,7 @@ function longStep(step, depth = 0) {
   if (Array.isArray(out.where)) out.where = out.where.map((rule) => (isObject(rule) && 'when' in rule ? { field: rule.when, ...Object.fromEntries(Object.entries(rule).filter(([key]) => key !== 'when')) } : rule)).map((rule) => (isObject(rule) && rule.value != null ? { ...rule, value: asText(rule.value) } : rule));
   else if (isObject(out.where)) out.where = checks(out.where).map(asRule);
   if (Array.isArray(out.where)) out.where = out.where.flatMap((rule) => (isObject(rule) && !('field' in rule) && Object.keys(rule).length === 1 ? checks([rule]).map(asRule) : [rule]));
-  if (Array.isArray(out.steps)) out.steps = out.steps.map((child) => longStep(child, depth + 1));
+  if (Array.isArray(out.steps)) out.steps = out.steps.map((child) => longStep(Array.isArray(child) && out.type === 'group' && out.parallel ? { type: 'group', steps: child } : child, depth + 1));
   if (Array.isArray(out.each)) out.each = JSON.stringify(out.each);
   return out;
 }
@@ -145,6 +151,7 @@ function checkStep(step, at, problems, depth) {
   if (!isObject(step)) return fail('', 'Must be an object');
   if (!STEP_TYPES.includes(step.type)) return fail('type', `Say what the step does: ${STEP_TYPES.join(', ')}`);
   const [fields, required, sources] = TYPES[step.type];
+  if (step.type === 'group' && step.together) return fail('times' in step ? 'times' : 'each', 'Steps that run together do not repeat by themselves. Put them into a group that does: group: [{ together: […] }]');
   const found = validate(obj({ ...common, ...fields }, required), step);
   for (const [key, message] of Object.entries(found.fields || {})) fail(key === 'body' && !('body' in fields) ? '' : key, message);
   if (found.fields) return;
@@ -157,6 +164,9 @@ function checkStep(step, at, problems, depth) {
   if (value.type === 'request' && ['form', 'multipart'].includes(value.bodyType) && value.body) { try { JSON.parse(value.body.replace(/\{\{[^{}]*\}\}/g, '0')); } catch { fail('body', 'Must be JSON'); } }
   if (value.type === 'group') {
     if (depth >= MAX_DEPTH) return fail('steps', 'Groups are nested too deeply');
+    const own = ['passes', 'until', 'concurrency', 'staggerMs'].filter((key) => value[key] !== undefined && value[key] !== 'all');
+    if (!value.parallel) for (const key of own) fail(key, 'Only for what runs at the same time');
+    else if (value.passes !== undefined && value.passes !== 'all' && (value.until === 'failure' || (value.until === 'first' && value.passes !== 'any'))) fail('until', value.until === 'failure' ? 'Only when all of them have to pass' : 'To know how many pass, all of them have to end');
     value.steps = value.steps.map((child, i) => checkStep(child, `${at}.steps.${i}`, problems, depth + 1));
   }
   return value;
@@ -236,7 +246,13 @@ export function shortStep(step) {
   else if (type === 'check') out.check = shortChecks(checked);
   else if (type === 'websocket') Object.assign(out, { websocket: rest.url }, without({ headers: rest.headers, messages: (rest.messages || []).map(({ send, expect, withinMs }) => without({ send: send && fromJson(send), expect: expect && fromJson(expect), within: withinMs != null && withinMs !== 5000 ? spelled(withinMs) : undefined }, {})) }, {}));
   else if (type === 'test') Object.assign(out, { test: rest.test }, without({ values: rest.values }, {}));
-  else if (type === 'group') { const { steps, ...others } = rest; Object.assign(out, { group: steps.map(shortStep) }, without(others, { parallel: false, times: 1 })); }
+  else if (type === 'group') {
+    const { steps, staggerMs, ...others } = rest;
+    // Lanes and rounds are different things: a group that repeats keeps its own word.
+    const lanes = others.parallel && !others.each && !(others.times > 1);
+    const plain = (child) => child.type === 'group' && !child.parallel && Object.keys(shortStep(child)).length === 1;
+    Object.assign(out, lanes ? { together: steps.map((child) => (plain(child) ? child.steps.map(shortStep) : shortStep(child))) } : { group: steps.map(shortStep) }, without({ ...others, ...(lanes ? { parallel: false } : {}), stagger: staggerMs ? spelled(staggerMs) : undefined }, { parallel: false, times: 1, passes: 'all', until: 'all' }));
+  }
   return {
     ...(name ? { name } : {}), ...out, ...(enabled === false ? { enabled: false } : {}), ...(delayMs ? { delay: spelled(delayMs) } : {}), ...(when ? { when: shortChecks([when])[0] } : {}),
     ...(retry ? { retry: retry.everyMs ? { within: spelled(retry.withinMs), every: spelled(retry.everyMs) } : spelled(retry.withinMs) } : {}), ...(continueOnFailure ? { continueOnFailure } : {}),

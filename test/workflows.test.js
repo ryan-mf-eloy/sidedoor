@@ -29,7 +29,7 @@ const find = (names) => ({ test: (name) => (names.includes(name) ? { id: `t-${na
 
 test('a workflow is read from the short way of writing, and written back', () => {
   const { value } = normalize({
-    name: ' Shop ', every: '2h',
+    name: ' Shop ', every: '2h', parallel: true,
     nodes: [{ test: 'Order', at: [40, 80] }, { test: 'Order', wait: '2s', needs: 'any', values: { a: 1 } }, 'Refund', { endpoint: 'pay', at: '400, 80' }, { place: 'https://api.example.com/v1/x' }, { note: 'Hi', color: 'green', size: [200, 100] }],
     links: [{ from: 'Order', to: 'refund' }, { from: 'order', to: 'order-2', when: 'failed' }],
   }, find(['Order', 'Refund']));
@@ -148,6 +148,35 @@ test('a workflow runs in order, takes its branches and hands on what was saved',
   await ok(app, 'PATCH', `/workflows/${flow.id}`, { nodes: without.nodes.map((node) => ({ ...node, x: node.x + 8 })), links: without.links });
   const fixed = await ok(app, 'PATCH', `/workflows/${flow.id}`, { nodes: without.nodes.filter((node) => !node.missing) });
   assert.equal(fixed.links.length, flow.links.length - 2);
+});
+
+test('branches that do not wait for each other run at the same time, when the workflow says so', async (t) => {
+  const app = await boot(t);
+  const make = (name, steps, more = {}) => ok(app, 'POST', '/tests', { name, steps, ...more });
+  await make('Start', [{ set: { by: 'start' } }]);
+  await make('Slow', [{ wait: 400 }, { set: { by: 'slow', slow: '{{by}}' } }]);
+  await make('Fast', [{ wait: 100 }, { set: { by: 'fast' } }], { data: [{ n: 1 }, { n: 2 }] });
+  await make('Broken', [{ check: { 'variable.by': 'nobody' } }]);
+  await make('End', [{ check: [{ 'variable.by': '{{wanted}}' }, { 'variable.slow': 'slow' }] }]);
+  const flow = await ok(app, 'POST', '/workflows', { name: 'Fork', parallel: true, nodes: ['Start', 'Slow', 'Fast', 'Broken', { test: 'End', values: { wanted: 'fast' } }, { test: 'End', id: 'after' }], links: [{ from: 'Start', to: 'Slow' }, { from: 'Start', to: 'Fast' }, { from: 'Start', to: 'Broken' }, { from: 'Slow', to: 'End' }, { from: 'Fast', to: 'End' }, { from: 'Broken', to: 'after' }] });
+  assert.equal(flow.parallel, true);
+  const done = await run(app, { workflowId: flow.id });
+  assert.deepEqual(outcome(done), { start: 'passed', slow: 'passed', fast: 'passed', broken: 'failed', end: 'passed', after: 'not_run' }, JSON.stringify(done.results.map((item) => item.message)));
+  const whole = async (item) => Promise.all((await ok(app, 'GET', `/test-runs/${item.id}`)).results.map((result) => ok(app, 'GET', `/test-results/${result.id}`)));
+  const results = await whole(done);
+  const began = (id) => results.filter((item) => item.nodeId === id).map((item) => item.steps[0].startedAt);
+  // Side by side, but the rows of one card stay in order, and nothing begins too early.
+  assert.ok(began('fast')[0] - began('slow')[0] < 100, JSON.stringify([began('fast'), began('slow')]));
+  assert.ok(began('fast')[1] - began('fast')[0] >= 90);
+  assert.ok(began('end')[0] - began('slow')[0] >= 380);
+  // The first failure keeps the rest from starting, as in any other run.
+  const early = await run(app, { workflowId: flow.id, bail: true });
+  assert.equal(outcome(early).end, 'not_run');
+  const alone = await ok(app, 'PATCH', `/workflows/${flow.id}`, { parallel: false });
+  assert.equal(alone.parallel, false);
+  const queued = await whole(await run(app, { workflowId: flow.id }));
+  const start = (id) => queued.find((item) => item.nodeId === id).steps[0].startedAt;
+  assert.ok(Math.abs(start('fast') - start('slow')) >= 190);
 });
 
 test('the canvas knows what calls what, and completes itself', async (t) => {

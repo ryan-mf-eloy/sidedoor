@@ -23,7 +23,8 @@ const SYNTAX = `A test is { name, suite, tags, variables: {…}, data: [rows], t
 { event: "stripe payment_intent.succeeded", to: "<slug of a webhook, or address>", secret, duplicates, shuffle, badSignatures, signedAgo: "10m", save: { eventId: "result.sent.id" } } sends a signed event
 { expect: "<slug>", method, path, where: [{ when: "body", key: "id", value: "{{orderId}}" }], exactly: 1, within: "5s", watch: "1s" } waits until a webhook or mock was called
 { mock: "<slug>", route: "POST /charges", respond: "<name of a response>" } or fail: 2 with status: 503, or reset: true changes a mock for the rest of the test
-{ wait: "2s" }, { set: { a: 1 } }, { check: [{ "variable.a": 1 }] }, { websocket: "<slug or ws address>", messages: [{ send, expect }] }, { test: "<other test>" }, { group: [steps], each: [list], parallel }
+{ wait: "2s" }, { set: { a: 1 } }, { check: [{ "variable.a": 1 }] }, { websocket: "<slug or ws address>", messages: [{ send, expect }] }, { test: "<other test>" }, { group: [steps], times: 3 } or each: [list]
+{ together: [step, [step, step], …], passes: 1 } runs steps at the same time; a list in it runs one after another. passes: "all" (usual), "any" or how many exactly, for races; until: "first" or "failure" ends the others; stagger: "200ms"; concurrency. A group with times and parallel: true runs its rounds at the same time and takes the same words
 checks is a list such as [{ status: 201 }, { "body.id": { exists: true } }, { "body.total": { ">": 10 } }, { "header.content-type": { contains: "json" } }, { time: { "<": 500 } }, { body: { matches: {…} } }]. Every step takes name, when, delay, continueOnFailure. {{sidegate}} is the address of the mocks; {{uuid}}, {{now}} and {{fake.email}} make values.`;
 
 // A test in the short way of writing, as an agent may see it: credentials that are
@@ -111,7 +112,8 @@ export const testTools = [
       const found = savedOutlook(args, api);
       if (!found || (!found.places.length && !found.secrets.length && !found.written)) return null;
       const does = [found.places.length && `sends to ${found.places.join(', ')}`, found.secrets.length && `uses ${found.secrets.join(', ')}`, found.written && 'uses the credentials that are written into it'].filter(Boolean).join(' and ');
-      return { title: `Save a test that ${does}`, summary: `“${found.definition.name}” ${does} whenever it runs`, effects: ['Nothing is sent now', ...(found.everyMinutes ? ['It runs by itself, on the schedule you gave it'] : [])], destination: found.places.join(', ') || null, state: [found.definition, found.places, found.secrets], always: crosses(found.places) };
+      // Without the ids of steps, which are new whenever it is read.
+      return { title: `Save a test that ${does}`, summary: `“${found.definition.name}” ${does} whenever it runs`, effects: ['Nothing is sent now', ...(found.everyMinutes ? ['It runs by itself, on the schedule you gave it'] : [])], destination: found.places.join(', ') || null, state: [shortTest(found.definition), found.places, found.secrets], always: crosses(found.places) };
     },
     async run({ workspaceId, testId, test, checkOnly, fromRequestIds }, api) {
       if (fromRequestIds) {
@@ -140,7 +142,7 @@ export const testTools = [
       const { definitions, env } = found;
       if (!found.places.length && !found.secrets.length && !found.written) return null;
       const what = definitions.length === 1 ? `the test “${definitions[0].name}”` : `${definitions.length} tests`;
-      return { title: `Run ${what}${found.places.length ? ` against ${found.places.join(', ')}` : ''}`, summary: `Runs ${what}${env ? ` in ${env.name}` : ''}${found.places.length ? `, which sends to ${found.places.join(', ')}` : ''}`, effects: effectsOf(found), destination: found.places.join(', ') || null, state: [definitions.map(({ steps, cleanup, variables, data }) => [steps, cleanup, variables, data]), env && env.variables.map((item) => [item.name, item.secret ? 'secret' : item.value])], always: crosses(found.places) };
+      return { title: `Run ${what}${found.places.length ? ` against ${found.places.join(', ')}` : ''}`, summary: `Runs ${what}${env ? ` in ${env.name}` : ''}${found.places.length ? `, which sends to ${found.places.join(', ')}` : ''}`, effects: effectsOf(found), destination: found.places.join(', ') || null, state: [definitions.map(shortTest), env && env.variables.map((item) => [item.name, item.secret ? 'secret' : item.value])], always: crosses(found.places) };
     },
     async run({ workspaceId, test, ...options }, api) {
       const { places, secrets, ...selected } = runOutlook(api, { workspaceId, test, ...options });

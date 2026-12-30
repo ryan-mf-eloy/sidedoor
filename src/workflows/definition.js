@@ -26,7 +26,7 @@ const nodeSchema = obj({
 });
 const linkSchema = obj({ from: str({ minLength: 1, maxLength: 200 }), to: str({ minLength: 1, maxLength: 200 }), when: oneOf(WHEN) }, ['from', 'to']);
 export const workflowFields = {
-  name: str({ minLength: 1, maxLength: 200 }), description: text({ maxLength: 5000 }), everyMinutes: nullable(int(1, 43_200)),
+  name: str({ minLength: 1, maxLength: 200 }), description: text({ maxLength: 5000 }), everyMinutes: nullable(int(1, 43_200)), parallel: bool({ description: 'Tests that do not wait for each other run at the same time' }),
   nodes: list(anything(), { maxItems: MAX.nodes, description: 'Cards: the name of a test, or { test }, { endpoint }, { place } or { note }, each with an optional id and at: [x, y]' }),
   links: list(linkSchema, { maxItems: MAX.links, description: 'Which test runs after which: { from, to, when: passed, failed or always }' }),
 };
@@ -124,7 +124,7 @@ export function normalize(input, find, old = null) {
   }
   if (!Object.keys(problems).length) { const round_ = circle(nodes, links); if (round_) problems.links = `These would wait for each other: ${round_.join(' → ')}`; }
   if (Object.keys(problems).length) return { problems };
-  return { value: { name: value.name.trim(), description: value.description || '', everyMinutes: value.everyMinutes ?? null, nodes, links } };
+  return { value: { name: value.name.trim(), description: value.description || '', everyMinutes: value.everyMinutes ?? null, parallel: !!value.parallel, nodes, links } };
 }
 
 const spelled = (ms) => (ms % 60_000 === 0 ? `${ms / 60_000}m` : ms % 1000 === 0 ? `${ms / 1000}s` : `${ms}ms`);
@@ -144,7 +144,7 @@ export function short(workflow, slugOf, hide = null) {
     };
   });
   return {
-    name: workflow.name, ...(workflow.description ? { description: workflow.description } : {}), ...(workflow.everyMinutes ? { every: spelled(workflow.everyMinutes * 60_000) } : {}),
+    name: workflow.name, ...(workflow.description ? { description: workflow.description } : {}), ...(workflow.everyMinutes ? { every: spelled(workflow.everyMinutes * 60_000) } : {}), ...(workflow.parallel ? { parallel: true } : {}),
     nodes, ...(workflow.links.length ? { links: workflow.links.map(({ from, to, when }) => ({ from, to, ...(when === 'passed' ? {} : { when }) })) } : {}),
   };
 }

@@ -32,6 +32,7 @@ before(async () => {
     calls.push({ method: req.method, url: req.url, headers: req.headers, body });
     if (url.pathname === '/login') return json(res, 200, { access_token: 'tok_very_secret', user: { roles: ['admin', 'dev'] } }, { 'set-cookie': ['sid=abc; Path=/; HttpOnly', 'evil=1; Domain=example.com'] });
     if (url.pathname === '/me') return json(res, /sid=abc/.test(req.headers.cookie || '') ? 200 : 401, { cookie: req.headers.cookie || '' });
+    if (url.pathname === '/session') { const name = url.searchParams.get('name'); return json(res, 200, { name, cookie: req.headers.cookie || '' }, name ? { 'set-cookie': `name=${name}; Path=/` } : {}); }
     if (url.pathname === '/old') { res.writeHead(302, { location: '/me' }); return res.end(); }
     if (url.pathname === '/loop') { res.writeHead(302, { location: '/loop' }); return res.end(); }
     if (url.pathname === '/echo') return json(res, 200, { method: req.method, query: Object.fromEntries(url.searchParams), headers: req.headers, body });
@@ -163,6 +164,70 @@ test('steps wait, repeat, depend on values and run at the same time', async () =
   assert.equal(load.steps[0].summary.sent, 25);
   assert.match((await bad([{ request: 'GET {{shop}}/me', times: 3 }])).message, /3 of 3: Status should be less than 400, but got 401/);
   assert.match((await bad([{ wait: '5s' }], { timeout: '200ms' })).message, /took longer than 200 ms/);
+});
+
+test('steps that run at the same time: who has to pass, what ends them, and what each one keeps to itself', async () => {
+  const states = (result) => result.steps[0].children.map((item) => item.status);
+  // One item left and two that want it: exactly one may get it.
+  let stock = 1;
+  const shop_ = http.createServer((req, res) => { setTimeout(() => { res.writeHead(stock-- > 0 ? 201 : 409); res.end('{}'); }, 20); });
+  await new Promise((resolve) => { shop_.listen(0, '127.0.0.1', resolve); });
+  const buy = (name) => ({ name, request: `POST http://127.0.0.1:${shop_.address().port}/buy`, checks: [{ status: 201 }] });
+  try {
+    const race = await ok([{ together: [buy('Ana'), buy('Bia')], passes: 1, checks: [{ 'result.failed': 1 }, { time: { '<': 1000 } }] }, { check: { 'variable.shop': { not_empty: true } } }]);
+    assert.deepEqual(states(race).sort(), ['failed', 'passed']);
+    assert.equal(race.steps[0].children.find((item) => item.status === 'failed').excused, true);
+    stock = 2;
+    assert.match((await bad([{ together: [buy('Ana'), buy('Bia')], passes: 1 }])).message, /At the same time: 2 of 2 passed, but it should be exactly 1/);
+    stock = 0;
+    assert.match((await bad([{ together: [buy('Ana'), buy('Bia')], passes: 'any' }])).message, /None of the 2 passed: Ana: Status should be 201, but got 409/);
+    stock = 3;
+    const rush = await ok([{ group: [buy('Buyer {{number}}')], times: 10, parallel: true, passes: 3 }]);
+    assert.deepEqual([rush.steps[0].summary.failed, rush.steps[0].children.length], [7, 10]);
+  } finally { shop_.close(); }
+
+  // The first that is done, or that fails, ends the others. None of them has failed by that.
+  const began = Date.now();
+  const first = await ok([{ together: [{ wait: 60 }, [{ wait: 5000 }, { wait: 1 }], { wait: 5000 }], until: 'first' }, { wait: 1 }]);
+  assert.deepEqual(states(first), ['passed', 'canceled', 'canceled']);
+  assert.deepEqual(first.steps[0].children[1].children.map((item) => item.status), ['canceled', 'not_run']);
+  const broken = await bad([{ together: [{ wait: 5000 }, { request: 'GET {{shop}}/broken' }], until: 'failure' }]);
+  assert.deepEqual(states(broken), ['canceled', 'failed']);
+  assert.match(broken.message, /broken: Status should be less than 400/);
+  // One that fails is not the first that will do.
+  assert.deepEqual(states(await ok([{ together: [{ request: 'GET {{shop}}/broken' }, { wait: 150 }, { wait: 5000 }], passes: 'any', until: 'first' }])), ['failed', 'passed', 'canceled']);
+  assert.ok(Date.now() - began < 3000, `took ${Date.now() - began} ms`);
+
+  // How many at once, and how far apart.
+  const at = (result) => result.steps[0].children.map((item) => item.startedAt - result.steps[0].startedAt);
+  const two = at(await ok([{ group: [{ wait: 100 }], times: 4, parallel: true, concurrency: 2 }]));
+  assert.ok(two[1] < 60 && two[2] >= 90 && two[3] >= 90, String(two));
+  const apart = at(await ok([{ together: [{ wait: 1 }, { wait: 1 }, { wait: 1 }], stagger: '60ms' }]));
+  assert.ok(apart[1] >= 50 && apart[2] >= 110, String(apart));
+
+  // Two people sign in at once: each keeps the cookies and values of its own.
+  const person = (name) => [{ request: `POST {{shop}}/session?name=${name}`, save: { who: 'body.name', [`${name}Id`]: 'body.name' } }, { wait: 40 }, { request: 'GET {{shop}}/session', checks: [{ 'body.cookie': `name=${name}` }] }, { check: { 'variable.who': name } }];
+  await ok([
+    { together: [person('ana'), person('bia'), [{ wait: 25 }, { check: { 'variable.anaId': 'ana' } }]] },
+    // Whichever was faster, the last one that is written counts afterwards.
+    { check: [{ 'variable.who': 'bia' }, { 'variable.anaId': 'ana' }] }, { request: 'GET {{shop}}/session', checks: [{ 'body.cookie': 'name=bia' }] },
+  ]);
+});
+
+test('what runs at the same time is written as lanes', () => {
+  const lanes = { name: 'x', steps: [{ together: [{ wait: '1s' }, [{ wait: '2s' }, { wait: '3s' }], { name: 'Named', group: [{ wait: '4s' }] }], passes: 1, stagger: '200ms', concurrency: 2 }, { group: [{ together: [{ wait: '1s' }, { wait: '1s' }] }], times: 3 }] };
+  const { value, problems } = normalize(lanes);
+  assert.equal(problems, null);
+  assert.deepEqual([value.steps[0].type, value.steps[0].parallel, value.steps[0].staggerMs, value.steps[0].steps.map((step) => step.type)], ['group', true, 200, ['wait', 'group', 'group']]);
+  assert.deepEqual(shortTest(value).steps, lanes.steps);
+  // The older way to write it, and the one a person may guess, mean the same.
+  for (const other of [{ group: [{ wait: 1 }, { wait: 1 }], parallel: true }, { parallel: [{ wait: 1 }, { wait: 1 }] }]) assert.deepEqual(shortTest(normalize({ name: 'x', steps: [other] }).value).steps, [{ together: [{ wait: '1ms' }, { wait: '1ms' }] }]);
+  const wrong = (step) => normalize({ name: 'x', steps: [step] }).problems;
+  assert.match(wrong({ together: [{ wait: 1 }], times: 2 })['steps.0.times'], /Put them into a group/);
+  assert.match(wrong({ group: [{ wait: 1 }], passes: 1 })['steps.0.passes'], /at the same time/);
+  assert.match(wrong({ together: [{ wait: 1 }], passes: 1, until: 'first' })['steps.0.until'], /all of them have to end/);
+  assert.match(wrong({ together: [{ wait: 1 }], passes: 'any', until: 'failure' })['steps.0.until'], /all of them have to pass/);
+  assert.match(wrong({ together: [{ wait: 1 }], passes: 'some' })['steps.0.passes'], /all, any or a number/);
 });
 
 test('mocks answer as the test wants, and are as before afterwards', async () => {

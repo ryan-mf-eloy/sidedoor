@@ -1,5 +1,6 @@
 // Starts, queues, stops and schedules runs. One run at a time: tests share the
-// mocks and webhooks of the app, so two at once would disturb each other.
+// mocks and webhooks of the app, so two at once would disturb each other. Only a
+// workflow whose owner says so runs the tests that do not wait for each other together.
 import { ApiError } from '../api/router.js';
 import { release } from '../ingest/forced.js';
 import { reaches } from '../api/reach.js';
@@ -17,6 +18,7 @@ import { TestStore } from './store.js';
 const TICK_MS = 5_000;
 const PROGRESS_MS = 120;
 const MAX_ITEMS = 5_000;
+const AT_ONCE = 10; // cards of a workflow whose branches run side by side
 
 const text = (value) => (value && typeof value === 'object' ? JSON.stringify(value) : String(value));
 // What a row of data is called: its own "name", or its first values.
@@ -124,13 +126,13 @@ export class Tests {
     let trouble = null;
     try {
       if (!signal.aborted) { this.store.startRun(run.id); this.announce(this.store.run(run.id)); }
-      for (const item of items) {
-        // The workspace may have been deleted in the meantime.
-        if (signal.aborted || (bail && failed) || !this.store.run(run.id)) break;
+      // The workspace may have been deleted in the meantime.
+      const over = () => signal.aborted || (bail && failed) || !this.store.run(run.id);
+      const runItem = async (item) => {
         const turn = course && course.turn(item.nodeId);
-        if (turn && !turn.go) { this.store.skipResult(item.resultId, turn.why); this.announce(this.store.run(run.id)); continue; }
+        if (turn && !turn.go) { this.store.skipResult(item.resultId, turn.why); this.announce(this.store.run(run.id)); return; }
         this.store.startResult(item.resultId);
-        if (turn && turn.waitMs) { this.announce(this.store.run(run.id)); try { await pause(turn.waitMs, signal); } catch { break; } }
+        if (turn && turn.waitMs) { this.announce(this.store.run(run.id)); try { await pause(turn.waitMs, signal); } catch { return; } }
         const progress = this.progress(run, item.resultId);
         const refused = course && this.refusal(job, item.nodeId);
         let result = refused ? { status: 'failed', message: refused, steps: [], cleanup: [], durationMs: 0 } : null;
@@ -147,7 +149,9 @@ export class Tests {
         if (course) course.done(item.nodeId, result);
         this.store.finishResult(item.resultId, { ...result, tries, flaky: result.status === 'passed' && tries > 1 });
         this.announce(this.store.run(run.id));
-      }
+      };
+      if (course && job.workflow.parallel) await course.branches(AT_ONCE, over, runItem);
+      else for (const item of items) { if (over()) break; await runItem(item); }
     } catch (error) {
       trouble = `The run stopped: ${error && error.message || error}`;
       console.error('[sidegate] test run failed:', error); // eslint-disable-line no-console
@@ -250,6 +254,7 @@ export class Tests {
 class Course {
   constructor({ nodes, links }, items) {
     const ids = new Set(items.map((item) => item.nodeId));
+    this.cards = [...Map.groupBy(items, (item) => item.nodeId)]; // [id, its rows], in their order
     // An arrow from a card that is not part of this run holds nothing up.
     Object.assign(this, { nodes: new Map(nodes.map((node) => [node.id, node])), links: links.filter((link) => ids.has(link.from) && ids.has(link.to)), ended: new Map(), turns: new Map(), left: new Map() });
   }
@@ -263,9 +268,30 @@ class Course {
     this.turns.set(id, turn);
     return turn;
   }
-  // Everything saved on the way to here; the latest value of a name counts.
+  // Every card begins as soon as those before it are through, up to `most` at a time. The
+  // rows of one card stay one after another.
+  async branches(most, over, runItem) {
+    const waiting = new Map(this.cards);
+    const going = new Map();
+    const through = new Set();
+    let trouble = null;
+    const ready = (id) => this.links.every((link) => link.to !== id || through.has(link.from));
+    for (;;) {
+      for (const [id, rows] of waiting) {
+        if (trouble || over() || going.size >= most) break;
+        if (!ready(id)) continue;
+        waiting.delete(id);
+        going.set(id, (async () => { for (const [i, row] of rows.entries()) { if (i && over()) break; await runItem(row); } })().catch((error) => { trouble ||= error; }).finally(() => { going.delete(id); through.add(id); }));
+      }
+      if (!going.size) break;
+      await Promise.race(going.values());
+    }
+    if (trouble) throw trouble;
+  }
+  // Everything saved on the way to here; of a name, what the last card in order left. That
+  // does not depend on which of them was faster.
   handed(into) {
-    const from = [...this.left.keys()].filter((id) => into.some((link) => link.from === id)).map((id) => this.left.get(id));
+    const from = this.cards.map(([id]) => id).filter((id) => this.left.has(id) && into.some((link) => link.from === id)).map((id) => this.left.get(id));
     return from.length ? from.reduce(together) : null;
   }
   done(id, result) {
@@ -273,7 +299,6 @@ class Course {
     // With rows of data it is as good as its worst row.
     if (this.ended.get(id) !== 'failed') this.ended.set(id, result.status === 'passed' ? 'passed' : 'failed');
     const before = this.left.get(id) || this.turns.get(id).handed;
-    this.left.delete(id);
     this.left.set(id, before ? together(before, result.left) : result.left);
   }
 }
