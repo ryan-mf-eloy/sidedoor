@@ -618,7 +618,7 @@ test('a webhook answers as chosen and checks what it receives', options, async (
   await page.getByRole('switch', { name: 'Check the body against a schema' }).click();
   await page.getByRole('switch', { name: 'Refuse what does not fit' }).click();
   await page.locator('.savebar button:not([aria-disabled])').first().click();
-  await page.waitForFunction(() => [...document.querySelectorAll('.savebar')].length === 2 && ![...document.querySelectorAll('.savebar button')].some((el) => !el.disabled));
+  await page.waitForFunction(() => [...document.querySelectorAll('.savebar')].length === 2 && ![...document.querySelectorAll('.savebar button')].some((el) => !el.disabled && !el.ariaDisabled));
   assert.equal((await send('answers', { id: 5 })).status, 422);
   await page.getByRole('link', { name: 'Traffic', exact: true }).click();
   await page.getByText('Refused: the body does not fit the schema').waitFor();
