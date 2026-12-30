@@ -919,14 +919,15 @@ test('what an agent weakens, passes on, cuts or deletes is asked, masked or refu
   await asked('set_endpoint_security', { endpointId: stripe.id, signature: { provider: 'mercadopago' } }, /check of the content/);
 
   // Credentials go along with what is passed on, also to a program on this computer.
-  const locked = await make(app, { type: 'mock', name: 'Locked', slug: 'locked', method: 'POST', path: '/', auth: { enabled: true, method: 'bearer', token: 'person-token-abcdef-123' } });
+  const locked = await make(app, { type: 'mock', name: 'Locked', slug: 'locked', method: 'POST', path: '/', auth: { enabled: true, method: 'bearer', token: 'person-token-ghijkl-xyz' } });
   await asked('update_endpoint', { endpointId: locked.id, record: { target: 'http://127.0.0.1:9', mode: 'record' } }, /sign in with is sent there/);
 
-  // A part of a text never shows part of a credential.
-  await fetch(`${app.ingestUrl}/locked`, { method: 'POST', headers: { authorization: 'Bearer person-token-abcdef-123', 'x-note': `${'n'.repeat(478)} person-token-abcdef-123` }, body: JSON.stringify({ copy: 'person-token-abcdef-123' }) });
-  await fetch(`${app.ingestUrl}/locked`, { method: 'POST', headers: { authorization: 'Bearer person-token-abcdef-123' }, body: '{}' });
+  // A part of a text never shows part of a credential. Its letters are none that the random
+  // ids are made of, so that an id is not taken for it.
+  await fetch(`${app.ingestUrl}/locked`, { method: 'POST', headers: { authorization: 'Bearer person-token-ghijkl-xyz', 'x-note': `${'n'.repeat(478)} person-token-ghijkl-xyz` }, body: JSON.stringify({ copy: 'person-token-ghijkl-xyz' }) });
+  await fetch(`${app.ingestUrl}/locked`, { method: 'POST', headers: { authorization: 'Bearer person-token-ghijkl-xyz' }, body: '{}' });
   const [second, first] = app.store.listRequests({ endpointId: locked.id }).map((r) => r.id);
-  for (let bodyOffset = 0; bodyOffset < 40; bodyOffset++) assert.doesNotMatch(JSON.stringify(await reader.call('get_request', { requestId: first, bodyOffset })), /token-abc|abcdef|-123/);
+  for (let bodyOffset = 0; bodyOffset < 40; bodyOffset++) assert.doesNotMatch(JSON.stringify(await reader.call('get_request', { requestId: first, bodyOffset })), /token-ghi|ghijkl|-xyz/);
   assert.doesNotMatch(JSON.stringify(await reader.call('compare_requests', { first, second })), /person-|"- "/);
   assert.doesNotMatch(JSON.stringify(await reader.call('search_everything', { text: 'copy' })), /person-/);
   assert.doesNotMatch(JSON.stringify(await reader.call('search_requests', { endpointId: locked.id, search: 'copy' })), /person-/);

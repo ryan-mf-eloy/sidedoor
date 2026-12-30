@@ -197,31 +197,35 @@ test('the command runs a file on its own, with the app under test, and reports f
   const dir = mkdtempSync(join(tmpdir(), 'sidegate-cli-'));
   t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5 }));
   writeFileSync(join(dir, 'sidegate.yaml'), FILE);
-  const port = await new Promise((resolve) => { const probe = http.createServer().listen(0, '127.0.0.1', () => { const { port: free } = probe.address(); probe.close(() => resolve(free)); }); });
+  // Each one asked for: some systems hand out ports in a row, so the next one after a free
+  // port is the most likely to be somebody's.
+  const probes = await Promise.all([1, 2, 3, 4].map(() => new Promise((resolve) => { const probe = http.createServer().listen(0, '127.0.0.1', () => resolve(probe)); })));
+  const [port, slow, stuck, waiting] = probes.map((probe) => probe.address().port);
+  await Promise.all(probes.map((probe) => new Promise((resolve) => { probe.close(resolve); })));
   writeFileSync(join(dir, 'shop.mjs'), `import http from 'node:http'; setTimeout(() => http.createServer((q, r) => r.end('up')).listen(${port}, '127.0.0.1'), 200);`);
   // The signal comes once the test itself has called the app, however long that takes to start.
   const reached = async (name) => { for (let i = 0; i < 600 && !existsSync(join(dir, name)); i++) await new Promise((r) => { setTimeout(r, 50); }); };
   // Stopped in the middle: the clean-up still reaches the app, which then ends too.
-  writeFileSync(join(dir, 'slow.yaml'), `sidegate: 1\ntests:\n  - { name: Slow, steps: [{ request: "GET http://127.0.0.1:${port + 1}/begun" }, { wait: 60s }], cleanup: [{ request: "GET http://127.0.0.1:${port + 1}/cleaned" }] }\n`);
-  writeFileSync(join(dir, 'slow.mjs'), `import http from 'node:http'; import { writeFileSync } from 'node:fs'; http.createServer((q, r) => { if (q.url !== '/') writeFileSync(q.url.slice(1) + '.txt', 'yes'); r.end('up'); }).listen(${port + 1}, '127.0.0.1');`);
+  writeFileSync(join(dir, 'slow.yaml'), `sidegate: 1\ntests:\n  - { name: Slow, steps: [{ request: "GET http://127.0.0.1:${slow}/begun" }, { wait: 60s }], cleanup: [{ request: "GET http://127.0.0.1:${slow}/cleaned" }] }\n`);
+  writeFileSync(join(dir, 'slow.mjs'), `import http from 'node:http'; import { writeFileSync } from 'node:fs'; http.createServer((q, r) => { if (q.url !== '/') writeFileSync(q.url.slice(1) + '.txt', 'yes'); r.end('up'); }).listen(${slow}, '127.0.0.1');`);
   const interrupted = process.platform === 'win32' ? null : new Promise((resolve) => {
-    const child = spawn(process.execPath, [BIN, 'test', '--file', 'slow.yaml', '--start', `"${process.execPath}" slow.mjs; true`, '--wait-for', `http://127.0.0.1:${port + 1}/`], { cwd: dir, env: { ...process.env, SIDEGATE_HOME: dir, SIDEGATE_INGEST_PORT: '0' } });
+    const child = spawn(process.execPath, [BIN, 'test', '--file', 'slow.yaml', '--start', `"${process.execPath}" slow.mjs; true`, '--wait-for', `http://127.0.0.1:${slow}/`], { cwd: dir, env: { ...process.env, SIDEGATE_HOME: dir, SIDEGATE_INGEST_PORT: '0' } });
     child.on('exit', (code) => resolve(code));
     reached('begun.txt').then(() => child.kill('SIGTERM'));
   });
   // Stopped while it waits for the app: no test begins, even if the app is ready after all.
-  writeFileSync(join(dir, 'early.yaml'), `sidegate: 1\ntests:\n  - { name: Early, steps: [{ request: "GET http://127.0.0.1:${port + 3}/begun" }] }\n`);
-  writeFileSync(join(dir, 'early.mjs'), `import http from 'node:http'; import { writeFileSync } from 'node:fs'; let ready = false; process.on('SIGTERM', () => { ready = true; setTimeout(() => process.exit(), 1200); }); http.createServer((q, r) => { writeFileSync(q.url === '/' ? 'waiting.txt' : 'early-begun.txt', 'yes'); r.statusCode = ready ? 200 : 503; r.end(); }).listen(${port + 3}, '127.0.0.1');`);
+  writeFileSync(join(dir, 'early.yaml'), `sidegate: 1\ntests:\n  - { name: Early, steps: [{ request: "GET http://127.0.0.1:${waiting}/begun" }] }\n`);
+  writeFileSync(join(dir, 'early.mjs'), `import http from 'node:http'; import { writeFileSync } from 'node:fs'; let ready = false; process.on('SIGTERM', () => { ready = true; setTimeout(() => process.exit(), 1200); }); http.createServer((q, r) => { writeFileSync(q.url === '/' ? 'waiting.txt' : 'early-begun.txt', 'yes'); r.statusCode = ready ? 200 : 503; r.end(); }).listen(${waiting}, '127.0.0.1');`);
   const early = process.platform === 'win32' ? null : new Promise((resolve) => {
-    const child = spawn(process.execPath, [BIN, 'test', '--file', 'early.yaml', '--start', `exec "${process.execPath}" early.mjs`, '--wait-for', `http://127.0.0.1:${port + 3}/`], { cwd: dir, env: { ...process.env, SIDEGATE_HOME: dir, SIDEGATE_INGEST_PORT: '0' } });
+    const child = spawn(process.execPath, [BIN, 'test', '--file', 'early.yaml', '--start', `exec "${process.execPath}" early.mjs`, '--wait-for', `http://127.0.0.1:${waiting}/`], { cwd: dir, env: { ...process.env, SIDEGATE_HOME: dir, SIDEGATE_INGEST_PORT: '0' } });
     child.on('exit', (code) => resolve(code));
     reached('waiting.txt').then(() => child.kill('SIGTERM'));
   });
   // Asked twice, it leaves at once, and still takes the program with it.
-  writeFileSync(join(dir, 'stuck.yaml'), 'sidegate: 1\ntests:\n  - { name: Stuck, steps: [{ request: "GET http://127.0.0.1:' + (port + 2) + '/stuck" }, { wait: 60s }], cleanup: [{ wait: 60s }] }\n');
-  writeFileSync(join(dir, 'stuck.mjs'), `import http from 'node:http'; import { writeFileSync } from 'node:fs'; http.createServer((q, r) => { if (q.url !== '/') writeFileSync('stuck.txt', 'yes'); r.end('up'); }).listen(${port + 2}, '127.0.0.1');`);
+  writeFileSync(join(dir, 'stuck.yaml'), 'sidegate: 1\ntests:\n  - { name: Stuck, steps: [{ request: "GET http://127.0.0.1:' + stuck + '/stuck" }, { wait: 60s }], cleanup: [{ wait: 60s }] }\n');
+  writeFileSync(join(dir, 'stuck.mjs'), `import http from 'node:http'; import { writeFileSync } from 'node:fs'; http.createServer((q, r) => { if (q.url !== '/') writeFileSync('stuck.txt', 'yes'); r.end('up'); }).listen(${stuck}, '127.0.0.1');`);
   const twice = process.platform === 'win32' ? null : new Promise((resolve) => {
-    const child = spawn(process.execPath, [BIN, 'test', '--file', 'stuck.yaml', '--start', `"${process.execPath}" stuck.mjs; true`, '--wait-for', `http://127.0.0.1:${port + 2}/`], { cwd: dir, env: { ...process.env, SIDEGATE_HOME: dir, SIDEGATE_INGEST_PORT: '0' } });
+    const child = spawn(process.execPath, [BIN, 'test', '--file', 'stuck.yaml', '--start', `"${process.execPath}" stuck.mjs; true`, '--wait-for', `http://127.0.0.1:${stuck}/`], { cwd: dir, env: { ...process.env, SIDEGATE_HOME: dir, SIDEGATE_INGEST_PORT: '0' } });
     child.on('exit', (code) => resolve(code));
     reached('stuck.txt').then(() => { child.kill('SIGTERM'); setTimeout(() => child.kill('SIGTERM'), 500); });
   });
@@ -237,10 +241,10 @@ test('the command runs a file on its own, with the app under test, and reports f
   if (interrupted) {
     assert.equal(await interrupted, 130);
     assert.equal(readFileSync(join(dir, 'cleaned.txt'), 'utf8'), 'yes');
-    await assert.rejects(fetch(`http://127.0.0.1:${port + 1}/`), 'nothing of the program is left');
+    await assert.rejects(fetch(`http://127.0.0.1:${slow}/`), 'nothing of the program is left');
   }
-  if (early) { assert.equal(await early, 130); assert.ok(!existsSync(join(dir, 'early-begun.txt')), 'no test began after it was stopped'); await assert.rejects(fetch(`http://127.0.0.1:${port + 3}/`), 'nothing of the program is left'); }
-  if (twice) { assert.equal(await twice, 130); await assert.rejects(fetch(`http://127.0.0.1:${port + 2}/`), 'nothing of the program is left'); }
+  if (early) { assert.equal(await early, 130); assert.ok(!existsSync(join(dir, 'early-begun.txt')), 'no test began after it was stopped'); await assert.rejects(fetch(`http://127.0.0.1:${waiting}/`), 'nothing of the program is left'); }
+  if (twice) { assert.equal(await twice, 130); await assert.rejects(fetch(`http://127.0.0.1:${stuck}/`), 'nothing of the program is left'); }
   assert.equal(all.code, 1, all.stderr);
   assert.match(all.stdout, /✓ Ping[\s\S]*✗ Broken[\s\S]*Status should be less than 400, but got 404[\s\S]*1 passed, 1 failed/);
   assert.equal(smoke.code, 0, smoke.stderr);
