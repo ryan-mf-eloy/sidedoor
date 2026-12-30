@@ -46,6 +46,8 @@ export class Agents {
       callsToday: this.db.prepare('SELECT COUNT(*) AS n FROM agent_audit WHERE agent_id=? AND at>=?').get(row.id, since.getTime()).n,
     };
   }
+  // Is there anyone but the person who may change things here?
+  any() { return !!this.db.prepare("SELECT 1 FROM agents WHERE status='active' LIMIT 1").get(); }
   list() { return this.db.prepare("SELECT * FROM agents WHERE status<>'revoked' ORDER BY created_at DESC").all().map((r) => this.hydrate(r)); }
   get(agentId) { return this.hydrate(this.db.prepare('SELECT * FROM agents WHERE id=?').get(agentId)); }
 

@@ -3,7 +3,7 @@
 export const SENSITIVE_NAME = /(authorization|api[-_]?key|signature|secret|token|password|passwd|cookie)/i;
 
 const LAST = new Set(['token', 'secret', 'password', 'passwd', 'pwd', 'pass', 'passphrase', 'passcode', 'senha', 'credential', 'authorization', 'signature', 'cookie', 'apikey', 'jwt', 'bearer']);
-const BEFORE_KEY = new Set(['api', 'access', 'secret', 'private', 'signing', 'auth', 'encryption', 'subscription', 'license', 'client', 'app', 'service', 'master', 'admin', 'partner', 'account', 'shared', 'function', 'functions', 'publishable', 'integration']);
+const BEFORE_KEY = new Set(['api', 'access', 'secret', 'private', 'signing', 'auth', 'encryption', 'subscription', 'license', 'client', 'app', 'service', 'master', 'admin', 'partner', 'account', 'shared', 'function', 'functions', 'publishable', 'integration', 'stripe', 'openai', 'anthropic', 'gemini', 'google', 'aws', 'azure', 'sendgrid', 'mailgun', 'twilio', 'github', 'firebase']);
 const PUBLIC_KEY = new Set(['idempotency', 'public', 'cache', 'sort', 'primary', 'foreign', 'partition', 'routing', 'surrogate', 'dedup', 'correlation']);
 const EXTRA = new Set(['value', 'plain', 'new', 'old', 'current', 'header', 'confirmation', 'confirm', 'repeat', 'again', 'raw']);
 // accessToken, X-Api-Key, body.user.password; but not max_tokens, tokenUrl or cookieName.

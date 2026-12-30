@@ -305,6 +305,11 @@ test('long numbers, empty forms and values that change', async () => {
     { request: 'POST {{shop}}/echo', bodyType: 'text', body: '{"big":12345678901234567890}', save: { big: { from: 'body.body', match: '\\d{20}' } } },
   ], { variables: { shop: base, path: '/orders/{{id}}', unique: '{{uuid}}' } });
   assert.equal(passed.status, 'passed');
+  // Many that use each other are worked out once each, not twice as often with every one.
+  const chain = Object.fromEntries(Array.from({ length: 200 }, (_, i) => [`v${i + 1}`, `{{v${i} | slice 0 5}}{{v${i} | slice 0 5}}`]));
+  const started = Date.now();
+  await ok([{ set: { v0: 'ab' } }, { check: { 'variable.v200': 'ababaababa' } }, { set: { v0: 'cd' } }, { check: { 'variable.v200': 'cdcdccdcdc' } }], { variables: chain });
+  assert.ok(Date.now() - started < 2000);
   const numbers = await sg.mock({ slug: 'numbers', name: 'Numbers', method: 'POST', path: '/', scenarios: [{ name: 'N', body: '{"id":12345678901234567890,"got":"{{request.body | hash}}"}' }] });
   assert.ok(numbers);
   await ok([

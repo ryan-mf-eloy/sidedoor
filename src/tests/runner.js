@@ -72,7 +72,8 @@ function saveValues(step, outcome, run, strict) {
   for (const [name, value] of Object.entries(outcome.saved || {})) saved[name] = value;
   for (const raw of step.save || []) {
     const item = located(raw, run);
-    let value = read(item, { ...outcome.subject, find: (name) => run.variables.find(name) });
+    let [value, doubtful] = run.variables.trace(() => read(item, { ...outcome.subject, find: (name) => run.variables.find(name) }));
+    doubtful ||= !!outcome.own;
     if (item.match && value !== undefined) {
       const problem = regexProblem(item.match);
       if (problem) throw new StepError(`The pattern to save "${item.name}" is not valid: ${problem}`);
@@ -82,7 +83,7 @@ function saveValues(step, outcome, run, strict) {
     if (isCredentialName(item.path || '')) run.secrets.add(value);
     // Too long for a number, so it is kept as text, but sent as it came.
     if (typeof value === 'string' && /^-?\d{16,}$/.test(value) && new RegExp(`(?<!["\\d.])${value}(?!["\\d.])`).test(outcome.subject && outcome.subject.text || '')) run.variables.numbers.add(value);
-    run.variables.set(item.name, value);
+    run.variables.set(item.name, value, { doubtful });
     saved[item.name] = value;
   }
   return Object.fromEntries(Object.entries(saved).map(([name, value]) => [name, shownValue(value, name)]));
@@ -101,9 +102,10 @@ async function nested(step, run, at) {
     const { name, definition, bound } = run.resolveTest(run.variables.text(step.test));
     if (run.stack.includes(name)) throw new StepError(`"${name}" uses itself`);
     if (run.stack.length >= DEPTH) throw new StepError('Tests are nested too deeply');
-    // Its own variables are defaults here too: what is already known wins.
-    const given = new Variables(run.variables).write(Object.fromEntries(Object.entries(definition.variables).filter(([key]) => !run.variables.knows(key))));
-    for (const [key, value] of Object.entries(step.values || {})) given.put(key, run.variables.value(value));
+    // Its own variables are defaults here too: what is already known wins, unless it is
+    // what this very test left behind when it was used before.
+    const given = new Variables(run.variables).write(Object.fromEntries(Object.entries(definition.variables).filter(([key]) => !run.variables.knows(key) || run.variables.leftBy(key) === name)));
+    for (const [key, input] of Object.entries(step.values || {})) { const [value, doubtful] = run.variables.trace(() => run.variables.value(input)); given.put(key, value); if (doubtful) given.meta[key] = { doubtful }; }
     if (bound && bound.secrets) withhold(given, run.stored, bound.secrets);
     const kept = new Variables(given, { keeps: true });
     given.home = kept;
@@ -111,10 +113,11 @@ async function nested(step, run, at) {
     const children = await runSteps(definition.steps, inner, `${at}.steps`);
     if (definition.cleanup.length) run.later.unshift({ steps: definition.cleanup, run: inner });
     // What it saved is meant for the test that uses it.
-    for (const [key, value] of Object.entries(kept.values)) run.variables.set(key, value);
+    for (const [key, value] of Object.entries(kept.values)) run.variables.set(key, value, { doubtful: !!bound || !!(kept.meta[key] && kept.meta[key].doubtful), by: name });
     return { children };
   }
-  const repeats = step.each ? listOf(run.variables.value(step.each), step.each) : null;
+  const [list, doubtful] = step.each ? run.variables.trace(() => run.variables.value(step.each)) : [];
+  const repeats = step.each ? listOf(list, step.each) : null;
   const count = repeats ? repeats.length : step.times || 1;
   if (count === 1 && !repeats) {
     if (!step.parallel) return { children: await runSteps(step.steps, run, `${at}.steps`) };
@@ -131,6 +134,7 @@ async function nested(step, run, at) {
       // Rounds that run together must not find each other's values and sessions.
       const scope = new Variables(run.variables, { keeps: !!step.parallel });
       for (const [name, value] of Object.entries({ index: i, number: i + 1, ...(repeats ? { [step.as || 'item']: repeats[i] } : {}) })) scope.put(name, value);
+      if (doubtful) scope.meta[step.as || 'item'] = { doubtful };
       if (step.parallel) rounds[i] = scope;
       const results = await runSteps(step.steps, { ...run, variables: scope, ...(step.parallel ? { jar: run.jar.copy() } : {}) }, `${at}.steps`);
       const bad = results.some((item) => item.status === 'failed');
@@ -142,7 +146,7 @@ async function nested(step, run, at) {
   await Promise.all(Array.from({ length: step.parallel ? Math.min(50, count) : 1 }, worker));
   // Afterwards the values of the last round stay, as in a loop.
   const own = new Set(['index', 'number', step.as || 'item']);
-  for (const scope of rounds) if (scope) for (const [name, value] of Object.entries(scope.values)) if (!own.has(name)) run.variables.set(name, value);
+  for (const scope of rounds) if (scope) for (const [name, value] of Object.entries(scope.values)) if (!own.has(name)) run.variables.set(name, value, scope.meta[name]);
   children.sort((a, b) => a.at - b.at);
   return { children, summary: { rounds: count, failed, ...(left ? { notShown: left } : {}) } };
 }
@@ -163,7 +167,7 @@ async function once(step, run, at) {
     // Whatever was still waiting when the time ran out reports the time, not itself.
     if (run.signal.aborted) throw run.signal.reason;
   } catch (error) { return { status: 'failed', ...(outcome && outcome.children ? { children: outcome.children } : {}), message: explain(error, run) }; }
-  const { subject, each: _each, checks: ownChecks, message, saved: _saved, children, ...shown } = outcome;
+  const { subject, each: _each, checks: ownChecks, message, saved: _saved, own: _own, children, ...shown } = outcome;
   const result = { ...shown, ...(children ? { children } : {}) };
   let failure = message;
   if (children) { const bad = firstFailure(children); if (bad) failure = `${bad.name}: ${bad.message || 'failed'}`; }
@@ -237,7 +241,8 @@ export async function runSteps(steps, run, at) {
 // environment: [{ name, value, secret }]; variables were given for this run and win.
 // bound: { mayReach(url), secrets: { allowed: [names], why(name) } | null } for a test that
 // may not do everything: mayReach throws.
-export async function runTest(ctx, definition, { workspaceId, environment = [], variables = {}, row = {}, resolveTest = () => { throw new StepError('There is no such test'); }, signal, onStep = () => {}, bound = null }) {
+// vouch(url), if given, throws for an address made of values an agent can change.
+export async function runTest(ctx, definition, { workspaceId, environment = [], variables = {}, row = {}, resolveTest = () => { throw new StepError('There is no such test'); }, signal, onStep = () => {}, bound = null, vouch = null }) {
   const started = Date.now();
   const secrets = new Secrets();
   const base = new Variables(null, { secrets });
@@ -257,7 +262,7 @@ export async function runTest(ctx, definition, { workspaceId, environment = [], 
   const timeout = new AbortController();
   const timer = setTimeout(() => timeout.abort(new Stopped(`The test took longer than ${definition.timeoutMs} ms`)), definition.timeoutMs);
   const run = {
-    ctx, workspaceId, resolveTest, secrets, variables: kept, jar: new CookieJar(), mayReach: bound ? bound.mayReach : () => {}, narrow: !!bound, stored: environment.filter((item) => item.secret), report: onStep, stack: [definition.name], counter: { steps: 0, bytes: 0 }, later: [], touched: new Set(), seen: new Map(),
+    ctx, workspaceId, resolveTest, secrets, variables: kept, jar: new CookieJar(), mayReach: bound ? bound.mayReach : () => {}, narrow: !!bound, vouch, stored: environment.filter((item) => item.secret), report: onStep, stack: [definition.name], counter: { steps: 0, bytes: 0 }, later: [], touched: new Set(), seen: new Map(),
     signal: AbortSignal.any([timeout.signal, ...(signal ? [signal] : [])]),
     // Only what happens from here on counts.
     since: new Map(ctx.store.db.prepare('SELECT id, next_seq FROM endpoints WHERE workspace_id=?').all(workspaceId).map((ep) => [ep.id, ep.next_seq - 1])),

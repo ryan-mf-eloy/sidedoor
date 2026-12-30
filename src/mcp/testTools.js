@@ -40,7 +40,9 @@ function environmentOf(api, workspaceId, name) {
 
 const allowed = (places) => (places.includes(UNKNOWN) ? ['*'] : places);
 // What later runs of something an agent saves may do: what the person is asked now.
-const limitsOf = ({ places, secrets }) => ({ places: allowed(places), secrets });
+// credentials: some that the person wrote are inside, which stays a question.
+const limitsOf = ({ places, secrets, written }) => ({ places: allowed(places), secrets, ...(written ? { credentials: true } : {}) });
+const theirs = (test) => !test.limits || !!test.limits.credentials;
 
 function chosen(api, args) {
   const workspaceId = api.workspace(args.workspaceId);
@@ -63,7 +65,7 @@ function runOutlook(api, args) {
   const { workspaceId, definitions } = chosen(api, args);
   const env = environmentOf(api, workspaceId, args.environment);
   // Credentials inside a test of the person go where its variables say.
-  const written = (Object.keys(args.variables || {}).length > 0 || !!(env && env.limits)) && definitions.some((test) => test.id && !test.limits && literalSecret(test));
+  const written = (Object.keys(args.variables || {}).length > 0 || !!(env && env.limits)) && definitions.some((test) => test.id && theirs(test) && literalSecret(test));
   return { workspaceId, definitions, env, ...outlook(api, workspaceId, definitions, env, args.variables), written };
 }
 
@@ -235,7 +237,7 @@ function savedOutlook({ workspaceId, testId, test, checkOnly, fromRequestIds }, 
   const found = outlook(api, workspace, [definition], environmentOf(api, workspace));
   needAddress(found);
   // A credential the person wrote into it would go wherever the new version says.
-  return { ...found, definition, everyMinutes: old && old.everyMinutes, written: !!old && !old.limits && literalSecret(old) && literalSecret(definition) };
+  return { ...found, definition, everyMinutes: old && old.everyMinutes, written: !!old && theirs(old) && literalSecret(old) && literalSecret(definition) };
 }
 const definitionOf = (test) => Object.fromEntries(Object.entries(test).filter(([key]) => !['id', 'workspaceId', 'version', 'position', 'createdAt', 'updatedAt', 'nextRunAt', 'limits'].includes(key)));
 // Where it leads could not be told to the person, and would be decided later.
@@ -266,7 +268,7 @@ function environmentChange({ workspaceId, environmentId, name, variables = [], a
   const next = [...(old ? old.variables.filter((item) => !variables.some((other) => other.name === item.name)) : []), ...variables.map((item) => ({ ...item, ...((before(item) || {}).secret ? { secret: true } : {}) }))];
   const changed = variables.filter((item) => { const was = before(item); return !was || !!was.secret !== !!item.secret || JSON.stringify(was.value) !== JSON.stringify(item.value); });
   const secret = changed.filter((item) => item.secret || (before(item) || {}).secret);
-  const theirs = !!old && !old.limits;
+  const personal = !!old && !old.limits;
   const places = placesIn(next, api);
   const known = old ? (old.limits ? old.limits.places : placesIn(old.variables, api)) : [];
   const fresh = known.includes('*') ? [] : places.filter((place) => !(place === UNKNOWN ? known.includes('*') : known.includes(place)));
@@ -274,12 +276,10 @@ function environmentChange({ workspaceId, environmentId, name, variables = [], a
   // Which environment tests run in is theirs to say, once one of theirs is in use.
   const current = store.activeEnvironment(workspace);
   const switches = active !== false && !(current && old && current.id === old.id) && (active === true || (!old && !current));
-  const names = new Set(next.map((item) => item.name));
-  const replaced = switches && !current ? store.list(workspace).filter((test) => !test.limits && Object.keys(test.variables).some((key) => names.has(key))) : [];
-  const takesOver = switches && ((!!current && (!current.limits || theirs)) || replaced.length > 0);
+  const takesOver = switches && (personal || (current ? !current.limits : store.list(workspace).some((test) => !test.limits)));
   const activates = switches && (active === true || !takesOver);
 
-  const asks = theirs && changed.length > 0;
+  const asks = personal && changed.length > 0;
   const scopes = [...(fresh.length || asks || (takesOver && active) ? ['external'] : []), ...(secret.length ? ['secrets:write'] : [])];
   const label = `“${name || (old ? old.name : 'Local')}”`;
   const does = [fresh.length && `points tests to ${fresh.join(', ')}`, asks && `changes ${changed.map((item) => (item.secret || (before(item) || {}).secret ? item.name : `${item.name} to ${JSON.stringify(item.value)}`)).join(', ')} in your environment ${label}`, takesOver && active && `lets tests run in ${label}${current ? ` instead of “${current.name}”` : ''}`].filter(Boolean).join(' and ');
@@ -290,5 +290,5 @@ function environmentChange({ workspaceId, environmentId, name, variables = [], a
     destination: fresh.join(', ') || null, always: crosses(fresh), state: [next.map((item) => [item.name, item.secret ? 'secret' : item.value]), current && current.id],
   } : null;
   // Agreed to value by value, it is as if the person had written it.
-  return { old, workspaceId: workspace, next, activates, scopes, guard, limits: theirs ? null : { places: allowed(places), secrets: [] } };
+  return { old, workspaceId: workspace, next, activates, scopes, guard, limits: personal ? null : { places: allowed(places), secrets: [] } };
 }

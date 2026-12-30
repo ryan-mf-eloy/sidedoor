@@ -109,7 +109,7 @@ export class Tests {
         do {
           tries++;
           result = await runTest(this.ctx, item.definition, {
-            workspaceId: run.workspaceId, environment, variables, row: item.values, signal, onStep: progress.step, bound: this.bound(job, item.definition),
+            workspaceId: run.workspaceId, environment, variables, row: item.values, signal, onStep: progress.step, bound: this.bound(job, item.definition), vouch: this.vouch(job, item.definition),
             resolveTest: (name) => { const found = this.store.get(name) || this.store.byName(run.workspaceId, name); if (!found) throw new StepError(`There is no test called "${name}"`); return { name: found.name, definition: found, bound: this.bound(job, found, true) }; },
           });
         } while (result.status === 'failed' && tries <= (item.definition.retries || 0) && !signal.aborted);
@@ -143,7 +143,7 @@ export class Tests {
     const around = run.trigger !== 'agent' && !reused && env && env.limits;
     if (!asked && !written && !around) return null;
     // Whoever starts a run by hand chooses its environment, and with it these addresses.
-    const chosen = written && run.trigger !== 'schedule' ? placesIn([...(env && !env.limits ? env.variables : []), ...Object.entries(variables).map(([name, value]) => ({ name, value }))], api) : [];
+    const chosen = run.trigger !== 'schedule' ? placesIn([...(env && !env.limits ? env.variables : []), ...Object.entries(variables).map(([name, value]) => ({ name, value }))], api) : [];
     let named = null;
     // A test the person wrote may go where it says itself, whatever it runs in.
     const itself = (place) => { if (written) return within(written.places, place); named ||= outlook(api, workspaceId, [test], null).places; return named.includes(place); };
@@ -151,13 +151,29 @@ export class Tests {
       for (const place of reaches(url, api)) {
         if (asked && !within(destinations, place)) throw new StepError(`This run may not send to ${place}`);
         if (written && !within(written.places, place) && !chosen.includes(place)) throw new StepError(`This may not send to ${place}: an agent wrote the test “${test.name}”. Open it under Tests and choose “Allow everything” if that is right`);
-        if (around && !within(around.places, place) && !itself(place)) throw new StepError(`This may not send to ${place}: an agent wrote the environment “${env.name}”. Open it under Tests and choose “Allow everything” if that is right`);
+        if (around && !within(around.places, place) && !chosen.includes(place) && !itself(place)) throw new StepError(`This may not send to ${place}: an agent wrote the environment “${env.name}”. Open it under Tests and choose “Allow everything” if that is right`);
       }
     };
     const own = env && env.limits ? env.variables.map((item) => item.name) : []; // an agent brought these itself
     const held = asked && secrets ? { allowed: secrets, why: (name) => `This run may not use the secret "${name}"` }
       : written ? { allowed: [...written.secrets, ...own], why: (name) => `This may not use the secret "${name}": an agent wrote the test “${test.name}”. Open it under Tests and choose “Allow everything” if that is right` } : null;
     return { mayReach, secrets: held };
+  }
+
+  // A test of the person has no limits, but the mocks and helpers it uses may have been
+  // changed by an agent. An address made of what they gave may lead outside only where
+  // the test or its environment says so as well.
+  vouch({ run, env, variables, destinations }, test) {
+    if (!this.ctx.agents || !this.ctx.agents.any() || (destinations && run.trigger === 'agent') || test.limits) return null;
+    const { workspaceId } = run;
+    const api = { ctx: this.ctx, inside: (id) => id === workspaceId };
+    let named = null;
+    return (url) => {
+      for (const place of reaches(url, api)) {
+        named ||= outlook(api, workspaceId, [test], env, variables).places;
+        if (!named.includes(place)) throw new StepError(`Not sent to ${place}: this address came from a mock or a test that an agent can change. Write it into the test or its environment if it is right`);
+      }
+    };
   }
 
   // Steps can be many and fast, so watchers get them in small batches.

@@ -1,6 +1,7 @@
 // The request a test sends: address, authentication, cookies, body, redirects.
 import { sendRequest } from '../lib/proxy.js';
 import { tryParse } from '../lib/json.js';
+import { isLoopbackHost } from '../lib/target.js';
 import { StepError } from './errors.js';
 import { SENSITIVE_NAME } from './names.js';
 import { MASK, shownBody, shownHeaders } from './variables.js';
@@ -53,7 +54,8 @@ function addressOf(text, variables) {
 export async function prepare(step, run) {
   const { variables, secrets } = run;
   const headers = variables.map(step.headers);
-  const url = addressOf(step.url, variables);
+  const [url, doubtful] = variables.trace(() => addressOf(step.url, variables));
+  if (doubtful && run.vouch) run.vouch(url.toString());
   for (const [name, value] of Object.entries(variables.map(step.query))) url.searchParams.append(name, value);
   if (step.auth) {
     const { type } = step.auth;
@@ -72,6 +74,9 @@ export async function prepare(step, run) {
   if (body && body.length && (step.method === 'GET' || step.method === 'HEAD')) throw new StepError(`A ${step.method} request cannot carry a body. Use another method, or take the body out`);
   return { url: url.toString(), method: step.method, headers, body };
 }
+
+// Is this an endpoint of Sidegate itself?
+export const isOwn = (address, run) => { try { const url = new URL(address); return isLoopbackHost(url.hostname) && Number(url.port) === Number(run.ctx.ingestPort); } catch { return false; } };
 
 export async function send(prepared, step, run) {
   let { url, method, headers, body } = prepared;
@@ -96,6 +101,8 @@ export async function send(prepared, step, run) {
     if (redirects.length >= MAX_REDIRECTS) return { ok: false, error: `More than ${MAX_REDIRECTS} redirects`, url, timeMs };
     redirects.push(`${sent.status} ${url}`);
     const to = new URL(next, url);
+    // An agent may have made the mock say this. A real service is another matter.
+    if (run.vouch && isOwn(url, run) && !isLoopbackHost(to.hostname)) { run.mayReach(to.toString()); return { ok: false, error: `The mock redirects to ${to.origin}, outside this computer, which is not followed`, url, timeMs }; }
     // Credentials are for the one they were given to.
     if (to.origin !== new URL(url).origin) headers = Object.fromEntries(Object.entries(headers).filter(([name, value]) => !SENSITIVE_NAME.test(name) && !/[-_]key$/i.test(name) && !run.secrets.holds(value)));
     if (sent.status === 303 || (sent.status < 303 && method === 'POST')) {

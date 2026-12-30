@@ -3,6 +3,7 @@
 import { createHmac, randomBytes } from 'node:crypto';
 import { storedSecrets } from '../lib/secrets.js';
 import { redactText } from '../lib/eventConfig.js';
+import { formsOf, hiddenValues } from '../tests/hidden.js';
 
 const SALT = randomBytes(16);
 // Equal values get equal marks, so an agent can compare without knowing them.
@@ -21,7 +22,8 @@ export class SecretVault {
   // Returns a function that cleans one result. `requests` are captured requests
   // whose sensitive header values must not surface elsewhere in it either.
   cleaner(requests = []) {
-    const secrets = storedSecrets(this.db, MIN_LENGTH);
+    const secrets = new Set([...storedSecrets(this.db, MIN_LENGTH)].flatMap(formsOf));
+    for (const value of hiddenValues(this.db)) secrets.add(value);
     for (const request of requests) {
       for (const [name, value] of [...Object.entries(request.headers || {}), ...Object.entries(request.query || {})]) {
         if (!SENSITIVE.test(name)) continue;

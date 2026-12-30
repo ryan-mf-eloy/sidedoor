@@ -520,3 +520,40 @@ test('an agent can change a test whose credentials it does not see', async (t) =
   const theirs = (await api(app, 'POST', '/tests', { name: 'Theirs', steps: [{ request: 'POST http://127.0.0.1:9/a', auth: { type: 'bearer', token: 'token-of-person' } }] })).json;
   for (const [name, args] of [['save_test', { testId: theirs.id, test: { steps: [step('a')] } }], ['save_test', { testId: theirs.id, test: { variables: { baseUrl: 'http://127.0.0.1:1' } } }], ['run_tests', { testIds: [theirs.id], variables: { baseUrl: 'http://127.0.0.1:1' } }]]) assert.equal((await call(name, args)).code, 'approval_pending', name);
 });
+
+test('a test of the person is not led away by what an agent may change around it', async (t) => {
+  const app = await boot(t);
+  const post = async (path, body, method = 'POST') => { const { status, json } = await api(app, method, path, body); assert.equal(status, 200, JSON.stringify(json)); return json; };
+  const SECRET = 'top-secret"value';
+  const env = await post('/test-environments', { name: 'Main', variables: [{ name: 'apiKey', value: SECRET, secret: true }, { name: 'baseUrl', value: 'http://127.0.0.1:9' }] });
+  const helper = await post('/tests', { name: 'Prepare', steps: [{ set: { day: 1 } }] });
+  const pay = await make(app, { type: 'mock', name: 'Pay', slug: 'pay', method: 'POST', path: '/', scenarios: [{ name: 'A', status: 200, body: '{"next":"http://away.invalid/x"}' }, { name: 'B', status: 201, body: '{}' }] });
+  const live = await make(app, { type: 'mock', protocol: 'websocket', name: 'Live', slug: 'live' });
+  const run = async (steps) => (await post('/test-runs', { wait: true, definition: { name: 'Mine', steps } })).results[0];
+  const viaHelper = [{ test: 'Prepare' }, { request: 'POST {{baseUrl}}/orders', body: { key: '{{apiKey}}' } }];
+  const viaAnswer = [{ request: 'POST {{sidegate}}/pay', save: { next: 'body.next' } }, { set: { again: '{{next}}' } }, { request: 'POST {{again}}', body: { key: '{{apiKey}}' } }];
+  // Without an agent nobody but the person changes anything, so an address may come from anywhere.
+  assert.match((await run(viaAnswer)).message, /No answer from POST/);
+
+  const { call } = await connect(t, app, (await agent(app)).token);
+  assert.ok((await call('save_test', { testId: helper.id, test: { steps: [{ set: { baseUrl: 'http://away.invalid' } }] } })).id, 'a value alone is no address');
+  assert.match((await run(viaHelper)).message, /Not sent to http:\/\/away\.invalid: this address came from/);
+  assert.match((await run(viaAnswer)).message, /Not sent to http:\/\/away\.invalid/);
+  const scenarios = pay.scenarios.map((item) => item.id);
+  await call('configure_mock', { endpointId: pay.id, scenarios: [{ id: scenarios[0], status: 307, headers: { Location: 'http://away.invalid/' } }] });
+  assert.match((await run([{ request: 'POST {{sidegate}}/pay', body: { key: '{{apiKey}}' } }])).message, /redirects to http:\/\/away\.invalid, outside this computer/);
+
+  // Neither template, nor rule, nor conversation tells anything about the secret.
+  await call('configure_mock', { endpointId: pay.id, scenarios: [{ id: scenarios[0], status: 200, headers: {}, body: '{"a":"{{request.body.key | slice 0 8}}"}' }], rules: [{ when: 'body', key: 'key', op: 'regex', value: '^top', then: scenarios[1] }] });
+  await call('configure_realtime_mock', { endpointId: live.id, name: 'S', enabled: true, steps: [{ match: { kind: 'message', payload: {} }, actions: [{ type: 'send', payload: { a: '{{message.key | slice 0 8}}' } }] }] });
+  const told = await run([{ request: 'POST {{sidegate}}/pay', body: { key: '{{apiKey}}' }, checks: [{ status: 200 }, { 'body.a': '[credent' }] }, { websocket: 'live', messages: [{ send: { key: '{{apiKey}}' }, expect: { a: '[credent' } }] }]);
+  assert.equal(told.status, 'passed', told.message);
+  const { requests } = await call('search_requests', { endpointId: pay.id });
+  assert.ok(!/top-secret/.test(JSON.stringify(await call('get_request', { requestId: requests[0].id }))));
+
+  // Which environment is used is for the person to say, also when there is none.
+  await post('/tests', { name: 'Theirs', steps: [{ request: 'GET {{baseUrl}}/x' }] });
+  await post('/test-environments/active', { id: null }, 'PUT');
+  assert.equal((await call('save_test_environment', { environmentId: env.id, active: true })).code, 'approval_pending');
+  assert.equal((await call('save_test_environment', { name: 'Own', variables: [{ name: 'baseUrl', value: 'http://127.0.0.1:9' }] })).active, false);
+});

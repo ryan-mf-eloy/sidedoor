@@ -1,9 +1,10 @@
 // Where credentials stand in a test that is written in the short way. Used to keep
 // them out of files and away from agents, and to put them back when a test returns
 // without them.
-import { OPS } from './checks.js';
 import { isCredentialName } from './names.js';
 
+// After these a value is written out. A type or a pattern is none.
+const LITERAL = new Set(['equals', 'is', '==', '=', 'not', 'not_equal', '!=', '≠', 'in', 'matches']);
 const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 const REFERENCE = '\u0001{'; // see lib/configFile.js
 const written = (value) => value !== '' && !String(value).includes('{{') && !String(value).includes(REFERENCE) && !/^\$\{\w+\}$/.test(value);
@@ -16,6 +17,7 @@ function inText(text, hide, at) {
   out = out.replace(/([?&]([\w.%[\]-]{1,80})=)([^&#\s"'<>]+)/g, (all, before, name, value) => named(all, before, name, value));
   if (/^[\w.%[\]-]{1,80}=[^\s]*$/.test(out)) out = out.replace(/^(([\w.%[\]-]{1,80})=)([^&]+)/, (all, before, name, value) => named(all, before, name, value));
   out = out.replace(/("([\w.-]{1,80})"\s*:\s*")((?:[^"\\]|\\.)+)(")/g, (all, before, name, value, after) => named(all, before, name, value, after));
+  out = out.replace(/(\b([A-Za-z_]\w{1,60})\s*:\s*")((?:[^"\\]|\\.)+)(")/g, (all, before, name, value, after) => named(all, before, name, value, after)); // GraphQL
   return out.replace(/(<([\w:.-]{1,80})>)([^<>]+)(?=<\/)/g, (all, before, name, value) => named(all, before, name, value));
 }
 const decoded = (name) => { try { return decodeURIComponent(name); } catch { return name; } };
@@ -23,7 +25,7 @@ const decoded = (name) => { try { return decodeURIComponent(name); } catch { ret
 function walk(value, hide, at, secret, numbers) {
   if (Array.isArray(value)) return value.map((item, i) => walk(item, hide, [...at, i + 1], secret, numbers));
   // { "body.token": { equals: "…" } } is about the token as well.
-  if (isObject(value)) return Object.fromEntries(Object.entries(value).map(([name, item]) => [name, walk(item, hide, [...at, name], isCredentialName(name) || (secret && OPS.includes(name)), numbers)]));
+  if (isObject(value)) return Object.fromEntries(Object.entries(value).map(([name, item]) => [name, walk(item, hide, [...at, name], isCredentialName(name) || (secret && LITERAL.has(name)), numbers)]));
   if (secret && (typeof value === 'string' || (numbers && typeof value === 'number'))) return written(value) ? hide(at, value) : value;
   return typeof value === 'string' ? inText(value, hide, at) : value;
 }
@@ -62,10 +64,13 @@ function fits(next, old, gap) {
   if (isObject(next)) { const keys = Object.keys(next); return isObject(old) && keys.length === Object.keys(old).length && keys.every((key) => Object.hasOwn(old, key) && fits(next[key], old[key], gap)); }
   return Object.is(next, old);
 }
+const WHOSE = /user|login|mail|account|client|tenant|^name$|^id$|[_-]id$|Id$/i;
 // Only the gaps, place by place. undefined when one has no counterpart.
-function patched(next, old, gap) {
+export function patched(next, old, gap) {
   if (typeof next === 'string' && gap.test(next)) return fits(next, old, gap) ? old : undefined;
   if (Array.isArray(next)) { const out = next.map((item, i) => (hasGap(item, gap) ? patched(item, Array.isArray(old) ? old[i] : undefined, gap) : item)); return out.includes(undefined) ? undefined : out; }
+  // The password of one person is not that of another.
+  if (isObject(next) && Object.values(next).some((item) => typeof item === 'string' && gap.test(item)) && Object.keys(next).some((key) => WHOSE.test(key) && !hasGap(next[key], gap) && !Object.is(next[key], (old || {})[key]))) return undefined;
   if (isObject(next)) { const out = {}; for (const [key, item] of Object.entries(next)) { out[key] = hasGap(item, gap) ? patched(item, isObject(old) && Object.hasOwn(old, key) ? old[key] : undefined, gap) : item; if (out[key] === undefined) return undefined; } return out; }
   return next;
 }
@@ -84,7 +89,8 @@ export function fillGaps(next, old, gap) {
     if (same.length) {
       if (one(same)) return one(same);
       // Alike but for the credential: only their order tells them apart.
-      const alike = after.filter((other) => JSON.stringify(other) === JSON.stringify(item));
+      const plain = (other) => JSON.stringify(other).replace(new RegExp(gap, 'g'), '');
+      const alike = after.filter((other) => hasGap(other, gap) && plain(other) === plain(item));
       return alike.length === same.length ? same[alike.indexOf(item)] : undefined;
     }
     // Changed otherwise. It still goes to the same place, or its credential does not.

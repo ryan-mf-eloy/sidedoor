@@ -57,7 +57,9 @@ export function compareOp(op, actual, expected) {
 }
 
 // Evaluate a single rule ({ when|field, key, op, value }) against the context.
-export function matchRule(rule, ctx) {
+const WHOLE = new Set(['equals', '==', '=', '!=', '≠', 'ne', 'not_equal', 'exists', 'not_exists']);
+export function matchRule(rule, seen) {
+  const ctx = seen.partial && !WHOLE.has(rule.op) ? { ...seen, ...seen.partial } : seen;
   const field = rule.when || rule.field;
   const actual = extractField(field, rule.key, ctx);
   return compareOp(rule.op, actual, rule.value);

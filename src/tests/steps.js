@@ -12,7 +12,7 @@ import { coverFor } from '../ingest/shown.js';
 import { history, matchesRequest, mismatch } from '../lib/verify.js';
 import { difference } from './checks.js';
 import { StepError } from './errors.js';
-import { asNumbers, parseJson, prepare, send, shownRequest, shownResponse, subjectOf } from './http.js';
+import { asNumbers, isOwn, parseJson, prepare, send, shownRequest, shownResponse, subjectOf } from './http.js';
 import { looksJson, shownBody, shownHeaders } from './variables.js';
 
 export const pause = (ms, signal) => new Promise((resolve, reject) => {
@@ -56,7 +56,7 @@ async function request(step, run, each) {
     const answer = await send(prepared, step, run);
     const shown = shownRequest(prepared, clean);
     if (!answer.ok) return { request: shown, message: `No answer from ${prepared.method} ${prepared.url}: ${answer.error}` };
-    return { request: shown, response: shownResponse(answer, clean), subject: subjectOf(answer, { result: { redirects: answer.redirects.length, url: answer.url } }) };
+    return { request: shown, response: shownResponse(answer, clean), own: isOwn(answer.url, run), subject: subjectOf(answer, { result: { redirects: answer.redirects.length, url: answer.url } }) };
   }
   // Many at once: every answer is checked when it comes, and the first one that
   // fails is shown. The others are counted and let go.
@@ -86,13 +86,15 @@ async function request(step, run, each) {
   const result = { sent: taken.length + failed, answered: taken.length, failed, statuses, averageMs: sorted.length ? Math.round(sorted.reduce((a, b) => a + b, 0) / sorted.length) : null, p50: percentile(sorted, 0.5) ?? null, p95: percentile(sorted, 0.95) ?? null, maxMs: sorted.at(-1) ?? null };
   if (lost) return { request: lost.request, summary: result, message: `${failed} of ${times} requests had no answer: ${lost.error}` };
   const { bad: _bad, ...message } = shown;
-  return { ...message, summary: result, subject: { ...last, result }, each: each.results() };
+  return { ...message, summary: result, own: run.vouch && isOwn(run.variables.text(step.url).replace(/^\//, `${run.variables.find('baseUrl') || ''}/`), run), subject: { ...last, result }, each: each.results() };
 }
 
 // ---- event ----
 async function event(step, run) {
-  let to = run.variables.line(step.to).trim();
-  if (/^\/./.test(to) && run.variables.find('baseUrl')) to = String(run.variables.find('baseUrl')).replace(/\/$/, '') + to;
+  const [to, doubtful] = run.variables.trace(() => {
+    const text = run.variables.line(step.to).trim();
+    return /^\/./.test(text) && run.variables.find('baseUrl') ? String(run.variables.find('baseUrl')).replace(/\/$/, '') + text : text;
+  });
   const address = /^https?:\/\//i.test(to);
   const ep = address ? null : endpointOf(run, to);
   const secret = step.secret ? run.variables.text(step.secret) : undefined;
@@ -101,7 +103,10 @@ async function event(step, run) {
     ...(step.provider ? { provider: step.provider, type: step.event } : {}), ...(ep ? { endpointId: ep.id, path: step.path ? run.variables.text(step.path) : '' } : { target: to }),
     ...(step.body ? { body: step.body } : {}), headers: run.variables.map(step.headers), ...(secret ? { secret } : {}), sign: step.sign !== false, signedAgoMs: step.signedAgoMs || 0, find: (name) => run.variables.find(name),
   };
-  run.mayReach(ep ? `http://127.0.0.1:${run.ctx.ingestPort}/${ep.slug}` : to);
+  const goes = ep ? `http://127.0.0.1:${run.ctx.ingestPort}/${ep.slug}` : to;
+  run.mayReach(goes);
+  if (doubtful && run.vouch) run.vouch(goes);
+  const own = isOwn(goes, run);
   const many = (step.copies || 1) > 1 || step.duplicates || step.shuffle || step.retries || step.badSignatures;
   if (many) {
     const { attempts, sent: bodies, ...rest } = await orStop(simulateDeliveries(run.ctx, { ...options, copies: step.copies || 1, duplicates: step.duplicates || 0, shuffle: !!step.shuffle, concurrency: step.concurrency || 1, retries: step.retries || 0, badSignatures: step.badSignatures || 0, keep: true, signal: run.signal }), run.signal);
@@ -110,7 +115,7 @@ async function event(step, run) {
     const result = { ...rest, sent: events[0], ...(events.length > 1 ? { all: events } : {}) };
     const refused = attempts.find((item) => !item.badSignature && !(item.status >= 200 && item.status < 300));
     return {
-      request: { method: 'POST', url: ep ? `/${ep.slug}` : run.secrets.clean(to), headers: shownHeaders(options.headers), ...shownBody(bodies[0], run.secrets.clean) }, summary: rest, attempts: attempts.slice(0, 100), subject: { status: refused ? refused.status : 200, result },
+      request: { method: 'POST', url: ep ? `/${ep.slug}` : run.secrets.clean(to), headers: shownHeaders(options.headers), ...shownBody(bodies[0], run.secrets.clean) }, summary: rest, attempts: attempts.slice(0, 100), own, subject: { status: refused ? refused.status : 200, result },
       ...(result.delivered < result.events ? { message: `${result.events - result.delivered} of ${result.events} events were not accepted${refused ? `: ${refused.error || `status ${refused.status}`}` : ''}` } : result.badSignaturesAccepted ? { message: `${result.badSignaturesAccepted} events with a bad signature were accepted` } : {}),
     };
   }
@@ -120,7 +125,7 @@ async function event(step, run) {
   if (!sent.ok) return { request: shown, message: `The event could not be delivered to ${sent.target}: ${sent.error}` };
   const parsed = parseJson(sent.body);
   return {
-    request: shown, response: { status: sent.status, headers: shownHeaders(sent.headers), ...shownBody(sent.body, run.secrets.clean), timeMs: sent.durationMs }, requestIds: sent.requestId ? [sent.requestId] : [],
+    request: shown, response: { status: sent.status, headers: shownHeaders(sent.headers), ...shownBody(sent.body, run.secrets.clean), timeMs: sent.durationMs }, requestIds: sent.requestId ? [sent.requestId] : [], own,
     subject: { status: sent.status, headers: sent.headers, text: sent.body || '', body: parsed !== undefined ? parsed : sent.body, ...asNumbers(sent.body), time: sent.durationMs, result: { sent: tryParse(sent.sentBody).value ?? sent.sentBody, signed: sent.signed, outcome: sent.outcome, signature: sent.signature } },
   };
 }
@@ -177,7 +182,7 @@ async function expect(step, run) {
   const near = passed ? [] : rows.filter((row) => !fits(row)).map((row) => ({ request: `${row.method} ${row.path}`, differences: [...mismatch(row, criteria), ...(path && row.path !== path && row.path !== `/${ep.slug}${path}` ? [`path: expected ${path}, got ${row.path}`] : [])] })).sort((a, b) => a.differences.length - b.differences.length).slice(0, 3);
   const body = last ? parseJson(last.body) : undefined;
   return {
-    label: `${ep.name} received ${wanted}`, summary: { received: found.length, wanted, others: rows.length - found.length }, near, requestIds: found.slice(-20).map((row) => row.id), endpointId: ep.id,
+    label: `${ep.name} received ${wanted}`, summary: { received: found.length, wanted, others: rows.length - found.length }, near, requestIds: found.slice(-20).map((row) => row.id), endpointId: ep.id, own: true,
     ...(last ? { request: { method: last.method, url: last.path, headers: shownHeaders(last.headers), ...shownBody(last.body, run.secrets.clean) } } : {}),
     subject: { count: found.length, ...(last ? { method: last.method, path: last.path, query: last.query, headers: last.headers, text: last.body || '', body: body !== undefined ? body : last.body, ...asNumbers(last.body), status: last.status } : {}) },
     checks: [{ label: `Received ${wanted}`, passed, actual: found.length, expected: wanted, ...(passed ? {} : { message: `${ep.name} received ${found.length === 0 ? 'none' : found.length}${rows.length > found.length ? ` that match, and ${plural(rows.length - found.length)} that do not` : ''}${found.length < atLeast ? ` in ${withinMs} ms` : ''}` }) }],
@@ -212,12 +217,16 @@ function mock(step, run) {
 // ---- websocket ----
 async function websocket(step, run) {
   // The same address as for requests, with the protocol that is needed here.
-  let url = run.variables.line(step.url).trim().replace(/^http/i, 'ws');
-  if (url.startsWith('/') && run.variables.find('baseUrl')) url = String(run.variables.find('baseUrl')).replace(/\/$/, '').replace(/^http/i, 'ws') + url;
+  let [url, doubtful] = run.variables.trace(() => {
+    const text = run.variables.line(step.url).trim().replace(/^http/i, 'ws');
+    return text.startsWith('/') && run.variables.find('baseUrl') ? String(run.variables.find('baseUrl')).replace(/\/$/, '').replace(/^http/i, 'ws') + text : text;
+  });
   if (!/^wss?:\/\//i.test(url)) url = `ws://127.0.0.1:${run.ctx.ingestPort}/${endpointOf(run, url).slug}`;
   const problem = targetProblem(url.replace(/^ws/i, 'http'), { adminPort: run.ctx.adminPort });
   if (problem) throw new StepError(problem.replace('http and https', 'ws and wss'));
   run.mayReach(url.replace(/^ws/i, 'http'));
+  if (doubtful && run.vouch) run.vouch(url.replace(/^ws/i, 'http'));
+  const own = isOwn(url.replace(/^ws/i, 'http'), run);
   const headers = run.variables.map(step.headers);
   const socket = new WebSocket(url, { headers, handshakeTimeout: 10_000, maxPayload: 5 * 1024 * 1024 });
   const received = [];
@@ -231,7 +240,7 @@ async function websocket(step, run) {
   const done = (extra = {}) => {
     const last = received.at(-1);
     const all = received.map((text) => parseJson(text) ?? text);
-    return { request: { method: 'WS', url, headers: shownHeaders(headers) }, messages: log, subject: { count: received.length, text: last || '', body: all.at(-1), result: all }, ...extra };
+    return { request: { method: 'WS', url, headers: shownHeaders(headers) }, messages: log, own, subject: { count: received.length, text: last || '', body: all.at(-1), result: all }, ...extra };
   };
   try {
     const open = await orStop(new Promise((resolve) => { socket.once('open', () => resolve(null)); socket.on('error', (error) => { closed ??= error.message; resolve(error.message); say(); }); }), run.signal);
@@ -268,7 +277,7 @@ async function websocket(step, run) {
 async function wait(step, run) { await pause(step.ms, run.signal); return {}; }
 function set(step, run) {
   const saved = {};
-  for (const [name, value] of Object.entries(step.values || {})) { saved[name] = run.variables.value(value); run.variables.set(name, saved[name]); }
+  for (const [name, input] of Object.entries(step.values || {})) { const [value, doubtful] = run.variables.trace(() => run.variables.value(input)); saved[name] = value; run.variables.set(name, value, { doubtful }); }
   return { saved, subject: {} };
 }
 const check = () => ({ subject: {} });

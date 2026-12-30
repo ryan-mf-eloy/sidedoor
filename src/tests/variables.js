@@ -15,6 +15,7 @@ const parsed = (text) => { try { return JSON.parse(text); } catch { return text;
 
 // A written value that uses others. Worked out when it is first needed, so the order
 // in which variables are written does not matter, and again when what it uses changed.
+const MAX_LENGTH = 5_000_000;
 class Written { constructor(input) { this.input = input; } }
 const isTemplate = (input) => (typeof input === 'string' ? input.includes('{{') : !!input && typeof input === 'object' && JSON.stringify(input).includes('{{'));
 // A secret that may not be used here, and why.
@@ -23,7 +24,7 @@ const alike = (a, b) => Object.is(a, b) || (!!a && !!b && typeof a === 'object' 
 
 export class Variables {
   constructor(parent = null, { secrets = parent ? parent.secrets : null, given = parent ? parent.given : null, denied = parent ? parent.denied : null, keeps = false } = {}) {
-    Object.assign(this, { values: Object.create(null), marked: new Set(), parent, secrets, given, denied, keeps, numbers: parent ? parent.numbers : new Set() });
+    Object.assign(this, { values: Object.create(null), marked: new Set(), parent, secrets, given, denied, keeps, numbers: parent ? parent.numbers : new Set(), clock: parent ? parent.clock : { n: 0, doubtful: false }, meta: Object.create(null) });
   }
   // Values as they are written by a person: they may use other variables.
   write(values, { secret = false } = {}) {
@@ -32,6 +33,8 @@ export class Variables {
   }
   // Values that came from outside. They are never read as templates.
   put(name, value) {
+    this.clock.n++;
+    delete this.meta[name];
     this.values[name] = value;
     if (this.secrets && !(value instanceof Written) && !(value instanceof Withheld)) this.secrets.notice(name, value);
   }
@@ -43,24 +46,32 @@ export class Variables {
     if (value instanceof Withheld) throw new StepError(value.why);
     if (!(value instanceof Written)) return value;
     if (value.busy) throw new StepError(`Variable "${name}" uses itself`);
+    const { clock } = this;
+    const settle = (result) => { value.at = clock.n; if (value.doubtful) clock.doubtful = true; return result; };
+    // Nothing at all has changed since it was looked at.
+    if (value.uses && value.at === clock.n) return settle(value.result);
     value.busy = true;
+    const before = clock.doubtful;
+    clock.doubtful = false;
     try {
       // Its own name means the one of the layer below: baseUrl: "{{baseUrl}}/v1".
       const outer = this.parent;
       // Everything else is looked for from the top: a row may replace what is used here.
       const from = this.home || this;
       const look = (other) => (other === name ? (outer ? outer.find(other, this === this.given) : undefined) : from.find(other));
-      if (value.uses && [...value.uses].every(([other, before]) => alike(look(other), before))) return value.result;
+      if (value.uses && [...value.uses].every(([other, was]) => alike(look(other), was))) { value.doubtful = clock.doubtful; return settle(value.result); }
+      clock.doubtful = false;
       const uses = new Map();
       const view = Object.assign(Object.create(Variables.prototype), { find: (other) => { const found = look(other); uses.set(other, found); return found; } });
       const result = view.value(value.input);
-      Object.assign(value, { uses, result });
+      if (typeof result === 'string' && result.length > MAX_LENGTH) throw new StepError(`Variable "${name}" is too long`);
+      Object.assign(value, { uses, result, doubtful: clock.doubtful });
       if (this.secrets) { if (this.marked.has(name)) this.secrets.add(result); this.secrets.notice(name, result); }
-      return result;
+      return settle(result);
     } catch (error) {
       if (error instanceof StepError) throw error;
       throw new StepError(`Variable "${name}": ${error.message}`);
-    } finally { value.busy = false; }
+    } finally { value.busy = false; clock.doubtful ||= before; }
   }
   exact(name, below = false) {
     const found = this.search(name, below);
@@ -69,7 +80,7 @@ export class Variables {
   }
   search(name, below) {
     if (!below && this.given && this !== this.given && has(this.given.values, name)) return { value: this.given.own(name) };
-    for (let layer = this; layer; layer = layer.parent) if (has(layer.values, name)) return { value: layer.own(name) };
+    for (let layer = this; layer; layer = layer.parent) if (has(layer.values, name)) { if (layer.meta[name] && layer.meta[name].doubtful) this.clock.doubtful = true; return { value: layer.own(name) }; }
     return null;
   }
   // below: without what the run was given, for a value of its own that builds on it.
@@ -82,10 +93,20 @@ export class Variables {
     return found && found.value !== undefined ? byPath(typeof found.value === 'string' && looksJson(found.value) ? parsed(found.value) : found.value, name.slice(root[0].length)) : undefined;
   }
   // Kept by the nearest layer that keeps values: the test, or a round of its own.
-  set(name, value) {
+  // doubtful: it came from where an agent can change things. by: a reused test left it.
+  set(name, value, { doubtful = false, by = null } = {}) {
     let layer = this;
     while (!layer.keeps && layer.parent && !has(layer.values, name)) layer = layer.parent;
     layer.put(name, value);
+    if (doubtful || by) layer.meta[name] = { doubtful, by };
+  }
+  leftBy(name) { for (let layer = this; layer; layer = layer.parent) if (has(layer.values, name)) return layer.meta[name] ? layer.meta[name].by : null; return null; }
+  // → [result, whether a doubtful value was part of it]
+  trace(work) {
+    const { clock } = this;
+    const before = clock.doubtful;
+    clock.doubtful = false;
+    try { return [work(), clock.doubtful]; } finally { clock.doubtful = before; }
   }
 
   get context() { return { find: (name) => this.find(name), isNumber: (text) => !!this.numbers && this.numbers.has(text) }; }
@@ -132,7 +153,7 @@ export class Secrets {
   }
   holds(text) { return this.clean(String(text)) !== String(text); }
   // Is one of them, or a part of the value made of one?
-  within(value) { if (value == null) return false; const text = typeof value === 'object' ? JSON.stringify(value) : String(value); for (const secret of this.values) if (text.includes(secret)) return true; return false; }
+  within(value) { if (value == null) return false; const text = typeof value === 'object' ? JSON.stringify(value) : String(value); for (const secret of this.values) if (secret.length < 8 ? text === secret : text.includes(secret)) return true; return false; }
   clean = (value) => {
     if (typeof value === 'string') {
       this.ordered ||= [...this.values].sort((a, b) => b.length - a.length);

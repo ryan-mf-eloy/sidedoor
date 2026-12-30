@@ -289,6 +289,13 @@ test('a file written from here and applied again changes nothing, credentials in
 test('a credential stays with its own step when the file changes around it', async (t) => {
   const app = await boot(t);
   const step = (name, more = {}) => ({ request: `GET http://${name}.test/`, auth: { type: 'bearer', token: `token-of-${name}` }, ...more });
+  // Checks about a credential are no credentials, and two alike steps keep their own.
+  await ok(app, 'POST', '/tests', { name: 'Alike', steps: [{ request: 'GET http://a.test/me', auth: { type: 'bearer', token: 'token-of-ann' }, checks: [{ 'body.token': { type: 'string' } }] }, { request: 'GET http://a.test/me', auth: { type: 'bearer', token: 'token-of-bob' }, checks: [{ 'body.token': { type: 'string' } }] }, { request: 'POST http://a.test/login', body: { user: 'ann', password: 'pw-ann' } }] });
+  const alike = await (await fetch(`${app.adminUrl}/__sd/api/config`)).text();
+  assert.deepEqual(await ok(app, 'POST', '/config/diff', { text: alike }).then((plan) => [plan.update, plan.problems]), [[], []]);
+  const other = await ok(app, 'POST', '/config/apply', { text: alike.replace('user: ann', 'user: bob') });
+  assert.match(other.problems[0].error, /^step 3 needs SIDEGATE_TEST_ALIKE_STEP_3_BODY_PASSWORD/);
+  app.ctx.tests.store.remove(app.ctx.tests.store.byName(app.store.getActiveWorkspace(), 'Alike').id);
   await ok(app, 'POST', '/tests', { name: 'T', data: [{ user: 'ann', password: 'pw-ann' }, { user: 'bob', password: 'pw-bob' }], steps: [step('a'), step('b'), { group: [step('c')] }, { request: 'GET http://user:in-address@d.test/?api_key=in-query' }] });
   const text = await (await fetch(`${app.adminUrl}/__sd/api/config`)).text();
   assert.ok(!/token-of|pw-|in-address|in-query/.test(text), text);
@@ -316,5 +323,8 @@ test('a reused test keeps its session for its clean-up, and its defaults give wa
   await ok(app, 'POST', '/tests', { name: 'Session', variables: { user: 'nobody', amount: 100 }, steps: [{ request: `GET ${base}/in?u={{user}}` }, { set: { seen: '{{user}} {{amount}}' } }], cleanup: [{ request: `GET ${base}/out` }] });
   const run = await ok(app, 'POST', '/test-runs', { wait: true, definition: { name: 'T', data: [{ amount: 500 }], steps: [{ group: [{ test: 'Session' }, { check: { 'variable.seen': '{{user}} 500' } }], each: ['ann', 'bob'], as: 'user', parallel: true }, { test: 'Session', values: { user: 'eve' } }, { check: { 'variable.seen': 'eve 500' } }] } });
   assert.equal(run.status, 'passed', JSON.stringify(run.results));
+  // Used again, it begins with its own values and not with what it left the first time.
+  await ok(app, 'POST', '/tests', { name: 'Page', variables: { page: 1 }, steps: [{ check: { 'variable.page': 1 } }, { set: { page: 2 } }] });
+  assert.equal((await ok(app, 'POST', '/test-runs', { wait: true, definition: { name: 'P', steps: [{ test: 'Page' }, { check: { 'variable.page': 2 } }, { test: 'Page' }] } })).status, 'passed');
   assert.deepEqual(calls.filter((call) => call.startsWith('/out')).sort(), ['/out who=ann', '/out who=bob', '/out who=eve']);
 });
