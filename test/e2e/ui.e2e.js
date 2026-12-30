@@ -1116,6 +1116,8 @@ const readingProblems = (page) => page.evaluate(() => {
       if (parseFloat(style.fontSize) < 11) found.push(`too small ${describe(el)}`);
     }
     if (el.matches('button, a[href], [role=button], [role=switch], [role=option]') && !(el.getAttribute('aria-label') || el.textContent.trim() || (el.getAttribute('aria-labelledby') && document.getElementById(el.getAttribute('aria-labelledby'))))) found.push(`no name ${el.outerHTML.slice(0, 120)}`);
+    // Every control is ours: what a browser brings looks different in each of them.
+    if (el.matches('select, datalist, details, progress, meter, input:not([type=text], [type=password], [type=file])')) found.push(`native control ${el.outerHTML.slice(0, 120)}`);
     if (el.matches('input:not([type=hidden]), select, textarea') && !(el.getAttribute('aria-label') || (el.labels && el.labels.length))) found.push(`no label ${el.outerHTML.slice(0, 160)}`);
   }
   const ids = [...document.querySelectorAll('[id]')].map((el) => el.id);

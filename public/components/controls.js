@@ -1,7 +1,8 @@
-// Buttons, fields and switches.
+// Buttons, fields and switches. All of them are our own: the ones browsers bring
+// look and behave differently everywhere (test/ui.test.js keeps them out).
 import { h } from '../core/vdom.js';
 import { t } from '../core/i18n.js';
-import { copyText, state } from '../core/store.js';
+import { copyText, settle, state } from '../core/store.js';
 import { icon } from './icons.js';
 
 // button('Save', save, { kind: 'primary', icon: 'check' }). With `label` the
@@ -26,15 +27,50 @@ export function field(label, control, { hint, error, id = `f-${slug(label)}` } =
     note && h('div', { id: note, class: error ? 'error' : 'hint', role: error ? 'alert' : undefined }, error ? t(error) : hint));
 }
 export function input(value, oninput, props = {}) {
+  if (props.type === 'number') return stepper(value, oninput, props);
   return (own) => h('input', { type: 'text', class: `input ${props.mono ? 'mono' : ''}`, autocomplete: 'off', spellcheck: 'false', value, oninput: (event) => oninput(event.target.value), ...own, ...props, mono: undefined });
 }
-export function textarea(value, oninput, props = {}) {
-  return (own) => h('textarea', { class: `input ${props.mono ? 'mono' : ''}`, value, spellcheck: 'false', oninput: (event) => oninput(event.target.value), ...own, ...props, mono: undefined });
+export function textarea(value, oninput, { frame = null, ...props } = {}) {
+  const field = (own) => h('textarea', { class: `input ${props.mono ? 'mono' : ''}`, value, spellcheck: 'false', oninput: (event) => oninput(event.target.value), ...own, ...props, mono: undefined });
+  // `frame` puts something of the caller around it, such as the way to wrap its lines.
+  return frame ? (own) => frame(field(own)) : field;
+}
+// A number, typed or changed with the arrows beside it and those of the keyboard.
+const digits = (text) => text.replace(',', '.').replace(/[^\d.-]/g, '');
+function stepper(value, oninput, { type: _type, mono: _mono, min, max, step: _step, ...props }) {
+  const by = (field, change) => {
+    const next = Math.min(max ?? Infinity, Math.max(min ?? -Infinity, Math.round(((Number(field.value) || 0) + change) * 1000) / 1000));
+    field.focus();
+    field.value = String(next);
+    oninput(field.value);
+  };
+  // For the mouse only: the keyboard has its own arrows.
+  const arrow = (change, name) => h('span', { class: 'stepper-key', onmousedown: (event) => event.preventDefault(), onclick: (event) => by(event.currentTarget.closest('.stepper').firstElementChild, change) }, icon(name, { w: 12 }));
+  return (own) => h('div', { class: 'stepper' },
+    h('input', {
+      type: 'text', inputmode: 'decimal', role: 'spinbutton', class: 'input', autocomplete: 'off', spellcheck: 'false', value, 'aria-valuenow': value === '' ? undefined : value, 'aria-valuemin': min, 'aria-valuemax': max, ...own, ...props,
+      oninput: (event) => { const text = digits(event.target.value); if (text !== event.target.value) event.target.value = text; oninput(text); },
+      onkeydown: (event) => { const change = { ArrowUp: 1, ArrowDown: -1, PageUp: 10, PageDown: -10 }[event.key]; if (change) { event.preventDefault(); by(event.currentTarget, change); } },
+    }), h('span', { class: 'stepper-keys', 'aria-hidden': 'true' }, arrow(1, 'up'), arrow(-1, 'down')));
 }
 // The placeholder says what is searched.
-export const searchInput = (placeholder, value, oninput, props = {}) => h('input', { type: 'search', class: 'input search', 'aria-label': placeholder, placeholder, autocomplete: 'off', spellcheck: 'false', value, oninput: (event) => oninput(event.target.value), ...props });
+export function searchInput(placeholder, value, oninput, props = {}) {
+  const clear = (event) => { const field = event.currentTarget.parentElement.querySelector('input'); oninput(''); field.focus(); };
+  return h('div', { class: 'search-box' }, icon('search', { w: 14 }),
+    h('input', { type: 'text', role: 'searchbox', class: 'input search', 'aria-label': placeholder, placeholder, autocomplete: 'off', spellcheck: 'false', enterkeyhint: 'search', value, oninput: (event) => oninput(event.target.value), ...props }),
+    value !== '' && value != null && h('button', { type: 'button', class: 'search-clear', 'aria-label': t('Clear the search'), title: t('Clear the search'), onmousedown: (event) => event.preventDefault(), onclick: clear }, icon('x', { w: 13 })));
+}
 // A box to tick, with its text or other content.
-export const check = (content, on, onpick, props = {}) => h('label', { class: 'check', ...props }, h('input', { type: 'checkbox', checked: on, onchange: (event) => onpick(event.target.checked) }), typeof content === 'string' ? h('span', {}, content) : content);
+export const check = (content, on, onpick, props = {}) => h('button', { type: 'button', role: 'checkbox', class: 'check', 'aria-checked': on ? 'true' : 'false', onclick: () => { onpick(!on); settle(); }, ...props }, h('span', { class: 'check-box', 'aria-hidden': 'true' }), typeof content === 'string' ? h('span', {}, content) : content);
+// Something that opens in place. Whether it is open is kept by the page, as the
+// browser would, so that nothing has to be remembered for it.
+export function fold(title, content, { open = false, small = false, class: className = '', ...props } = {}) {
+  const flip = (event) => { const head = event.currentTarget; const next = head.getAttribute('aria-expanded') !== 'true'; head.setAttribute('aria-expanded', String(next)); head.nextElementSibling.hidden = !next; };
+  return h('div', { class: `fold ${className}`, ...props },
+    h('button', { type: 'button', class: `fold-head ${small ? 'small' : ''}`, 'aria-expanded': String(!!open), onclick: flip }, icon('chevRight', { w: 14 }), h('span', { class: 'grow' }, title)),
+    h('div', { class: 'fold-body', hidden: !open }, content));
+}
+export const progressBar = (done, total, label) => h('div', { class: 'progress', role: 'progressbar', 'aria-label': label, 'aria-valuemin': 0, 'aria-valuemax': total, 'aria-valuenow': done }, h('span', { style: `width:${Math.min(100, Math.round((done / Math.max(1, total)) * 100))}%` }));
 export function toggle(label, on, onclick, { hint, disabled } = {}) {
   const id = `s-${slug(label)}`;
   return h('div', { class: 'setting' },

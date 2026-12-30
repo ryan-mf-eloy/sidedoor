@@ -226,7 +226,7 @@ test('environments hold addresses and secrets, and the chosen one is used', opti
   await page.getByRole('button', { name: 'Add variable' }).click();
   await page.getByLabel('Name of variable 2').fill('apiKey');
   await page.getByLabel('Value of variable 2').fill('sk_very_secret');
-  await page.getByLabel('Secret').nth(1).check();
+  await page.getByRole('checkbox', { name: 'Secret' }).nth(1).check();
   await page.getByRole('button', { name: 'Save changes' }).click();
   await page.getByText('Saved at').waitFor();
   await becomes(() => page.getByLabel('Value of variable 2').inputValue(), '••••••••');
@@ -253,7 +253,7 @@ test('tests are imported, run together, followed live and reported', options, as
   await page.getByLabel('Paste it here').fill(JSON.stringify({ info: { name: 'Shop' }, variable: [{ key: 'host', value: base }], item: [{ name: 'Good', item: [request('Create', '/orders', 201)] }, { name: 'Bad', item: [request('Miss', '/nope', 200)] }, { name: 'Unwanted', item: [request('X', '/x', 200)] }] }));
   await page.getByRole('button', { name: 'Read it', exact: true }).click();
   await page.getByText('3 lines of script could not be turned into checks').waitFor();
-  await page.getByLabel('Unwanted').uncheck();
+  await page.getByRole('checkbox', { name: 'Unwanted' }).uncheck();
   await page.getByRole('button', { name: 'Create 2 tests' }).click();
   await page.getByRole('heading', { name: 'Shop' }).waitFor();
   await page.getByRole('button', { name: 'Run all' }).click();

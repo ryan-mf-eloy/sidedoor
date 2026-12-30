@@ -5,7 +5,7 @@ import { duration, number, plural, relative, stamp, t } from '../core/i18n.js';
 import { closeDialog, edit, form, isDirty, mutate, openDialog, set, state, submit, toast, update } from '../core/store.js';
 import { go, href, loadEndpoints, loadState } from '../core/data.js';
 import { chooseEnvironment, deleteRun, environmentOf, finished, loadTests, pickResult, runTests, stopRun } from '../core/tests.js';
-import { badge, button, check, code, confirm, dialogView, empty, field, icon, input, linkButton, loading, menu, moreMenu, note, saveBar, searchInput, segmented, select, textarea } from '../components/base.js';
+import { badge, button, check, code, confirm, dialogView, empty, field, icon, input, linkButton, loading, longText, menu, moreMenu, note, progressBar, saveBar, searchInput, segmented, select } from '../components/base.js';
 import { fileInput } from './import.js';
 import { history, resultView, statusBadge, statusSign, statusText } from './test-result.js';
 import { newId } from '../core/test-drafts.js';
@@ -41,7 +41,7 @@ export function deleteTest(test) {
 }
 export async function viewSource(test) {
   const found = await mutate(() => api.get(`/tests/${test.id}/source`));
-  if (found) openDialog({ render: (id) => dialogView({ id, size: 'wide', title: test.name, body: [h('p', { class: 'small muted' }, t('This is how the test is written in sidegate.yaml, under “tests”. Keep the file in Git and run it with: sidegate test --file sidegate.yaml')), code(found.text, { language: 'yaml', id: 'source', raw: true })], footer: (close) => [button(t('Copy'), () => navigator.clipboard.writeText(found.text).then(() => toast(t('Copied'), { kind: 'success' })), { icon: 'copy' }), button(t('Close'), close, { kind: 'primary' })] }) });
+  if (found) openDialog({ render: (id) => dialogView({ id, size: 'wide', title: test.name, body: [h('p', { class: 'small muted' }, t('This is how the test is written in sidegate.yaml, under “tests”. Keep the file in Git and run it with: sidegate test --file sidegate.yaml')), code(found.text, { language: 'yaml', id: 'source', raw: true })], footer: (close) => [button(t('Close'), close, { kind: 'primary' })] }) });
 }
 const every = (minutes) => (minutes % 1440 === 0 ? plural(minutes / 1440, 'Every day', 'Every {n} days') : minutes % 60 === 0 ? plural(minutes / 60, 'Every hour', 'Every {n} hours') : plural(minutes, 'Every minute', 'Every {n} minutes'));
 
@@ -132,7 +132,7 @@ export function testRunScreen() {
         button(t('Run again'), again, { kind: 'primary', icon: 'replay' }), moreMenu(t('More for this run'), [{ label: t('Delete this run'), icon: 'trash', danger: true, run: () => deleteRun(run) }])]
         : button(t('Stop'), () => stopRun(run.id), { icon: 'stop' })),
     run.message && note(run.status === 'failed' ? 'danger' : '', run.message),
-    !finished(run) && h('div', { class: 'stack tight' }, h('progress', { max: Math.max(1, run.total), value: done, 'aria-label': t('Progress') }), h('p', { class: 'small muted', role: 'status' }, run.now && run.now.step ? run.now.step.name : t('Waiting for its turn…'))),
+    !finished(run) && h('div', { class: 'stack tight' }, progressBar(done, run.total, t('Progress')), h('p', { class: 'small muted', role: 'status' }, run.now && run.now.step ? run.now.step.name : t('Waiting for its turn…'))),
     run.results.length === 1 ? (chosen ? h('div', { class: 'stack' }, chosen.testId && state.tests && state.tests.tests.some((test) => test.id === chosen.testId) && h('p', {}, h('a', { class: 'link', href: href('test', { test: chosen.testId, part: '' }) }, t('Open the test'))), resultView(chosen)) : finished(run) && loading())
       : h('div', { class: 'split routes' },
         h('nav', { class: 'card flush route-list', 'aria-label': t('Results') }, run.results.map((item) => h('button', { key: item.id, type: 'button', class: 'list-row', 'aria-current': chosen && chosen.id === item.id ? 'true' : undefined, disabled: ['queued', 'not_run'].includes(item.status), onclick: () => { history_(item.id); pickResult(item.id); } }, statusSign(item.status), h('span', { class: 'grow break' }, name(item), item.suite && h('span', { class: 'small muted', style: 'display:block' }, item.suite)), h('span', { class: 'small muted nowrap' }, item.durationMs == null ? '' : duration(item.durationMs))))),
@@ -220,7 +220,7 @@ export function openTestImport() {
       id, size: 'wide', title: t('Import tests'), dirty: () => !!value.text && isDirty(entry),
       body: h('form', { class: 'stack', onsubmit: (event) => { event.preventDefault(); if (plan) create(); else read(); } },
         h('p', { class: 'small muted' }, t('Postman, Insomnia, Hoppscotch and Bruno collections, OpenAPI descriptions, HAR recordings of a browser, .http files and curl commands. Common assertions become checks. Scripts are never run.')),
-        field(t('Paste it here'), textarea(value.text, (v) => { entry.plan = null; edit(entry, (f) => { f.text = v; }); }, { mono: true, rows: plan ? 4 : 10, placeholder: 'curl https://api.example.com/orders' }), { id: 'ti-text', error: errors.text }),
+        field(t('Paste it here'), longText(value.text, (v) => { entry.plan = null; edit(entry, (f) => { f.text = v; }); }, { rows: plan ? 4 : 10, placeholder: 'curl https://api.example.com/orders' }), { id: 'ti-text', error: errors.text }),
         h('div', { class: 'row wrap' }, fileInput(load, ACCEPT), !plan && button(entry.saving ? t('Reading…') : t('Read it'), read, { kind: 'primary', small: true, disabled: entry.saving || !value.text.trim() })),
         plan && [
           h('div', { class: 'row wrap', role: 'status' }, badge(plan.label, 'info'), h('span', { class: 'strong' }, plural(plan.tests.length, '{n} test', '{n} tests')), plan.environments.length > 0 && h('span', {}, plural(plan.environments.length, 'and {n} environment', 'and {n} environments'))),

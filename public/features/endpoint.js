@@ -5,7 +5,7 @@ import { plural, t } from '../core/i18n.js';
 import { edit, form, mutate, state, submit, update } from '../core/store.js';
 import { href, refreshLists } from '../core/data.js';
 import { headersFromText, headersToText, numeric } from '../core/drafts.js';
-import { badge, button, check, code, codeEditor, copyButton, empty, field, input, linkButton, loading, miniToggle, note, protocolName, saveBar, secret, segmented, select, templateSuggestions, textarea, toggle, urlBox } from '../components/base.js';
+import { badge, button, check, code, codeEditor, copyButton, empty, field, fold, input, linkButton, loading, miniToggle, note, protocolName, saveBar, secret, segmented, select, templateSuggestions, textarea, toggle, urlBox } from '../components/base.js';
 import { endpointMenu, needsSignature, PROVIDERS, sampleCurl } from './lists.js';
 import { clearHistory, traffic } from './traffic.js';
 import { conversations, openConversationTest, realtimeLimits, schemaAndFixtures, sessions } from './realtime.js';
@@ -99,7 +99,7 @@ function overview(endpoint) {
       isHttpMock(endpoint) && routesOf(endpoint).length === 1 && endpoint.path !== '/' ? [h('div', { key: 'full' }, urlBox(`${urls.public || urls.local}${endpoint.path}`, 'ov-full', routesOf(endpoint)[0].methods[0])), h('p', { class: 'small muted' }, t('In the settings of your app, use the base address. Your app adds the path.')), addresses.filter(Boolean).map(([label, url]) => h('div', { key: label }, urlBox(url, `ov-${label}`, label === t('Local') ? t('Base') : label)))]
         : addresses.filter(Boolean).map(([label, url]) => h('div', { key: label }, urlBox(url, `ov-${label}`, label)))),
     urls.public && open && note('warning', t('Anyone with the public address can use this endpoint. '), h('a', { class: 'link', href: settingsLink }, t('Require authentication or a signature'))),
-    h('section', { class: 'card stack' }, h('div', { class: 'row' }, h('h2', { class: 'grow' }, t('Try it')), needsSignature(endpoint) ? button(t('Send an event'), () => runTest(endpoint), { small: true, icon: 'play' }) : copyButton(sample, 'sample-ov')), needsSignature(endpoint) ? h('p', { class: 'small muted' }, missingCredential(endpoint.config) ? t('Every request is refused until the signing secret is saved in the settings.') : t('Only signed requests are accepted here, so a plain command would get 401.')) : code(sample, { language: 'shell', id: 'sample-ov' })),
+    h('section', { class: 'card stack' }, h('div', { class: 'row' }, h('h2', { class: 'grow' }, t('Try it')), needsSignature(endpoint) ? button(t('Send an event'), () => runTest(endpoint), { small: true, icon: 'play' }) : copyButton(sample, 'sample-ov')), needsSignature(endpoint) ? h('p', { class: 'small muted' }, missingCredential(endpoint.config) ? t('Every request is refused until the signing secret is saved in the settings.') : t('Only signed requests are accepted here, so a plain command would get 401.')) : code(sample, { language: 'shell', id: 'sample-code', copy: false })),
   ];
 }
 
@@ -206,10 +206,10 @@ function signature(endpoint) {
       field(value.provider === 'discord' ? t('Public key') : t('Signing secret'), secret(shown('secret'), change('secret'), view.flip, { shown: view.shown }), { error: errors['hmac.secret'], id: 'hm-secret', hint: SECRET_HINT[value.provider] && t(SECRET_HINT[value.provider]) }),
       !value.secret && note('warning', value.reject ? t('Until you fill this in, every request is refused.') : t('Until you fill this in, every request is marked as invalid.')),
       toggle(t('Refuse invalid signatures'), value.reject, () => edit(entry, (f) => { f.reject = !f.reject; }), { hint: t('When off, they are accepted and marked.') }),
-      h('details', { open: value.provider === 'custom' }, h('summary', {}, t('Details')), h('div', { class: 'stack', style: 'margin-top:12px' },
+      fold(t('Details'), h('div', { class: 'stack' },
         h('div', { class: 'grid2' }, field(t('Signature header'), input(value.header, change('header'), { mono: true }), { id: 'hm-header', error: errors['hmac.header'] }), field(t('Algorithm'), select(value.algo, ['sha256', 'sha1', 'sha384', 'sha512', 'ed25519'], change('algo')), { id: 'hm-algo' }), field(t('Encoding'), select(value.encoding, ['hex', 'base64'], change('encoding')), { id: 'hm-encoding' }), field(t('Oldest accepted (seconds)'), input(value.tolerance, change('tolerance', numeric), { type: 'number', min: 0 }), { id: 'hm-tolerance', error: errors['hmac.tolerance'], hint: t('0 accepts any age') })),
         value.provider === 'custom' && h('div', { class: 'grid2' }, field(t('Prefix'), input(value.prefix, change('prefix'), { mono: true, placeholder: 'sha256=' }), { id: 'hm-prefix' }), field(t('Timestamp header'), input(value.timestampHeader, change('timestampHeader'), { mono: true }), { id: 'hm-ts' }), field(t('What is signed'), input(value.payloadTemplate, change('payloadTemplate'), { mono: true, placeholder: '{{timestamp}}.{{body}}' }), { id: 'hm-template', hint: t('Empty means the body alone') })),
-        field(t('Previous secret'), secret(shown('previousSecret'), change('previousSecret'), view.flip, { shown: view.shown }), { id: 'hm-previous', hint: t('Accepted too, while you rotate the secret') })))],
+        field(t('Previous secret'), secret(shown('previousSecret'), change('previousSecret'), view.flip, { shown: view.shown }), { id: 'hm-previous', hint: t('Accepted too, while you rotate the secret') })), { open: value.provider === 'custom' })],
     saveBar(entry, save));
 }
 function rateLimit(endpoint) {

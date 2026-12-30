@@ -19,6 +19,14 @@ export const method = (value) => h('span', { class: `mono strong ${methodTone(va
 export const status = (value) => h('span', { class: `mono strong ${statusTone(value)}` }, value || '—');
 export const protocolName = (endpoint) => (endpoint.type === 'inspector' && endpoint.protocol === 'http' ? t('Webhook') : { http: 'HTTP', websocket: 'WebSocket', socketio: 'Socket.IO', graphql: 'GraphQL' }[endpoint.protocol]);
 
+// Why nothing answered, in a few words, with the technical name for who looks it up.
+const REASONS = [[/ECONNREFUSED/, 'Nothing is running there'], [/ENOTFOUND|EAI_AGAIN/, 'There is no such host'], [/^no response in|TimeoutError|ETIMEDOUT|timed? ?out/i, 'It took too long'], [/^bad port$/, 'This port cannot be used'], [/ECONNRESET|UND_ERR_SOCKET|socket hang up/, 'The connection was closed']];
+export function reasonOf(error) {
+  const text = String(error || '');
+  const [, words] = REASONS.find(([pattern]) => pattern.test(text)) || [];
+  return words ? [t(words), h('code', { class: 'small muted', style: 'margin-left:7px' }, text.length < 40 ? text : '')] : text || t('No answer');
+}
+
 const OUTCOMES = {
   pending: ['In progress', 'info'], captured: ['Captured', ''], forwarded: ['Forwarded', 'success'], forward_failed: ['Forward failed', 'danger'], responded: ['Answered by rule', ''], dropped: ['Dropped', ''],
   mock: ['Mocked', ''], graphql: ['GraphQL', ''], unauthorized: ['Refused', 'danger'], rate_limited: ['Rate limited', 'warning'], unmatched: ['No match', 'warning'], invalid: ['Does not fit', 'danger'], too_large: ['Too large', 'danger'], error: ['Internal error', 'danger'], interrupted: ['Interrupted', 'danger'],

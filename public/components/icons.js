@@ -61,6 +61,8 @@ Object.assign(icons, {
   chat: (o = {}) => svg('<path d="M4 5h11v8H8l-4 3ZM19 9h1v11l-4-3h-6"/>', o),
   help: (o = {}) => svg('<circle cx="12" cy="12" r="9"/><path d="M9.4 9.4a2.7 2.7 0 1 1 3.9 2.4c-.8.4-1.3 1-1.3 1.9M12 16.8v.1"/>', o),
   minus: (o = {}) => svg('<path d="M6 12h12"/>', { sw: 2, ...o }),
+  wrap: (o = {}) => svg('<path d="M3 6h18M3 12h14.5a3.2 3.2 0 0 1 0 6.4H13M3 18.4h5"/><path d="m15.4 15.8-2.6 2.6 2.6 2.6"/>', { sw: 1.8, ...o }),
+  tall: (o = {}) => svg('<path d="M4 3h16M4 21h16M12 7v10M9 9.6 12 7l3 2.6M9 14.4l3 2.6 3-2.6"/>', { sw: 1.8, ...o }),
   command: (o = {}) => svg('<path d="M9 6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3Z"/>', o),
 });
 

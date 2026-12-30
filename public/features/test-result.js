@@ -3,7 +3,7 @@ import { h } from '../core/vdom.js';
 import { bytes, duration, number, plural, t } from '../core/i18n.js';
 import { copyText, state, toast, update } from '../core/store.js';
 import { href } from '../core/data.js';
-import { badge, button, code, copyButton, icon, method, note, openMenu, segmented, status as httpStatus } from '../components/base.js';
+import { badge, button, code, icon, method, note, openMenu, reasonOf, segmented, status as httpStatus, wrapButton } from '../components/base.js';
 import { hasTree, treeView } from '../components/tree.js';
 import { STEP_TYPES } from '../core/test-drafts.js';
 
@@ -36,13 +36,13 @@ function message(title, id, { status, method: name, url, headers, body, truncate
   const tree = hasTree(body, id);
   const mode = state.busy[`mode-${id}`] || (tree && actions ? 'tree' : 'text');
   const choose = (key) => (value) => { state.busy[`${key}-${id}`] = value; update(); };
+  const left = tree && [segmented(t('View'), mode, [['tree', t('Tree')], ['text', t('Text')]], choose('mode')), mode === 'tree' && actions && h('span', { class: 'small muted' }, t('Click a name to check it or save it.'))];
   return h('div', { class: 'stack tight' },
     h('div', { class: 'row wrap' }, h('h4', {}, title), name && method(name), url && h('code', { class: 'small break grow' }, url), status !== undefined && httpStatus(status), timeMs !== undefined && h('span', { class: 'small muted' }, duration(timeMs)), size !== undefined && h('span', { class: 'small muted' }, bytes(size)), redirects && badge(plural(redirects.length, '{n} redirect', '{n} redirects')),
       !url && h('span', { class: 'grow' }), lines.length > 0 && segmented(t('What to show'), tab, [['body', t('Body')], ['headers', t('Headers')]], choose('tab'))),
     tab === 'headers' && lines.length ? h('div', { class: 'card flush' }, h('div', { class: 'kv two' }, lines.map(([key, value]) => h('div', { key }, h('span', { class: 'name' }, actions ? h('button', { type: 'button', class: 'key', title: t('Check or save this value'), onclick: (event) => valueMenu(key, event, actions, 'header') }, key) : key), h('span', {}, String(value))))))
       : body ? h('div', { class: 'stack tight' },
-        h('div', { class: 'row wrap small' }, tree && segmented(t('View'), mode, [['tree', t('Tree')], ['text', t('Text')]], choose('mode')), mode === 'tree' && actions && h('span', { class: 'muted grow' }, t('Click a name to check it or save it.')), h('span', { class: 'grow' }), copyButton(body, `copy-${id}`)),
-        mode === 'tree' && tree ? treeView(body, id, actions ? { onpick: (path, event) => valueMenu(path, event, actions), hint: t('Check or save this value') } : {}) : code(body, { id, short: true }),
+        mode === 'tree' && tree ? treeView(body, id, { left, short: true, ...(actions ? { onpick: (path, event) => valueMenu(path, event, actions), hint: t('Check or save this value') } : {}) }) : code(body, { id, short: true, left }),
         truncated && h('p', { class: 'small muted' }, t('Only the first 64 KB are kept.'))) : h('p', { class: 'small muted' }, t('No body.')));
 }
 const summaryText = {
@@ -57,8 +57,9 @@ function summary(value) {
 function deliveries(attempts, id) {
   const key = `all-${id}`;
   const shown = state.busy[key] ? attempts : attempts.slice(0, 8);
-  return h('div', { class: 'stack tight' }, h('div', { class: 'scroll-x' }, h('table', { class: 'data' }, h('thead', {}, h('tr', {}, [t('Delivery'), t('Event'), '', t('Answer'), t('Time')].map((label, i) => h('th', { key: i, scope: 'col' }, label)))),
-    h('tbody', {}, shown.map((item) => h('tr', { key: item.order }, h('td', {}, number(item.order)), h('td', {}, item.badSignature ? '—' : number(item.event)), h('td', {}, item.badSignature ? badge(t('Wrong signature'), 'warning') : item.attempt > 1 ? badge(t('Again')) : item.duplicate ? badge(t('Copy')) : null), h('td', {}, item.status ? httpStatus(item.status) : h('span', { class: 't-danger' }, item.error)), h('td', {}, duration(item.durationMs))))))),
+  const marked = attempts.some((item) => item.badSignature || item.duplicate || item.attempt > 1);
+  return h('div', { class: 'stack tight' }, h('div', { class: 'scroll-x' }, h('table', { class: 'data' }, h('thead', {}, h('tr', {}, [t('Delivery'), t('Event'), marked && t('Kind'), t('Answer'), t('Time')].filter(Boolean).map((label) => h('th', { key: label, scope: 'col' }, label)))),
+    h('tbody', {}, shown.map((item) => h('tr', { key: item.order }, h('td', {}, number(item.order)), h('td', {}, item.badSignature ? '—' : number(item.event)), marked && h('td', {}, item.badSignature ? badge(t('Wrong signature'), 'warning') : item.attempt > 1 ? badge(t('Tried again'), 'info') : item.duplicate ? badge(t('Repeated'), 'purple') : h('span', { class: 'muted' }, t('First'))), h('td', {}, item.status ? httpStatus(item.status) : h('span', { class: 't-danger break' }, reasonOf(item.error))), h('td', {}, duration(item.durationMs))))))),
   attempts.length > shown.length && h('div', {}, button(t('Show all {n}', { n: number(attempts.length) }), () => { state.busy[key] = true; update(); }, { small: true })));
 }
 export const gotText = (check) => (check.actual === null || check.actual === undefined ? t('Got nothing') : t('Got {value}', { value: typeof check.actual === 'string' ? `“${check.actual}”` : JSON.stringify(check.actual) }));
@@ -80,7 +81,7 @@ export function stepDetail(step, id, actions) {
     summary(step.summary),
     step.attempts && step.attempts.length > 1 && deliveries(step.attempts, id),
     step.saved && Object.keys(step.saved).length > 0 && h('div', { class: 'row wrap small' }, h('span', { class: 'muted' }, t('Saved')), Object.entries(step.saved).map(([name, value]) => h('code', { key: name, class: 'badge' }, `${name} = ${typeof value === 'object' ? JSON.stringify(value).slice(0, 80) : String(value).slice(0, 80)}`))),
-    step.messages && h('div', { class: 'stack tight' }, step.messages.map((item, i) => h('div', { key: i, class: `message ${item.from === 'test' ? 'out' : 'in'}` }, h('strong', {}, item.from === 'test' ? t('Sent') : t('Received')), h('pre', {}, item.text)))),
+    step.messages && step.messages.length > 0 && h('div', { class: 'stack tight' }, h('div', { class: 'row' }, h('h4', { class: 'grow' }, t('Messages')), wrapButton()), step.messages.map((item, i) => h('div', { key: i, class: `message ${item.from === 'test' ? 'out' : 'in'}` }, h('strong', {}, item.from === 'test' ? t('Sent') : t('Received')), h('pre', { tabindex: '0' }, item.text)))),
     step.response && message(t('Answer'), `${id}-res`, step.response, actions),
     step.request && message(step.type === 'expect' ? t('Last call that matched') : t('Request'), `${id}-req`, step.request, step.type === 'expect' ? actions : null),
     links.length > 0 && step.endpointId && h('p', { class: 'small' }, links.map((request, i) => h('a', { key: request, class: 'link', style: 'margin-right:10px', href: href('request', { id: step.endpointId, request }) }, links.length === 1 ? t('Open the captured request') : t('Captured request {n}', { n: i + 1 })))),
@@ -100,7 +101,7 @@ function stepRow(step, id, depth) {
 export function resultView(result) {
   if (!result) return null;
   return h('div', { class: 'stack' },
-    result.message && result.status !== 'passed' && note(result.status === 'failed' ? 'danger' : '', h('span', { class: 'break' }, result.message)),
+    result.message && result.status !== 'passed' && !(result.steps && result.steps.length === 1 && !(result.cleanup || []).length) && note(result.status === 'failed' ? 'danger' : '', h('span', { class: 'break' }, result.message)),
     result.flaky && note('warning', t('It failed first and passed when it was tried again. Something is unstable: the app, or the test.')),
     result.steps && result.steps.length > 0 && h('ol', { class: 'results card flush' }, result.steps.map((step, i) => stepRow(step, `${result.id}-s${i}`, 0))),
     result.cleanup && result.cleanup.length > 0 && [h('h3', {}, t('Clean-up')), h('ol', { class: 'results card flush' }, result.cleanup.map((step, i) => stepRow(step, `${result.id}-c${i}`, 0)))]);

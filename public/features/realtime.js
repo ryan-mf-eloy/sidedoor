@@ -5,7 +5,7 @@ import { bytes, clock, number, plural, relative, stamp, t } from '../core/i18n.j
 import { edit, form, isDirty, mutate, openDialog, removeWithUndo, set, state, submit, update, visible } from '../core/store.js';
 import { go, loadRealtime, openSession } from '../core/data.js';
 import { actionDraft, fixtureDraft, fixtureForApi, numeric, scriptDraft, scriptForApi, stepDraft, stepForApi } from '../core/drafts.js';
-import { badge, button, check, code, codeEditor, confirm, dialogView, empty, field, input, miniToggle, note, saveBar, select, textarea, toggle } from '../components/base.js';
+import { badge, button, check, code, codeEditor, confirm, dialogView, empty, field, input, miniToggle, note, saveBar, select, textarea, toggle, wrapButton } from '../components/base.js';
 import { moveButtons } from './mock.js';
 
 // ---------------- sessions ----------------
@@ -34,12 +34,12 @@ export function transcript(session, endpoint) {
   const messages = session.messages || [];
   const shown = messages.slice(-300);
   return h('div', { class: 'stack tight' },
-    h('div', { class: 'row wrap' }, h('div', { class: 'grow' }, h('h3', {}, t('Messages')), h('div', { class: 'small muted' }, `${session.transport} · ${stamp(session.connectedAt)}`)), session.state === 'connected' && button(t('Disconnect'), () => mutate(async () => { await api.post(`/realtime-sessions/${session.id}/disconnect`); await loadRealtime(endpoint); await openSession(session.id); }), { small: true })),
+    h('div', { class: 'row wrap' }, h('div', { class: 'grow' }, h('h3', {}, t('Messages')), h('div', { class: 'small muted' }, `${session.transport} · ${stamp(session.connectedAt)}`)), session.state === 'connected' && button(t('Disconnect'), () => mutate(async () => { await api.post(`/realtime-sessions/${session.id}/disconnect`); await loadRealtime(endpoint); await openSession(session.id); }), { small: true }), shown.length > 0 && wrapButton()),
     session.closeReason && note('', `${session.closeCode || ''} ${session.closeReason}`.trim()),
     messages.length > shown.length && h('p', { class: 'small muted' }, t('Showing the last {n} of {total}.', { n: shown.length, total: number(messages.length) })),
     shown.length ? shown.map((item) => h('div', { key: item.id || item.seq, class: `message ${item.direction}` },
       h('div', { class: 'row' }, h('span', { class: 'strong' }, item.direction === 'in' ? t('Received') : item.direction === 'out' ? t('Sent') : t('System')), h('span', { class: 'grow muted ellipsis' }, item.eventName || item.kind), h('span', { class: 'mono muted' }, clock(item.at))),
-      item.payload && h('pre', {}, String(item.payload).slice(0, 20_000)), item.truncated && h('div', { class: 't-warning' }, t('Cut. The original has {size}.', { size: bytes(item.payloadSize) })))) : h('p', { class: 'muted small' }, t('No messages.')));
+      item.payload && h('pre', { tabindex: '0' }, String(item.payload).slice(0, 20_000)), item.truncated && h('div', { class: 't-warning' }, t('Cut. The original has {size}.', { size: bytes(item.payloadSize) })))) : h('p', { class: 'muted small' }, t('No messages.')));
 }
 
 // ---------------- scripts ----------------

@@ -5,7 +5,7 @@ import { number, plural, relative, t } from '../core/i18n.js';
 import { edit, form, forgetForms, isDirty, mutate, openDialog, set, state, submit, toast, update } from '../core/store.js';
 import { go, href, loadDashboard, loadEndpoints, loadState } from '../core/data.js';
 import { loadTests } from '../core/tests.js';
-import { badge, button, callName, code, codeEditor, confirm, copyButton, copyIcon, dialogView, empty, field, icon, input, isCall, linkButton, method, METHODS, moreMenu, originBadge, outcome, protocolName, saveBar, searchInput, segmented, select, status, suggest, toggle } from '../components/base.js';
+import { badge, button, callName, code, codeEditor, confirm, copyButton, copyIcon, dialogView, empty, field, fold, icon, input, isCall, linkButton, method, METHODS, moreMenu, originBadge, outcome, protocolName, saveBar, searchInput, segmented, select, status, suggest, toggle } from '../components/base.js';
 import { importScreen, mockStart, packScreen } from './import.js';
 import { sdlCheck } from './realtime.js';
 import { emptyWay, newFlow, wayCard } from './how.js';
@@ -68,7 +68,7 @@ function onboarding() {
     h('h2', {}, t('Next: a first request')),
     h('ol', { class: 'steps' },
       step(true, t('{name} is ready', { name: first.name })),
-      step(activity.length > 0, t('Send it a request'), !activity.length && needsSignature(first) && h('div', {}, linkButton(t('Open {name}', { name: first.name }), endpointHref(first), { small: true })), !activity.length && !needsSignature(first) && [code(sampleCurl(first), { language: 'shell', id: 'onboarding' }), h('div', {}, copyButton(sampleCurl(first), 'onb', { label: t('Copy command') }))]),
+      step(activity.length > 0, t('Send it a request'), !activity.length && needsSignature(first) && h('div', {}, linkButton(t('Open {name}', { name: first.name }), endpointHref(first), { small: true })), !activity.length && !needsSignature(first) && [code(sampleCurl(first), { language: 'shell', id: 'onboarding', copy: false }), h('div', {}, copyButton(sampleCurl(first), 'onb', { label: t('Copy command') }))]),
       step(false, t('Look at the result'), h('p', { class: 'muted small' }, t('It appears here at once, with its content and what happened to it.')), h('div', {}, linkButton(t('Open {name}', { name: first.name }), endpointHref(first), { small: true })))));
 }
 // A command typed by hand cannot sign a request.
@@ -236,11 +236,11 @@ export function createScreen() {
         h('div', { class: 'grid2' }, field(t('Method'), select(value.method, METHODS, change('method'))), field(t('Path'), input(value.path, change('path'), { mono: true }), { error: errors.path, hint: pathHint(value.path) })),
         field(t('Status'), input(value.status, change('status'), { type: 'number', min: 200, max: 599 }), { error: errors.status }),
         h('div', { class: 'field' }, h('span', { class: 'label' }, t('Response body')), codeEditor(value.body, change('body'), { key: `nb-${paramsOf(value.path).join()}`, label: t('Response body'), suggestions: suggestionsFor(value.path) }), bareName(value.body), errors.body && h('div', { class: 'error', role: 'alert' }, t(errors.body))),
-        h('details', { open: value.auth !== 'none' || value.pathMode !== 'exact' }, h('summary', {}, t('Authentication and path options')), h('div', { class: 'stack', style: 'margin-top:12px' },
+        fold(t('Authentication and path options'), h('div', { class: 'stack' },
           h('div', { class: 'grid2' }, field(t('Authentication'), select(value.auth, [['none', t('None')], ['bearer', 'Bearer'], ['apikey', 'API key'], ['basic', 'Basic']], change('auth'))),
             field(t('Path matches'), select(value.pathMode, [['exact', t('Exactly this path')], ['prefix', t('This path and everything below it')]], change('pathMode')))),
           ['bearer', 'apikey'].includes(value.auth) && field(t('Token callers must send'), input(value.authToken, change('authToken'), { mono: true })),
-          value.auth === 'basic' && h('div', { class: 'grid2' }, field(t('User'), input(value.authUser, change('authUser'))), field(t('Password'), input(value.authPass, change('authPass')))))),
+          value.auth === 'basic' && h('div', { class: 'grid2' }, field(t('User'), input(value.authUser, change('authUser'))), field(t('Password'), input(value.authPass, change('authPass'))))), { open: value.auth !== 'none' || value.pathMode !== 'exact' }),
       ],
       mock && value.protocol === 'graphql' && h('div', { class: 'field' }, h('span', { class: 'label' }, t('Schema')), codeEditor(value.sdl, (v, editor) => { change('sdl')(v); sdlCheck(v, editor); }, { language: 'graphql', rows: 9, label: t('Schema'), onready: (editor) => sdlCheck(editor.value, editor) }), errors.sdl && h('div', { class: 'error', role: 'alert' }, errors.sdl)),
       !mock && [

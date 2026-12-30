@@ -8,7 +8,7 @@ import { href, replaceQuery } from '../core/data.js';
 import { environmentOf, finished, isStale, loadTests, openTest, runDraft, showRow, stepOutcome, stopRun } from '../core/tests.js';
 import { numeric } from '../core/drafts.js';
 import { NO_VALUE, STEP_TYPES, at, copyOf, findStep, freshStep, moveStep, pathsOf, placeStep, rowsFromCsv, stepForApi, stepSays, stepTitle, tableOf, testDraft, testForApi, textFromTable, upTo, variablesBefore, walkSteps } from '../core/test-drafts.js';
-import { badge, button, codeEditor, field, icon, input, loading, menu, METHODS, miniToggle, moreMenu, note, openMenu, saveBar, segmented, select, suggest, templateInput, templateSuggestions, textarea, toggle } from '../components/base.js';
+import { badge, button, codeEditor, field, fold, icon, input, loading, menu, METHODS, miniToggle, moreMenu, note, openMenu, saveBar, segmented, select, suggest, templateInput, templateSuggestions, textarea, toggle } from '../components/base.js';
 import { condition, routesOf } from './mock.js';
 import { fileInput } from './import.js';
 import { agentNote, deleteTest, duplicateTest, environmentSelect, runRows, viewSource } from './tests.js';
@@ -378,13 +378,13 @@ function options(ctx) {
   const set = [step.when && t('condition'), step.delayMs > 0 && t('delay'), step.retry && t('tries again'), step.continueOnFailure && t('goes on after a failure')].filter(Boolean);
   const wrong = ['when', 'delayMs', 'retry'].some((key) => Object.keys(ctx.entry.errors).some((name) => name.startsWith(`${ctx.path}.${key}`)));
   const canRetry = !['wait', 'set', 'mock', 'expect', 'check'].includes(step.type);
-  return h('details', { open: wrong || undefined }, h('summary', {}, t('Name, timing and conditions'), set.length > 0 && h('span', { class: 'small muted' }, ` · ${set.join(', ')}`)), h('div', { class: 'stack', style: 'margin-top:14px' },
+  return fold([t('Name, timing and conditions'), set.length > 0 && h('span', { class: 'small muted' }, ` · ${set.join(', ')}`)], h('div', { class: 'stack' },
     h('div', { class: 'grid2' }, field(t('Name'), input(step.name, put('name'), { placeholder: stepTitle({ ...step, name: '' }) }), { id: `${id}-name`, error: E('name') }), seconds(t('Wait before it'), step.delayMs, put('delayMs'), { id: `${id}-delay`, error: E('delayMs') })),
     canRetry && toggle(t('Try again until it passes'), !!step.retry, () => change((s) => { s.retry = s.retry ? null : { withinMs: 5000, everyMs: 500 }; }), { hint: t('For what takes a moment to be ready, such as a job in the background.') }),
     step.retry && h('div', { class: 'grid2' }, seconds(t('For at most'), step.retry.withinMs, (v) => change((s) => { s.retry.withinMs = v; }), { id: `${id}-within`, error: E('retry.withinMs') }), seconds(t('Pause between tries'), step.retry.everyMs, (v) => change((s) => { s.retry.everyMs = v; }), { id: `${id}-every`, error: E('retry.everyMs') })),
     toggle(t('Only under a condition'), !!step.when, () => change((s) => { s.when = s.when ? null : { on: 'variable', path: '', op: 'equals', value: '' }; })),
     step.when && checkRow(step.when, 'when', { ...ctx, E: null }, { sources: ['variable'], change: (key, v) => change((s) => { s.when[key] = v; }), label: t('What the condition is about') }), (E('when.path') || E('when.value')) && h('div', { class: 'error', role: 'alert' }, t(E('when.path') || E('when.value'))),
-    toggle(t('Go on when it fails'), step.continueOnFailure, () => put('continueOnFailure')(!step.continueOnFailure), { hint: t('The test still fails, but the next steps run too.') })));
+    toggle(t('Go on when it fails'), step.continueOnFailure, () => put('continueOnFailure')(!step.continueOnFailure), { hint: t('The test still fails, but the next steps run too.') })), { open: wrong });
 }
 
 // ---------------- editors by type ----------------
@@ -428,11 +428,11 @@ const EDITORS = {
       !target && field(t('Signing secret'), text(step.secret, put('secret'), { placeholder: '{{signingSecret}}' }), { id: `${id}-secret`, hint: t('The one your app expects. Without it the event is sent unsigned.') }),
       step.provider && toggle(t('With a body of my own'), step.ownBody, () => change((s) => { s.ownBody = !s.ownBody; if (s.ownBody && !s.body) s.body = (provider && provider.events.find((item) => item.type === s.event) || { body: '{}' }).body; })),
       own && codeEditor(step.body, put('body'), { rows: 9, label: t('Body'), suggestions, key: `${id}-body` }),
-      h('details', { open: step.copies > 1 || step.duplicates > 0 || step.shuffle || step.retries > 0 || step.badSignatures > 0 || step.signedAgoMs > 0 || undefined }, h('summary', {}, t('Repeats, order and signatures')), h('div', { class: 'stack', style: 'margin-top:12px' },
+      fold(t('Repeats, order and signatures'), h('div', { class: 'stack' },
         h('div', { class: 'grid3' }, count(t('Different events'), 'copies'), count(t('Extra copies of each'), 'duplicates', t('Providers do send twice')), count(t('At the same time'), 'concurrency'), count(t('Retries after an error'), 'retries'), count(t('With a wrong signature'), 'badSignatures', t('They must be refused'))),
         toggle(t('Out of order'), step.shuffle, () => put('shuffle')(!step.shuffle)),
-        seconds(t('Signed this long ago'), step.signedAgoMs, put('signedAgoMs'), { id: `${id}-ago`, error: E('signedAgoMs'), hint: t('In seconds. An old signature should be refused; most providers say after 300.') }))),
-      h('details', {}, h('summary', {}, t('Headers')), h('div', { style: 'margin-top:12px' }, field(t('Headers'), textarea(step.headersText, put('headersText'), { mono: true, rows: 3, placeholder: 'X-Example: value' }), { id: `${id}-headers`, error: E('headers'), hint: t('One per line') }))));
+        seconds(t('Signed this long ago'), step.signedAgoMs, put('signedAgoMs'), { id: `${id}-ago`, error: E('signedAgoMs'), hint: t('In seconds. An old signature should be refused; most providers say after 300.') })), { open: step.copies > 1 || step.duplicates > 0 || step.shuffle || step.retries > 0 || step.badSignatures > 0 || step.signedAgoMs > 0 }),
+      fold(t('Headers'), field(t('Headers'), textarea(step.headersText, put('headersText'), { mono: true, rows: 3, placeholder: 'X-Example: value' }), { id: `${id}-headers`, error: E('headers'), hint: t('One per line') })));
   },
   expect({ step, put, change, E, id }) {
     const ep = endpointOf(step.endpoint);
@@ -471,7 +471,7 @@ const EDITORS = {
       step.messages.map((message, i) => h('div', { key: i, class: 'card inset stack tight' }, h('div', { class: 'row' }, h('h3', { class: 'grow' }, t('Message {n}', { n: i + 1 })), button('', () => change((s) => { s.messages.splice(i, 1); }), { small: true, kind: 'ghost', icon: 'x', label: t('Remove message {n}', { n: i + 1 }) })),
         h('div', { class: 'field' }, h('span', { class: 'label' }, t('Send')), codeEditor(message.send, (v) => change((s) => { s.messages[i].send = v; }), { key: `${id}-send-${i}`, rows: 3, label: t('Send'), suggestions })), h('div', { class: 'field' }, h('span', { class: 'label' }, t('Then expect')), codeEditor(message.expect, (v) => change((s) => { s.messages[i].expect = v; }), { key: `${id}-expect-${i}`, rows: 3, label: t('Then expect'), suggestions }), h('p', { class: 'hint' }, t('Text that it contains, or JSON it must have. Leave out what you do not need.'))), message.expect && seconds(t('Wait up to'), message.withinMs, (v) => change((s) => { s.messages[i].withinMs = v; }), { id: `${id}-within-${i}` }))),
       h('div', {}, button(t('Add message'), () => change((s) => { s.messages.push({ send: '', expect: '', withinMs: 5000 }); }), { small: true, icon: 'plus' })),
-      h('details', {}, h('summary', {}, t('Headers')), h('div', { style: 'margin-top:12px' }, field(t('Headers'), textarea(step.headersText, put('headersText'), { mono: true, rows: 3 }), { id: `${id}-headers`, hint: t('One per line'), error: E('headers') }))));
+      fold(t('Headers'), field(t('Headers'), textarea(step.headersText, put('headersText'), { mono: true, rows: 3 }), { id: `${id}-headers`, hint: t('One per line'), error: E('headers') })));
   },
   test({ step, put, change, E, suggestions, id }, current) {
     const others = state.tests.tests.filter((test) => test.id !== current.id);

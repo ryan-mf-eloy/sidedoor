@@ -116,7 +116,7 @@ async function event(step, run) {
     const refused = attempts.find((item) => !item.badSignature && !(item.status >= 200 && item.status < 300));
     return {
       request: { method: 'POST', url: ep ? `/${ep.slug}` : run.secrets.clean(to), headers: shownHeaders(options.headers), ...shownBody(bodies[0], run.secrets.clean) }, summary: rest, attempts: attempts.slice(0, 100), own, subject: { status: refused ? refused.status : 200, result },
-      ...(result.delivered < result.events ? { message: `${result.events - result.delivered} of ${result.events} events were not accepted${refused ? `: ${refused.error || `status ${refused.status}`}` : ''}` } : result.badSignaturesAccepted ? { message: `${result.badSignaturesAccepted} events with a bad signature were accepted` } : {}),
+      ...(result.delivered < result.events ? { message: `${result.events - result.delivered} of ${result.events} events were not accepted${refused ? `: ${plainReason(refused.error) || `status ${refused.status}`}` : ''}` } : result.badSignaturesAccepted ? { message: `${result.badSignaturesAccepted} events with a bad signature were accepted` } : {}),
     };
   }
   const sent = await orStop(sendProviderEvent(run.ctx, options), run.signal);
