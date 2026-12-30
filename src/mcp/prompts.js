@@ -10,7 +10,7 @@ export const PROMPTS = [
   {
     name: 'test_webhook_handler', title: 'Test my webhook handler', description: 'Sends signed events to a local server and checks the answers',
     args: args({ endpoint: 'Name or slug of the webhook', url: 'Address of my handler, for example http://localhost:3000/webhook', events: 'Events to send, for example payment.succeeded' }, ['endpoint', 'url']),
-    text: ({ endpoint, url, events }) => `Test the webhook handler at ${url} using the Sidegate endpoint "${endpoint}"${events ? ` with these events: ${events}` : ''}. If the endpoint does not forward to that address yet, ask me before setting it. Send each event with a valid signature, then the same event twice, then one with a wrong signature. Report what the handler answered, whether duplicates were handled, and whether the bad signature was refused.`,
+    text: ({ endpoint, url, events }) => `Test the webhook handler at ${url} using the Sidegate endpoint "${endpoint}"${events ? ` with these events: ${events}` : ''}. Send the events straight to that address: give it as target together with the endpoint, whose secret signs them. If they come back as not signed, tell me the secret is missing and give me the link to type it. Send each event with a valid signature, then the same event twice, then one with a wrong signature. Report what the handler answered, whether duplicates were handled, and whether the bad signature was refused.`,
   },
   {
     name: 'write_tests', title: 'Write end-to-end tests', description: 'Plans, writes and runs tests of an API or a flow',

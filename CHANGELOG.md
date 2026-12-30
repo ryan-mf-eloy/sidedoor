@@ -6,6 +6,35 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+- Agents can set what was only possible on screen: the answer of a webhook with the address
+  check of Meta and Slack, the check of bodies against a schema, recording a real API, random
+  responses on the first route of a mock, forwarding options, history per endpoint, signatures
+  of your own making and the rotation of a secret, and how long a callback waits.
+- An agent can send signed events straight to your app, sign a callback the way the webhook it
+  goes to expects, send the callbacks of an earlier run again, and compare headers, query and
+  answers of two requests.
+- A simulation says whether its events were signed.
+- Code, JSON and long texts have one frame everywhere: they scroll inside, their lines wrap or
+  not (the choice is kept), they can take their full height, and they can be copied.
+
+### Fixed
+- A custom signature accepts `{{timestamp}}.{{body}}` as well as `{timestamp}.{body}`. The
+  first is what the form showed as an example, and it never matched.
+- Callbacks sent again are filled from the request that caused them. Those with values of the
+  request in them failed.
+- A try of callbacks knows the values of the path, such as `{{params.id}}`.
+- The limit in megabytes of one endpoint is applied. It could be set and did nothing.
+- What a request brings cannot lead a callback or a forwarded call to another path than the
+  one that was set up.
+- Agents are asked about more that weakens a protection or passes credentials on, texts are
+  masked before they are cut to a part, and options that would do nothing are refused.
+
+### Changed
+- Number fields, search, tick boxes, sections that fold and progress are our own components
+  too, like the selectors. Nothing on screen is drawn by the browser any more.
+- Repeated deliveries are called that, and a connection that failed says why in words.
+
 ## [1.1.0] - 2026-12-30
 
 ### Added

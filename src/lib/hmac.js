@@ -79,11 +79,22 @@ function ed25519Key(hex) {
   return createPublicKey({ key: Buffer.concat([Buffer.from('302a300506032b6570032100', 'hex'), Buffer.from(hex, 'hex')]), format: 'der', type: 'spki' });
 }
 
+// What a valid signature proves: that the content is the one sent, and when.
+export function provenBy(cfg) {
+  const { scheme } = presetFor(cfg.provider);
+  const template = scheme === 'body' && cfg.payloadTemplate ? String(cfg.payloadTemplate) : null;
+  return {
+    content: template ? template.includes('{body}') : scheme !== 'mercadopago',
+    time: ['stripe', 'slack', 'standard', 'mercadopago', 'discord'].includes(scheme) || !!(template && cfg.timestampHeader && template.includes('{timestamp}')),
+  };
+}
+
 function customPayload(cfg, { body, headers, url }) {
   if (!cfg.payloadTemplate) return body;
   const timestamp = cfg.timestampHeader ? getHeader(headers, cfg.timestampHeader) || '' : '';
-  const parts = String(cfg.payloadTemplate).split(/(\{body\}|\{timestamp\}|\{url\})/);
-  return join(...parts.map((part) => (part === '{body}' ? body : part === '{timestamp}' ? timestamp : part === '{url}' ? url || '' : part)));
+  // Written {body} or {{body}}, like every other template here.
+  const values = { body, timestamp, url: url || '' };
+  return join(...String(cfg.payloadTemplate).split(/\{\{(body|timestamp|url)\}\}|\{(body|timestamp|url)\}/).map((part, i) => (i % 3 ? (part ? values[part] : '') : part)));
 }
 
 // Returns { result: 'valid'|'invalid'|'skipped', reason }.

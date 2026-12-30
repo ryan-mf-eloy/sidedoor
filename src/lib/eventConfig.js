@@ -13,6 +13,9 @@ export const EVENT_LIMITS = Object.freeze({
   minTimeoutMs: 1_000,
 });
 
+// The ways a callback can be signed.
+export const SIGNED_CALLBACKS = ['stripe', 'github', 'shopify', 'twilio', 'slack', 'custom'];
+
 export class EventConfigError extends Error {
   constructor(message, field) {
     super(message);
@@ -101,13 +104,21 @@ export function validateEventUrlTemplate(value) {
   return { url: raw, origin: parsed.origin };
 }
 
-export function validateRenderedEventUrl(value, expectedOrigin) {
+// The first part of a path is the endpoint, here and in most services: what a
+// template brings may not change it, as in /hook/{{...}} with "../other".
+const firstPart = (pathname) => pathname.split('/').find(Boolean) || '';
+
+export function validateRenderedEventUrl(value, expectedOrigin, configured) {
   let parsed;
   try { parsed = new URL(String(value)); } catch { throw new EventConfigError('Rendered event URL is invalid', 'request.url'); }
   if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || parsed.username || parsed.password) {
     throw new EventConfigError('Rendered event URL is not allowed', 'request.url');
   }
   if (expectedOrigin && parsed.origin !== expectedOrigin) throw new EventConfigError('Templates cannot change the event URL origin', 'request.url');
+  if (configured) {
+    const part = firstPart(new URL(configured.replace(/\{\{[^{}]+\}\}/g, '\u0001')).pathname);
+    if (!part.includes('%01') && part !== firstPart(parsed.pathname)) throw new EventConfigError('Templates cannot lead out of the event URL path', 'request.url');
+  }
   return parsed;
 }
 
@@ -151,7 +162,7 @@ function normalizeHmac(value) {
   validateHeader(header, '', 'request.hmac.header');
   const secret = string(raw.secret, 'request.hmac.secret', { max: 16_384 });
   if (enabled && !secret) throw new EventConfigError('HMAC secret is required', 'request.hmac.secret');
-  return { enabled, provider: Object.prototype.hasOwnProperty.call({ stripe: 1, github: 1, shopify: 1, twilio: 1, slack: 1, custom: 1 }, provider) ? provider : 'custom', secret, algo, header, encoding };
+  return { enabled, provider: SIGNED_CALLBACKS.includes(provider) ? provider : 'custom', secret, algo, header, encoding };
 }
 
 function normalizeRequest(value) {

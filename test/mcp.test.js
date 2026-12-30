@@ -1,6 +1,7 @@
 // Agents through MCP: what they can do, and above all what they cannot.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { createHmac } from 'node:crypto';
 import http from 'node:http';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -9,14 +10,17 @@ import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/cli
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { bootTestApp, api } from './helpers.js';
 import { ROUTES } from '../src/api/specs.js';
+import { testFields } from '../src/api/testSpecs.js';
 import { TOOLS } from '../src/mcp/tools.js';
-import { NOT_FOR_AGENTS } from '../src/mcp/server.js';
+import { FIELDS_NOT_FOR_AGENTS, NOT_FOR_AGENTS } from '../src/mcp/server.js';
 import { PRESETS, SCOPE_IDS, decide, scopesFor } from '../src/mcp/policy.js';
 import { launch, removeEntry, setEntry } from '../src/mcp/clients.js';
+import { verify } from '../src/lib/hmac.js';
 
 const boot = async (t, overrides) => { const app = await bootTestApp(overrides); t.after(() => app.close()); return app; };
 const make = async (app, body) => { const { status, json } = await api(app, 'POST', '/endpoints', body); assert.equal(status, 200, JSON.stringify(json)); return json; };
 const agent = async (app, options = {}) => (await api(app, 'POST', '/agents', { name: 'Test agent', client: 'generic', preset: 'build', ...options })).json;
+const checkSignature = (provider, secret, request, body) => ({ status: verify({ enabled: true, provider, secret, tolerance: 300 }, { headers: request.headers, rawBody: Buffer.from(body) }).result === 'valid' ? 200 : 401 });
 const decideAs = (app, id, decision) => fetch(`${app.adminUrl}/__sd/api/approvals/${id}/decision`, { method: 'POST', headers: { 'content-type': 'application/json', 'sec-fetch-site': 'same-origin' }, body: JSON.stringify({ decision }) });
 const parse = (result) => result.structuredContent ?? { isError: !!result.isError, ...JSON.parse(result.content[0].text) };
 
@@ -35,6 +39,37 @@ test('every route is offered to agents or deliberately kept from them', () => {
   assert.deepEqual(missing, []);
   assert.deepEqual([...offered].filter((route) => NOT_FOR_AGENTS[route]), []);
   assert.equal(new Set(TOOLS.map((tool) => tool.name)).size, TOOLS.length);
+});
+
+test('every option of those routes is offered too, or kept from agents for a reason', () => {
+  const fieldsOf = (schema, out = new Set()) => {
+    for (const [name, value] of Object.entries((schema && schema.properties) || {})) { out.add(name); fieldsOf(name === 'test' ? { properties: testFields } : value, out); }
+    if (schema && schema.items) fieldsOf(schema.items, out);
+    for (const option of (schema && schema.anyOf) || []) fieldsOf(option, out);
+    return out;
+  };
+  const taken = (route) => new Set(TOOLS.filter((tool) => tool.routes.includes(route)).flatMap((tool) => [...fieldsOf(tool.input)]));
+  const used = new Set();
+  const missing = [];
+  for (const route of new Set(TOOLS.flatMap((tool) => tool.routes))) {
+    const known = taken(route);
+    // What cannot be given while creating an endpoint can be set right after.
+    if (route === 'POST /endpoints') for (const name of taken('PATCH /endpoints/:id')) known.add(name);
+    for (const name of fieldsOf(ROUTES[route].body)) {
+      if (known.has(name)) continue;
+      const why = FIELDS_NOT_FOR_AGENTS.find(([names, where]) => names.includes(name) && where.test(route));
+      if (why) used.add(why); else missing.push(`${route}: ${name}`);
+    }
+  }
+  assert.deepEqual(missing, []);
+  assert.deepEqual(FIELDS_NOT_FOR_AGENTS.filter((why) => !used.has(why)).map(([names]) => names), [], 'reasons that are not needed any more');
+
+  // A tool that says it uses a route really calls it.
+  const shape = (path) => path.replace(/\$\{[^}]*\}|:[a-zA-Z]+/g, '*');
+  const source = ['tools.js', 'testTools.js'].map((file) => readFileSync(new URL(`../src/mcp/${file}`, import.meta.url), 'utf8')).join('\n');
+  const called = new Set([...source.matchAll(/['`](\/[^'`\s]*)['`]/g)].map(([, path]) => shape(path)));
+  const direct = ['POST /endpoints/:id/requests/wait']; // through waitForRequest
+  assert.deepEqual([...new Set(TOOLS.flatMap((tool) => tool.routes))].filter((route) => !direct.includes(route) && !called.has(shape(route.split(' ')[1]))), []);
 });
 
 test('presets decide as documented, and reading captured data raises the bar', () => {
@@ -265,6 +300,149 @@ test('agents use packs, imports and searches', async (t) => {
   assert.equal(made.imported, 1);
   assert.equal((await call('manage_mock_state', { endpointId: endpoints[0].id, action: 'reset' })).ok, true);
   assert.equal((await call('export_config')).endpoints.length, 3);
+});
+
+test('an agent sets what the screen sets: answers, checks, recording, signatures and callbacks', async (t) => {
+  const app = await boot(t);
+  const { call: ask } = await connect(t, app, (await agent(app, { preset: 'full' })).token);
+  // Reading what was captured makes an agent ask more often, so another one does that.
+  const reader = await connect(t, app, (await agent(app, { preset: 'full' })).token);
+  const call = async (name, args) => { const result = await ask(name, args); assert.equal(result.code, undefined, `${name}: ${JSON.stringify(result)}`); return result; };
+  const approved = async (name, args, title) => {
+    const { code, approvalId } = await ask(name, args);
+    assert.equal(code, 'approval_pending', `${name} ${JSON.stringify(args)}`);
+    assert.match((await api(app, 'GET', '/approvals?status=pending')).json.find((item) => item.id === approvalId).title, title);
+    await decideAs(app, approvalId, 'approve');
+    return call(name, args);
+  };
+  const post = (slug, body = '{}', headers = {}) => fetch(`${app.ingestUrl}/${slug}`, { method: 'POST', body, headers: { 'content-type': 'application/json', ...headers } });
+
+  // The answer of a webhook, and the token Meta asks for, which stays when the answer changes.
+  const hook = await call('create_endpoint', { type: 'inspector', name: 'Hook', answer: { status: 202, body: '{"ok":true}' }, validation: { schema: { type: 'object', required: ['id'] }, reject: true } });
+  assert.equal((await post('hook')).status, 422);
+  assert.equal((await post('hook', '{"id":1}')).status, 202);
+  await call('set_endpoint_security', { endpointId: hook.id, generateSecret: 'verify_token' });
+  await call('update_endpoint', { endpointId: hook.id, validation: null, answer: { status: 203 } });
+  const { verifyToken } = app.store.getEndpoint(hook.id).answer;
+  assert.ok(verifyToken.length > 20);
+  assert.equal(await (await fetch(`${app.ingestUrl}/hook?hub.mode=subscribe&hub.challenge=42&hub.verify_token=${verifyToken}`)).text(), '42');
+  assert.equal((await post('hook')).status, 203);
+  const seen = await call('get_endpoint', { endpointId: hook.id });
+  assert.deepEqual([seen.answer.verifyTokenConfigured, seen.validation, JSON.stringify(seen).includes(verifyToken)], [true, null, false]);
+  assert.ok(!JSON.stringify(await reader.call('export_requests', { endpointId: hook.id })).includes(verifyToken));
+  await approved('update_endpoint', { endpointId: hook.id, answer: null }, /Remove the answer/);
+  assert.equal(app.store.getEndpoint(hook.id).answer, null);
+
+  // The first route of a mock, not only those added later.
+  const mock = await call('create_endpoint', { type: 'mock', name: 'Mock', method: 'POST', path: '/pay', scenarios: [{ name: 'A', status: 201 }, { name: 'B', status: 202 }], selection: { random: true } });
+  assert.equal((await call('get_endpoint', { endpointId: mock.id })).selection.random, true);
+  await call('update_endpoint', { endpointId: mock.id, selection: { random: false }, mode: 'sequence' });
+  assert.deepEqual([(await post('mock/pay')).status, (await post('mock/pay')).status], [201, 202]);
+
+  // Passing calls on to a real API, and keeping less, are for the person to decide.
+  await approved('update_endpoint', { endpointId: mock.id, record: { target: 'https://real.example', mode: 'fallback' } }, /Let Mock call https:\/\/real\.example/);
+  assert.equal((await call('get_endpoint', { endpointId: mock.id })).record.mode, 'fallback');
+  assert.equal((await call('update_endpoint', { endpointId: mock.id, record: null })).id, mock.id);
+  assert.equal((await call('update_endpoint', { endpointId: hook.id, retention: { maxAgeDays: 0, maxRequests: 0, maxMegabytes: 0 } })).id, hook.id);
+  await approved('update_endpoint', { endpointId: hook.id, retention: { maxRequests: 5 } }, /Keep less history/);
+  assert.equal((await call('update_endpoint', { endpointId: hook.id, retention: { maxRequests: 50 } })).id, hook.id);
+  // Two questions in one call are asked as one, with both consequences.
+  const both = await ask('update_endpoint', { endpointId: hook.id, forwardTarget: 'https://partner.example/a', retention: { maxRequests: 1 } });
+  const question = (await api(app, 'GET', '/approvals?status=pending')).json.find((item) => item.id === both.approvalId);
+  assert.deepEqual([question.title, question.destination, question.repeatable], ['Change Hook', 'https://partner.example', false]);
+  assert.match(question.effects.join('. '), /copied there.*are deleted/);
+  await call('update_endpoint', { endpointId: hook.id, forwardOptions: { timeoutMs: 1234 } });
+  assert.equal((await call('get_endpoint', { endpointId: hook.id })).forwardOptions.timeoutMs, 1234);
+
+  // A signature of one's own making, and a new secret while the old one still works.
+  const own = { enabled: true, provider: 'custom', algo: 'sha512', encoding: 'base64', header: 'X-Sum', prefix: 'v1=' };
+  await call('set_endpoint_security', { endpointId: hook.id, signature: own, generateSecret: 'signature' });
+  const secretOf = (field = 'secret') => app.store.getEndpoint(hook.id).config.hmac[field];
+  const first = secretOf();
+  const signedWith = (secret) => post('hook', '{"id":2}', { 'x-sum': `v1=${createHmac('sha512', secret).update('{"id":2}').digest('base64')}` }).then((r) => r.status);
+  assert.equal(await signedWith(first), 200);
+  await call('set_endpoint_security', { endpointId: hook.id, generateSecret: 'signature', keepPrevious: true });
+  assert.notEqual(secretOf(), first);
+  assert.deepEqual([await signedWith(first), await signedWith(secretOf())], [200, 200]);
+  await call('set_endpoint_security', { endpointId: hook.id, forgetPrevious: true });
+  assert.deepEqual([await signedWith(first), await signedWith(secretOf())], [401, 200]);
+  assert.equal((await ask('set_endpoint_security', { endpointId: hook.id, signature: { payloadTemplate: '{timestamp}' } })).code, 'approval_pending');
+
+  // A callback that signs as its webhook expects; pointed elsewhere, it forgets the secret.
+  await call('set_endpoint_security', { endpointId: hook.id, auth: { enabled: true, method: 'bearer' }, generateSecret: 'auth' });
+  const [scenario] = (await call('get_endpoint', { endpointId: mock.id })).scenarios;
+  const callback = await call('configure_async_events', { endpointId: mock.id, scenarioId: scenario.id, name: 'Paid', url: `${app.ingestUrl}/hook`, payload: '{"id":3}', timeoutMs: 2000, retryBaseDelayMs: 500 });
+  assert.deepEqual([callback.request.timeoutMs, callback.schedule.retryBaseDelayMs], [2000, 500]);
+  const sendNow = async (args) => {
+    const { id } = await call('run_async_flow', { endpointId: mock.id, ...args });
+    for (let i = 0; i < 100; i++) { const run = await reader.call('list_deliveries', { runId: id }); if (!['scheduled', 'running'].includes(run.status)) return run; await new Promise((r) => setTimeout(r, 30)); }
+    throw new Error('The callbacks did not end');
+  };
+  assert.equal((await sendNow({ scenarioId: scenario.id })).jobs[0].attempts[0].responseStatus, 401);
+  const signed = await call('set_endpoint_security', { endpointId: mock.id, asyncEventId: callback.id, asReceiver: true });
+  assert.ok(!JSON.stringify(signed).includes(secretOf()));
+  const run = await sendNow({ scenarioId: scenario.id });
+  assert.equal(run.jobs[0].attempts[0].responseStatus, 200);
+  assert.equal((await sendNow({ runId: run.id })).jobs[0].attempts[0].responseStatus, 200);
+  assert.ok(!JSON.stringify(await call('get_endpoint', { endpointId: mock.id })).includes(secretOf()));
+  const other = await make(app, { type: 'inspector', name: 'Other', slug: 'other' });
+  await call('configure_async_events', { endpointId: mock.id, id: callback.id, url: `${app.ingestUrl}/other` });
+  assert.deepEqual([app.store.getScenarioEvent(callback.id).request.hmac.secret, app.store.getScenarioEvent(callback.id).request.auth.token], ['', '']);
+  await approved('configure_async_events', { endpointId: mock.id, id: callback.id, url: 'https://partner.example/in' }, /Send callbacks of Mock/);
+  assert.equal((await ask('set_endpoint_security', { endpointId: mock.id, asyncEventId: callback.id, asReceiver: true })).code, 'invalid');
+  assert.equal((await call('get_endpoint', { endpointId: other.id })).id, other.id);
+});
+
+test('an agent tests an app directly, with signed events, and looks closer at what came', async (t) => {
+  const app = await boot(t);
+  const got = [];
+  const handler = http.createServer((q, res) => { let body = ''; q.on('data', (part) => { body += part; }); q.on('end', () => { const { status } = checkSignature('stripe', 'whsec_for-this-test', q, body); got.push({ url: q.url, authorization: q.headers.authorization }); res.writeHead(status); res.end('{"seen":true}'); }); });
+  await new Promise((r) => handler.listen(0, '127.0.0.1', r));
+  t.after(() => { handler.closeAllConnections(); handler.close(); });
+  const target = `http://127.0.0.1:${handler.address().port}/webhooks/stripe`;
+  const hook = await make(app, { type: 'inspector', name: 'Stripe', slug: 'stripe', auth: 'bearer', authToken: 'only-for-sidegate', hmac: { enabled: true, provider: 'stripe', algo: 'sha256', header: 'Stripe-Signature', encoding: 'hex', secret: 'whsec_for-this-test' } });
+  const plain = await make(app, { type: 'inspector', name: 'Plain', slug: 'plain' });
+  const { call } = await connect(t, app, (await agent(app)).token);
+
+  const sent = await call('send_test_event', { endpointId: hook.id, target, provider: 'stripe', type: 'payment_intent.succeeded' });
+  assert.deepEqual([sent.status, sent.signed, sent.note, sent.requestId], [200, true, undefined, null]);
+  assert.deepEqual(got, [{ url: '/webhooks/stripe', authorization: undefined }]);
+  assert.equal((await call('send_test_event', { endpointId: hook.id, target, path: '/x' })).code, 'invalid');
+  const unsigned = await call('send_test_event', { endpointId: plain.id, target, provider: 'stripe' });
+  assert.equal(unsigned.status, 401);
+  assert.match(unsigned.note, /Nothing was signed/);
+  const report = await call('simulate_deliveries', { endpointId: hook.id, target, provider: 'stripe', copies: 2, duplicates: 1, badSignatures: 2 });
+  assert.deepEqual([report.delivered, report.signed, report.badSignaturesAccepted, report.note], [2, true, 0, undefined]);
+  assert.match((await call('simulate_deliveries', { target, provider: 'stripe' })).note, /Nothing was signed/);
+  assert.equal((await call('send_test_event', { endpointId: hook.id, target: 'https://elsewhere.example/x' })).code, 'approval_pending');
+
+  // Two requests side by side, and what was sent again.
+  const send = (body, headers) => fetch(`${app.ingestUrl}/plain?v=${headers['x-n']}`, { method: 'POST', body, headers: { 'content-type': 'application/json', ...headers } });
+  await send('{"n":1}', { 'x-n': '1', 'x-api-key': 'key-number-one' });
+  await call('update_endpoint', { endpointId: plain.id, answer: { status: 201, body: '{"made":true}' } });
+  await send('{"n":2}', { 'x-n': '2', 'x-api-key': 'key-number-two' });
+  const [newer, older] = (await call('search_requests', { endpointId: plain.id })).requests;
+  const compared = await call('compare_requests', { first: newer.id, second: older.id });
+  assert.deepEqual([compared.older, compared.newer, compared.status], [older.id, newer.id, { older: 200, newer: 201 }]);
+  assert.ok(compared.untrusted.changes.some((line) => line.startsWith('+') && line.includes('2')));
+  assert.ok(compared.untrusted.headers.includes('+ x-n: 2'));
+  assert.deepEqual(compared.untrusted.query, ['- v: 1', '+ v: 2']);
+  assert.ok(compared.untrusted.response.some((line) => line.includes('made')));
+  assert.ok(!JSON.stringify(compared).includes('key-number'));
+  const replayed = await call('replay_request', { requestId: older.id, target });
+  await decideAs(app, replayed.approvalId, 'approve');
+  await call('replay_request', { requestId: older.id, target });
+  const { replays } = await call('get_request', { requestId: older.id });
+  assert.deepEqual([replays.length, replays[0].status, replays[0].untrusted.body], [1, 401, '{"seen":true}']);
+
+  // Several at once, and how a workspace looks.
+  const removal = { endpointId: plain.id, requestIds: [older.id, newer.id] };
+  const asked = await call('delete_captured_data', removal);
+  await decideAs(app, asked.approvalId, 'approve');
+  assert.equal((await call('delete_captured_data', removal)).deleted, 2);
+  const styled = await call('manage_workspace', { kind: 'workspace', name: 'Looks', icon: 'rocket', color: '#238636' });
+  assert.deepEqual([styled.icon, styled.color], ['rocket', '#238636']);
+  assert.equal((await call('manage_workspace', { kind: 'workspace', id: styled.id, color: '#6ea8fe' })).color, '#6ea8fe');
 });
 
 test('stopping agents takes effect at once and survives in storage', async (t) => {
@@ -570,4 +748,97 @@ test('an agent installed without its token is suggested what was decided for it'
   const { json: accepted } = await api(app, 'PATCH', `/agents/${pending.id}`, { approve: true });
   assert.deepEqual([accepted.status, accepted.preset, accepted.scopes.run], ['active', 'read', 'ask']);
   assert.ok(!(await api(app, 'GET', '/agents')).json.agents.some((item) => item.id === ready.id), 'the prepared one is replaced');
+});
+
+test('what an agent weakens, passes on, cuts or deletes is asked, masked or refused', async (t) => {
+  const app = await boot(t);
+  const { call: ask } = await connect(t, app, (await agent(app, { preset: 'full' })).token);
+  const reader = await connect(t, app, (await agent(app, { preset: 'full' })).token);
+  const asked = async (name, args, about) => {
+    const { code, approvalId } = await ask(name, args);
+    assert.equal(code, 'approval_pending', `${name} ${JSON.stringify(args)}`);
+    const { title, summary, effects } = (await api(app, 'GET', '/approvals?status=pending')).json.find((item) => item.id === approvalId);
+    assert.match([title, summary, ...effects].join('. '), about);
+    return approvalId;
+  };
+  const refused = async (name, args, about) => { const { code, message } = await ask(name, args); assert.match(`${code}: ${message}`, about, `${name} ${JSON.stringify(args)}`); };
+
+  // Without the time in the signature, or the content, one seen once is good for ever.
+  const custom = await make(app, { type: 'inspector', name: 'Custom', slug: 'custom', hmac: { enabled: true, provider: 'custom', secret: 'person-secret-1', payloadTemplate: '{timestamp}.{body}', timestampHeader: 'X-Ts', tolerance: 300, reject: true } });
+  await asked('set_endpoint_security', { endpointId: custom.id, signature: { payloadTemplate: '1700000000.{body}', timestampHeader: '' } }, /old signatures/);
+  await asked('set_endpoint_security', { endpointId: custom.id, signature: { payloadTemplate: '{body}' } }, /old signatures/);
+  const stripe = await make(app, { type: 'inspector', name: 'Stripe', slug: 'stripe', hmac: { enabled: true, provider: 'stripe', secret: 'whsec_person_1', reject: true } });
+  await asked('set_endpoint_security', { endpointId: stripe.id, signature: { provider: 'mercadopago' } }, /check of the content/);
+
+  // Credentials go along with what is passed on, also to a program on this computer.
+  const locked = await make(app, { type: 'mock', name: 'Locked', slug: 'locked', method: 'POST', path: '/', auth: { enabled: true, method: 'bearer', token: 'person-token-abcdef-123' } });
+  await asked('update_endpoint', { endpointId: locked.id, record: { target: 'http://127.0.0.1:9', mode: 'record' } }, /sign in with is sent there/);
+
+  // A part of a text never shows part of a credential.
+  await fetch(`${app.ingestUrl}/locked`, { method: 'POST', headers: { authorization: 'Bearer person-token-abcdef-123', 'x-note': `${'n'.repeat(478)} person-token-abcdef-123` }, body: JSON.stringify({ copy: 'person-token-abcdef-123' }) });
+  await fetch(`${app.ingestUrl}/locked`, { method: 'POST', headers: { authorization: 'Bearer person-token-abcdef-123' }, body: '{}' });
+  const [second, first] = app.store.listRequests({ endpointId: locked.id }).map((r) => r.id);
+  for (let bodyOffset = 0; bodyOffset < 40; bodyOffset++) assert.doesNotMatch(JSON.stringify(await reader.call('get_request', { requestId: first, bodyOffset })), /token-abc|abcdef|-123/);
+  assert.doesNotMatch(JSON.stringify(await reader.call('compare_requests', { first, second })), /person-|"- "/);
+  assert.doesNotMatch(JSON.stringify(await reader.call('search_everything', { text: 'copy' })), /person-/);
+  assert.doesNotMatch(JSON.stringify(await reader.call('search_requests', { endpointId: locked.id, search: 'copy' })), /person-/);
+
+  // Several at once are a history.
+  await asked('delete_captured_data', { endpointId: locked.id, requestIds: [first, second] }, /Pinned ones among them/);
+
+  // Said wrongly, or without effect: told before a person is asked.
+  await refused('update_endpoint', { endpointId: stripe.id, forwardTarget: 'localhost:3000/webhook' }, /http/);
+  await refused('update_endpoint', { endpointId: stripe.id, record: { target: 'https://real.example', mode: 'record' } }, /only for an HTTP mock/);
+  await refused('update_endpoint', { endpointId: locked.id, answer: { status: 200 } }, /only for a webhook/);
+  await refused('create_endpoint', { type: 'mock', protocol: 'websocket', name: 'Socket', validation: { schema: {} } }, /only for webhooks/);
+  await refused('send_test_event', { endpointId: stripe.id, target: 'localhost:3000/webhook' }, /http/);
+  await refused('simulate_deliveries', { target: 'localhost:3000/webhook' }, /http/);
+  await asked('send_test_event', { endpointId: stripe.id, target: 'https://partner.example/x', sign: false }, /without a signature/);
+  await refused('manage_workspace', { kind: 'project', name: 'P', icon: 'zap' }, /Only a workspace/);
+  await refused('set_endpoint_security', { endpointId: stripe.id, keepPrevious: true }, /generateSecret/);
+
+  // The question about public access is not lost behind another one.
+  app.store.setFunnel({ active: true });
+  await api(app, 'PATCH', `/endpoints/${stripe.id}`, { forwardTarget: 'https://known.example', rate: { enabled: true, limit: 5 } });
+  await asked('update_endpoint', { endpointId: stripe.id, rate: { enabled: false }, ruleMatch: 'all' }, /rate limiting.*Public access is on/);
+  app.store.setFunnel({ active: false });
+});
+
+test('callbacks sent again carry the data of the request, and stay where they were set up to go', async (t) => {
+  const app = await boot(t);
+  const { call } = await connect(t, app, (await agent(app, { preset: 'full' })).token);
+  const hook = await make(app, { type: 'inspector', name: 'Hook', slug: 'hook', hmac: { enabled: true, provider: 'github', secret: 'person-secret-2', algo: 'sha1', header: 'X-Hub-Signature', reject: true } });
+  const away = await make(app, { type: 'inspector', name: 'Away', slug: 'away' });
+  const mock = await make(app, { type: 'mock', name: 'Mock', slug: 'mock', method: 'POST', path: '/orders/:id' });
+  const scenarioId = mock.scenarios[0].id;
+  const event = (await call('configure_async_events', { endpointId: mock.id, scenarioId, name: 'Paid', url: `${app.ingestUrl}/hook/{{request.body.p}}`, payload: '{"order":"{{params.id}}","at":"{{request.body.p}}"}' }));
+  const eventId = app.store.listScenarioEvents(scenarioId)[0].id;
+  assert.ok(event);
+  const settled = async (runId) => { for (let i = 0; i < 100; i++) { const run = app.store.getEventRun(runId, { details: true }); if (run.finishedAt) return run; await new Promise((resolve) => { setTimeout(resolve, 50); }); } throw new Error('not finished'); };
+  const order = async (p) => { await fetch(`${app.ingestUrl}/mock/orders/7`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ p }) }); return settled(app.store.listEventRuns({ endpointId: mock.id })[0].id); };
+
+  // As its webhook expects: with its own header and algorithm.
+  assert.match((await call('set_endpoint_security', { endpointId: mock.id, asyncEventId: eventId, asReceiver: true })).note, /expects/);
+  const run = await order('a');
+  assert.equal(run.status, 'completed', JSON.stringify(run.jobs));
+  assert.equal(app.store.listRequests({ endpointId: hook.id })[0].signature, 'valid');
+  // A finished run forgot the request, which is still there to be read.
+  const again = await settled((await call('run_async_flow', { endpointId: mock.id, runId: run.id })).id);
+  assert.equal(again.status, 'completed', JSON.stringify(again.jobs));
+  assert.deepEqual(app.store.listRequests({ endpointId: hook.id }).map((r) => app.store.getRequest(r.id).body), ['{"order":"7","at":"a"}', '{"order":"7","at":"a"}']);
+  assert.equal((await call('run_async_flow', { endpointId: mock.id, runId: run.id, request: { body: {} } })).code, 'invalid');
+  app.store.deleteRequest(run.requestId);
+  assert.match((await call('run_async_flow', { endpointId: mock.id, runId: run.id })).message, /is gone/);
+  // Sample data of a try is kept with it.
+  const tried = await settled((await call('run_async_flow', { endpointId: mock.id, scenarioId, request: { body: { p: 'sample' } } })).id);
+  assert.match(JSON.stringify((await settled((await call('run_async_flow', { endpointId: mock.id, runId: tried.id })).id)).jobs), /hook\/sample/);
+
+  // What a request brings cannot lead to another endpoint.
+  assert.equal((await order('../away')).status, 'completed_with_failures');
+  assert.equal(app.store.listRequests({ endpointId: away.id }).length, 0);
+
+  // A callback takes only what it can use.
+  for (const args of [{ asReceiver: true, generateSecret: 'signature' }, { signature: { payloadTemplate: '{body}' } }, { signature: { provider: 'meta' } }, { forgetPrevious: true }]) {
+    assert.equal((await call('set_endpoint_security', { endpointId: mock.id, asyncEventId: eventId, ...args })).code, 'invalid', JSON.stringify(args));
+  }
 });

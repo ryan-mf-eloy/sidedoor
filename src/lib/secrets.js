@@ -41,7 +41,7 @@ export function storedSecrets(db, minLength = 6) {
     if (auth && auth.pass) found.add(Buffer.from(`${auth.user || ''}:${auth.pass}`).toString('base64'));
   };
   const read = (text) => { try { return JSON.parse(text) || {}; } catch { return {}; } };
-  for (const row of db.prepare('SELECT config_auth, config_hmac FROM endpoints').all()) add(read(row.config_auth), read(row.config_hmac));
+  for (const row of db.prepare('SELECT config_auth, config_hmac, answer FROM endpoints').all()) { add(read(row.config_auth), read(row.config_hmac)); add({ token: read(row.answer).verifyToken }); }
   for (const row of db.prepare('SELECT request_config FROM scenario_events').all()) { const c = read(row.request_config); add(c.auth, c.hmac); }
   for (const row of db.prepare('SELECT variables FROM test_environments').all()) for (const item of read(row.variables).items || []) if (item.secret && String(item.value).length >= minLength) found.add(String(item.value));
   return found;

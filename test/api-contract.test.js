@@ -124,6 +124,11 @@ test('retention removes old requests, keeps pinned ones and fixes counters', asy
   while (app.store.purgeExpired());
   assert.deepEqual((await api(app, 'GET', `/endpoints/${ep.id}/requests/page`)).json.items.map((r) => r.seq), [6, 5, 1]);
   assert.equal((await api(app, 'GET', `/endpoints/${ep.id}`)).json.requestCount, 3);
+  // The megabytes of one endpoint are its own: the newest that fit stay.
+  const heavy = await create(app, { type: 'inspector', name: 'Heavy', slug: 'heavy', retention: { maxRequests: 0, maxMegabytes: 1 } });
+  for (let i = 0; i < 4; i++) await fetch(`${app.ingestUrl}/heavy`, { method: 'POST', body: 'x'.repeat(400_000) });
+  while (app.store.purgeExpired());
+  assert.deepEqual((await api(app, 'GET', `/endpoints/${heavy.id}/requests/page`)).json.items.map((r) => r.seq), [4, 3]);
   await api(app, 'PATCH', '/storage/retention', { maxAgeDays: 1 });
   while (app.store.purgeExpired(Date.now() + 2 * 86400000));
   assert.equal((await api(app, 'GET', `/endpoints/${ep.id}/requests/page`)).json.total, 1);

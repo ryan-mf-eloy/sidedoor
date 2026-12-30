@@ -90,7 +90,7 @@ export const testTools = [
   {
     name: 'list_tests', scopes: ['read'], annotations: READ, title: 'Tests and their last result',
     description: 'End-to-end tests of a workspace with their last result, and the environments they can run in. With testId, one test written out in full.',
-    routes: ['GET /tests', 'GET /tests/:id', 'GET /tests/:id/source'], input: obj({ workspaceId: str(), testId: str(), search: str() }),
+    routes: ['GET /tests', 'GET /tests/:id'], input: obj({ workspaceId: str(), testId: str(), search: str() }),
     async run({ workspaceId, testId, search }, api) {
       if (testId) { const test = await api.call('GET', `/tests/${testId}`); return { id: test.id, version: test.version, name: test.name, source: sourceOf(test) }; }
       const { tests, environments, environmentId } = await api.call('GET', '/tests', { query: { workspace: api.workspace(workspaceId) } });
