@@ -201,6 +201,7 @@ export const ROUTES = {
   'GET /requests/overview': read('Traffic over time'),
   'GET /requests/:id': read('One captured request', { owner: 'request' }),
   'PATCH /requests/:id': write('request', 'updated', 'Pin a request so that it is never cleaned up, or write a note on it', obj({ pinned: bool(), annotation: text({ maxLength: 10_000 }) }), { owner: 'request' }),
+  'POST /endpoints/:id/requests/delete': write('request', 'deleted', 'Delete several requests', obj({ ids: list(str(), { maxItems: 1000 }) }, ['ids']), { owner: 'endpoint' }),
   'DELETE /requests/:id': write('request', 'deleted', 'Delete one request', none, { owner: 'request' }),
   'GET /requests/:id/body': read('The original bytes of a request body', { owner: 'request' }),
   'GET /requests/:id/replays': read('Earlier replays of a request', { owner: 'request' }),

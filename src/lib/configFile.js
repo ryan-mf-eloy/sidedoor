@@ -127,9 +127,11 @@ export function fillVariables(value, env, missing) {
 export function diffConfig(store, workspaceId, doc, { prune = false, env = {} } = {}) {
   const current = new Map(exportConfig(store, workspaceId).endpoints.map((ep) => [ep.slug, ep]));
   const normal = (v) => JSON.stringify(sortKeys(v));
+  const missing = new Set();
   const out = { create: [], update: [], unchanged: [], remove: [] };
   for (const ep of doc.endpoints) {
     const now = current.get(ep.slug);
+    const filled = fillVariables(ep, env, missing);
     if (!now) out.create.push({ slug: ep.slug, name: ep.name });
     else {
       const keys = [...new Set([...Object.keys(now), ...Object.keys(ep)])].filter((k) => normal(now[k]) !== normal(ep[k]));
@@ -138,11 +140,12 @@ export function diffConfig(store, workspaceId, doc, { prune = false, env = {} } 
       // recognised by fingerprint.
       const row = store.getEndpointBySlug(ep.slug);
       const applied = row && row.applied ? JSON.parse(row.applied) : {};
-      const known = applied.file === fingerprint(fillVariables(ep, env, new Set())) && applied.current === fingerprint(now);
+      const known = applied.file === fingerprint(filled) && applied.current === fingerprint(now);
       if (keys.length && !known) out.update.push({ slug: ep.slug, name: ep.name, changes: keys }); else out.unchanged.push({ slug: ep.slug });
     }
     current.delete(ep.slug);
   }
+  out.missingVariables = [...missing];
   if (prune) out.remove = [...current.values()].map((ep) => ({ slug: ep.slug, name: ep.name }));
   return out;
 }

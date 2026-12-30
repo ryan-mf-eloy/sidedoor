@@ -910,6 +910,10 @@ export function createApiRouter() {
     if (!ctx.store.getRawEndpoint(params.id)) throw new ApiError(404, 'Endpoint not found');
     return ctx.store.pageRequests({ ...query, endpointId: params.id });
   });
+  r.post('/endpoints/:id/requests/delete', ({ ctx, params, body }) => {
+    if (!ctx.store.getRawEndpoint(params.id)) throw new ApiError(404, 'Endpoint not found');
+    return { deleted: ctx.store.tx(() => body.ids.filter((id) => ownerOf(ctx.store, 'request', id).endpointId === params.id && ctx.store.deleteRequest(id)).length) };
+  });
   r.delete('/endpoints/:id/requests', ({ ctx, params }) => {
     if (!ctx.store.getRawEndpoint(params.id)) throw new ApiError(404, 'Endpoint not found');
     ctx.store.clearRequests(params.id);
@@ -1051,5 +1055,5 @@ function funnelPayload(ctx, state) {
     signed: !!e.config.hmac.enabled, url: epUrls(ctx, e).public || epUrls(ctx, e).local,
     requestCount: e.request_count,
   }));
-  return { providers: ['tailscale', ...Object.keys(TUNNELS)], state: state || store.getFunnel(), history: store.listFunnelHistory(20), exposed, baseUrls: baseUrls(ctx) };
+  return { setup: ctx.tailscale.setup || null, providers: ['tailscale', ...Object.keys(TUNNELS)], state: state || store.getFunnel(), history: store.listFunnelHistory(20), exposed, baseUrls: baseUrls(ctx) };
 }

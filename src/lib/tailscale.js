@@ -26,6 +26,18 @@ export function parseStatus(json) {
   return { dnsName: dns, machine, tailnet, baseUrl: dns ? `https://${dns}` : null, region: d.Self.Relay || '' };
 }
 
+// What is still missing before Funnel can work. null means it cannot be told.
+export function readSetup({ code, stdout, stderr = '', error = '' }) {
+  const text = `${stderr} ${error}`;
+  if (code !== 0 && /ENOENT|not found/i.test(text)) return { installed: false, connected: false, https: null, funnel: null };
+  let d = null;
+  try { d = JSON.parse(stdout); } catch { /* older or stopped daemon */ }
+  const self = d && d.Self || {};
+  const known = self.CapMap ? Object.keys(self.CapMap) : self.Capabilities || null;
+  const has = (name) => (known ? known.some((cap) => cap === name || cap.endsWith(`/cap/${name}`)) : null);
+  return { installed: true, connected: !!d && d.BackendState === 'Running', https: has('https'), funnel: has('funnel') };
+}
+
 // Parse `tailscale funnel status --json` → is OUR ingest port exposed publicly?
 export function parseFunnelStatus(json, ingestPort) {
   let d;
@@ -66,6 +78,7 @@ export class Tailscale {
     if (statusRes.code === 0) ident = parseStatus(statusRes.stdout);
     else err = (statusRes.stderr || statusRes.error || 'tailscale status failed').trim();
 
+    this.setup = readSetup(statusRes);
     let active = false, baseHost = null;
     const funnelRes = await this.run(['funnel', 'status', '--json']);
     if (funnelRes.code === 0) {

@@ -73,13 +73,14 @@ export async function handleGraphqlHttp(ctx, ep, rc, respond) {
   const store = ctx.store;
   const base = captureBase(ep, rc);
   let signature = null;
+  let note = null; // which fixture answered
   const record = createRecorder(ctx, ep, base, respond);
   const responseType = contentTypeFor(rc.headers.accept);
   const reply = (status, result, headers = {}) => {
     const output = json(result);
     const sent = { 'Content-Type': responseType || 'application/json; charset=utf-8', ...headers };
     const safeOutput = safeRealtimePayload(output, ep.config.realtime.maxPayloadCaptureBytes);
-    record(status, sent, output, { responseHeaders: safeRealtimeHeaders(sent), responseBody: safeOutput.payload, outcome: 'graphql', signature });
+    record(status, sent, output, { responseHeaders: safeRealtimeHeaders(sent), responseBody: safeOutput.payload, outcome: 'graphql', signature, note });
   };
 
   if (!responseType) return reply(406, errorResult('Accept must allow application/graphql-response+json or application/json', 'NOT_ACCEPTABLE'));
@@ -113,5 +114,6 @@ export async function handleGraphqlHttp(ctx, ep, rc, respond) {
   const fixture = selectGraphqlFixture(store.listGraphqlFixtures(ep.id), operation);
   if (!fixture) return reply(200, ep.type === 'inspector' ? inspectorOnlyResult() : fixtureNotFoundResult());
   await sleep(fixture.delayMs);
+  note = `fixture: ${fixture.name}`;
   return reply(200, await fixtureResult(operation, fixture));
 }

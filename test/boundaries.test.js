@@ -14,7 +14,7 @@ import { bootTestApp, api } from './helpers.js';
 import { isLoopbackHost } from '../src/lib/target.js';
 import { matchRule } from '../src/lib/match.js';
 import { slugify } from '../src/lib/ids.js';
-import { parseFunnelStatus } from '../src/lib/tailscale.js';
+import { parseFunnelStatus, readSetup } from '../src/lib/tailscale.js';
 import { matchPath } from '../src/lib/mockPath.js';
 import { problemsWith } from '../src/lib/jsonSchema.js';
 import { planImport } from '../src/lib/importers.js';
@@ -347,6 +347,28 @@ test('small meanings: missing fields, accents, public ports, cached files, open 
   const closed = new Promise((r) => { socket.onclose = r; });
   await ok(app, 'DELETE', `/endpoints/${ws.id}/realtime-sessions?disconnect=1`);
   await closed;
+});
+
+test('what the interface needs to explain is reported', async (t) => {
+  const missing = readSetup({ code: 1, stdout: '', error: 'spawn tailscale ENOENT' });
+  assert.equal(missing.installed, false);
+  const ready = readSetup({ code: 0, stdout: JSON.stringify({ BackendState: 'Running', Self: { CapMap: { https: null, 'https://tailscale.com/cap/funnel': null } } }) });
+  assert.deepEqual(ready, { installed: true, connected: true, https: true, funnel: true });
+  assert.equal(readSetup({ code: 0, stdout: '{"BackendState":"NeedsLogin"}' }).connected, false);
+  const app = await boot(t);
+  const gql = await ok(app, 'POST', '/endpoints', { type: 'mock', protocol: 'graphql', name: 'G', slug: 'g', sdl: 'type Query { a: Int }' });
+  await ok(app, 'POST', `/endpoints/${gql.id}/graphql/fixtures`, { name: 'Answer', operationName: 'Q', response: { data: { a: 1 } } });
+  await post(`${app.ingestUrl}/g`, { query: 'query Q { a }', operationName: 'Q' });
+  const [request] = app.store.listRequests({ endpointId: gql.id });
+  assert.equal(request.note, 'fixture: Answer');
+  const hook = await ok(app, 'POST', '/endpoints', { type: 'inspector', name: 'H', slug: 'h' });
+  for (let i = 0; i < 3; i++) await post(`${app.ingestUrl}/h`, {});
+  const ids = app.store.listRequests({ endpointId: hook.id }).map((r) => r.id);
+  assert.equal((await ok(app, 'POST', `/endpoints/${hook.id}/requests/delete`, { ids: [ids[0], ids[1], request.id] })).deleted, 2);
+  assert.equal(app.store.countRequests(hook.id), 1);
+  assert.equal(app.store.countRequests(gql.id), 1);
+  const diff = await ok(app, 'POST', '/config/diff', { text: 'sidedoor: 1\nendpoints:\n  - { slug: a, type: inspector, auth: { token: "${NOT_SET_X}" } }\n' });
+  assert.deepEqual(diff.missingVariables, ['NOT_SET_X']);
 });
 
 test('an expired pairing cannot be approved', async (t) => {

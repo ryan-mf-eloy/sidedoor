@@ -29,6 +29,7 @@ export class Exposure {
     this.store.setTunnelProcess({});
   }
   get ingestPort() { return this.ingest ? this.ingest() : this.config.ingestPort; }
+  get setup() { return this.tailscale.setup || null; }
   summary() { return this.tailscale.summary(); }
   // While another tunnel is in use, Tailscale must not overwrite its state.
   async refresh() { return this.child ? this.store.getFunnel() : this.tailscale.refresh(); }

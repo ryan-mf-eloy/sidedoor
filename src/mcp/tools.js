@@ -637,7 +637,7 @@ export const TOOLS = [
   {
     name: 'delete_captured_data', scopes: ['delete'], annotations: DESTROY, title: 'Delete captured data',
     description: 'Deletes one request, or the whole request or realtime history of an endpoint.',
-    routes: ['DELETE /requests/:id', 'DELETE /endpoints/:id/requests', 'DELETE /endpoints/:id/realtime-sessions'],
+    routes: ['DELETE /requests/:id', 'POST /endpoints/:id/requests/delete', 'DELETE /endpoints/:id/requests', 'DELETE /endpoints/:id/realtime-sessions'],
     input: obj({ requestId: str(), endpointId: str(), history: oneOf(['requests', 'realtime']) }),
     async guard({ requestId, endpointId: ep, history = 'requests' }, api) {
       if (requestId) return { title: 'Delete one request', summary: `Delete request ${requestId}`, effects: ['Cannot be undone'] };
