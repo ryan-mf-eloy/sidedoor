@@ -24,7 +24,8 @@ function hydrateConfig(row) {
     hmac: { ...defaultHmac(), ...object(row.config_hmac) },
     rate: { ...defaultRate(), ...object(row.config_rate) },
     realtime: { ...defaultRealtimeConfig(), ...object(row.config_realtime) },
-    rules: [].concat(safeParse(row.config_rules, []) || []),
+    // A rule written by hand is on unless it says otherwise.
+    rules: [].concat(safeParse(row.config_rules, []) || []).map((rule) => ({ enabled: true, ...rule })),
     ruleMatch: row.rule_match || 'all',
   };
 }

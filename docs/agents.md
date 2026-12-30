@@ -4,6 +4,8 @@ Sidegate speaks the Model Context Protocol (MCP), so an agent can create mocks,
 send signed events, read what arrived and explain what failed. You decide what
 each agent may do, and the most sensitive actions always wait for you.
 
+![Agents that can be connected](screenshots/agents-connect.webp)
+
 ## Install
 
 Install Sidegate from the repository first, so that the command stays available:
@@ -29,24 +31,45 @@ sidegate mcp install --client claude-code
 | `vscode` | VS Code and GitHub Copilot | its configuration file, or a link in the app |
 | `devin` | Devin Desktop (formerly Windsurf) | `devin mcp add`, or its configuration file |
 | `cline` | Cline | `cline mcp add` |
-| `zed`, `jetbrains`, `goose`, `generic` | others | copy the block shown under **Agents** in the app |
+| `zed`, `jetbrains`, `goose`, `generic` | others | copy the block shown under **AI agents** in the app |
 
 A file is backed up before it is changed, comments and other servers in it are
 kept, and `sidegate mcp uninstall --client <id>` removes the entry again. No
 token is ever written to the configuration of an agent.
 
 The first time the agent starts, it shows a four-digit code. Confirm the same
-code in Sidegate under **Agents** and choose what it may do. If Sidegate is not
+code in Sidegate under **AI agents** and choose what it may do. If Sidegate is not
 running, the agent starts it.
+
+![An agent waiting to be let in, with its code and permissions](screenshots/agents.webp)
+
+You can also do all of this in the app: **AI agents → Connect an agent**.
+
+## What to ask
+
+> Create a mock of this API from its OpenAPI file, with an error for each status it
+> documents.
+
+> Send a Stripe `payment_intent.succeeded` to my webhook, and tell me why my app
+> answered 500.
+
+> Test my handler at `http://localhost:3000/webhooks/stripe` with repeated and forged
+> events.
+
+There are 38 tools, and ready-made prompts for the most common of these tasks.
 
 ### ChatGPT and claude.ai on the web
 
 Assistants in the browser run on their provider's servers and cannot reach your
 computer. Use the desktop or command-line app of the same provider. ChatGPT can
-also go through OpenAI's Secure MCP Tunnel; the command is under **Agents**.
+also go through OpenAI's Secure MCP Tunnel; the command is under **AI agents**.
 Sidegate never serves MCP on its public port.
 
 ## Permissions
+
+When you connect an agent on screen it starts as *Read only*; one that asks for access
+by itself suggests *Build*, and you choose before accepting. Access lasts 30 days unless
+you change that.
 
 | Preset | Read settings | Read captured data | Build | Test | Send elsewhere | Secrets | Delete | Publish |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -74,7 +97,7 @@ the preset:
 
 **Pause agents** stops all of them at once; `sidegate mcp stop` does the same.
 Resuming is only possible on screen. Everything an agent did is listed under
-**Agents → Activity**.
+**AI agents → Activity**.
 
 ## Troubleshooting
 
@@ -84,7 +107,7 @@ sidegate mcp doctor
 
 | What you see | What to do |
 | --- | --- |
-| Only the tool `connect_sidegate` | The agent waits for approval. Confirm its code under **Agents** |
+| Only the tool `connect_sidegate` | The agent waits for approval. Confirm its code under **AI agents** |
 | "Sidegate is not running" | Run `sidegate start`, or check that nothing else uses the port |
-| "This agent is not connected" | Its access was removed. Delete it under **Agents** and start the agent again |
+| "This agent is not connected" | Its access was removed. Delete it under **AI agents** and start the agent again |
 | "Too many calls" | An agent may make 120 calls a minute, 30 of them changes and 10 to other addresses |

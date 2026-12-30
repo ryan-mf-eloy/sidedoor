@@ -7,6 +7,8 @@ All notable changes are listed here. The format follows
 ## [Unreleased]
 
 ### Added
+- Documentation for every part, with a reference of commands, settings and the
+  configuration file. Its links and examples are tested.
 - A new interface: light and dark themes, Portuguese and English, keyboard and
   phone support, notes, selection, saved searches and a command palette.
 - Mock servers with many routes and path parameters, stored values, sequences
@@ -59,5 +61,7 @@ All notable changes are listed here. The format follows
 - Node.js 24.2 or newer is required.
 
 ### Fixed
+- A forwarding rule in a file or sent to the API without `enabled` is on, as a rule of
+  a mock already was.
 - Twilio signatures, Stripe secret rotation, and forwarded compressed responses.
 - Lost webhooks, crashes and freezes caused by unusual payloads.

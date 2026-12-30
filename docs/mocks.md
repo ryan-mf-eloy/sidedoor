@@ -1,7 +1,35 @@
 # Mock servers
 
 A mock server has one address, `http://localhost:4601/<slug>`, and any number of
-routes below it.
+routes below it. Point your app there instead of at the real API.
+
+![A mock with its routes, and the responses of one of them](screenshots/mock-server.webp)
+
+- [Make the first one](#make-the-first-one)
+- [Start from something you have](#start-from-something-you-have)
+- [Routes](#routes)
+- [Responses](#responses)
+- [Rules](#rules)
+- [Failures](#failures)
+- [Callbacks](#callbacks)
+- [Templates](#templates)
+- [Memory](#memory)
+
+## Make the first one
+
+1. **Mock servers → New mock**. Give it a name, a method, a path such as `/orders/:id`
+   and an answer: `{"id": "{{params.id}}", "status": "paid"}`.
+2. Choose **Call it**, or:
+
+   ```bash
+   curl http://localhost:4601/my-api/orders/42
+   ```
+
+3. Add routes, responses and rules under **Behavior**. What was received, and what was
+   answered, is under **Traffic**.
+
+Another method on a known path answers `405`, an unknown path `404`. While a mock has a
+single route, the bare address answers too.
 
 ## Start from something you have
 
@@ -23,21 +51,90 @@ different servers there, so 55 of its 57 operations are imported.
 Turn it off and the recordings answer alone. With *fallback*, only what the mock
 does not know goes out. Bodies of a POST are not told apart.
 
-**Packs** are complete servers: `pix` (from charge to webhook and refund), `llm`
-(an OpenAI-compatible chat API) and `flaky` (one route per kind of failure).
+**Ready-made servers** are complete:
+
+![Ready-made servers: Pix, chat completions and an unreliable API](screenshots/new-mock.webp)
+
+| Server | What it does |
+| --- | --- |
+| `pix` | The Pix API of the Central Bank: create a charge, let the customer pay with `POST /simular/pagar/{txid}`, receive the webhook, read it back, refund it. Texts are in Portuguese |
+| `llm` | An OpenAI-compatible chat API that answers whole or as a stream, with rate limit and overload errors on request |
+| `flaky` | One route per way to fail: slow, cut off, reset, invalid JSON, `429` and then `200` |
 
 ## Routes
 
 `/orders/:id` and `/orders/{id}` are the same. `*` at the end takes the rest of
 the path. The most specific route wins, whatever the order.
 
-A route has scenarios. Which one answers is decided by, in this order: the first
-rule that matches; a random choice by `weight`; the next in the sequence; the
-active scenario. A sequence can count separately for each value of an expression,
-such as `params.id`, and at its end repeat, stay or return to the active scenario.
+A JSON Schema on a route marks requests that do not fit it, or refuses them with `422`.
 
-A scenario can also misbehave: `close`, `reset`, `truncate`, `hang`, `slow` or
-`invalid-json`; wait a random time; or answer as server-sent events.
+## Responses
+
+A route has one or more responses, each with a status, headers, body and delay. Which
+one answers is decided in this order:
+
+1. the first [rule](#rules) that matches;
+2. a random choice by `weight`, if chosen;
+3. the next one, in a sequence;
+4. the active response.
+
+A sequence can count separately for each value of an expression, such as `params.id`,
+and at its end repeat, stay on the last, or return to the active response.
+
+## Rules
+
+![Two rules that pick a response by header and by amount](screenshots/mock-rules.webp)
+
+A rule looks at a header, body field, query parameter, method, path, path parameter or
+[remembered value](#memory). Conditions can be added, of which all or any must hold.
+
+| Comparison | In a file |
+| --- | --- |
+| equals, is not | `equals`, `not_equal` |
+| contains | `contains` |
+| exists, does not exist | `exists`, `not_exists` |
+| matches a regular expression, or not | `regex`, `not_regex` |
+| greater, less | `>`, `<` |
+
+With a rule on a header you choose the answer from your test:
+
+```bash
+curl -i -X POST http://localhost:4601/mock-payments/v1/charges \
+  -H 'authorization: Bearer <token>' \
+  -H 'x-test-scenario: decline' \
+  -H 'content-type: application/json' \
+  -d '{"amount":4990,"currency":"brl"}'
+```
+
+## Failures
+
+A response can also misbehave:
+
+| Failure | What your app sees |
+| --- | --- |
+| `close` | The connection closes without an answer |
+| `reset` | The connection is reset |
+| `truncate` | The answer stops half way |
+| `hang` | No answer at all, until it gives up |
+| `slow` | The answer arrives in small pieces |
+| `invalid-json` | Cut JSON with a correct status |
+
+It can wait a random time, or answer as server-sent events, one by one.
+
+## Callbacks
+
+Real APIs answer, and call you later. Add a callback to a response and Sidegate does
+the same, without holding up the answer.
+
+![Callbacks sent after a call, with each attempt](screenshots/callbacks.webp)
+
+- They run in order, each with a delay, repeats and retries, and can be signed for a
+  provider or carry credentials.
+- Network errors, timeouts, `408`, `425`, `429` and `5xx` are tried again; other
+  answers are final. A callback may therefore arrive more than once, as in real life.
+- They survive a restart. Editing a callback does not change those already waiting.
+- Under **Sent callbacks** you see each attempt, with credentials hidden.
+- The destination must be a fixed address. Redirects are not followed.
 
 ## Templates
 
@@ -65,6 +162,6 @@ cannot come from a request.
 
 ## Memory
 
-The `actions` of a scenario `set`, `add`, `merge` or `delete` values when it answers.
+A mock can remember: what one call creates, another can read. The `actions` of a scenario `set`, `add`, `merge` or `delete` values when it answers.
 Rules can test them with *state*. **Reset** forgets everything and restarts
 sequences.

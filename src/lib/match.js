@@ -80,7 +80,7 @@ export function resolveScenarioRule(rules, ctx) {
 // mode 'any' -> first enabled rule whose condition matches.
 // mode 'all' -> if every enabled rule matches, the first enabled rule wins.
 export function evaluateForwarding(rules, mode, ctx) {
-  const enabled = (rules || []).filter((r) => r.enabled);
+  const enabled = (rules || []).filter((r) => r.enabled !== false);
   if (!enabled.length) return null;
   if (mode === 'all') {
     return enabled.every((r) => matchRule(r, ctx)) ? enabled[0] : null;
