@@ -39,6 +39,11 @@ Publisher**, choose GitHub Actions and enter
 | Organization or user | `ryan-mf-eloy` |
 | Repository | `sidegate` |
 | Workflow filename | `publish.yml` |
+| Allowed actions | tick **`npm publish`**. Only `npm stage publish` is allowed otherwise |
+
+npm does not check these when they are saved. If something is missing, the workflow ends
+with `404 Not Found - PUT`: correct the setting and choose **Re-run failed jobs** there. The
+release can stay.
 
 npm removes this setting if nothing is published through it within two days, so add it
 right before the second release. Once that release has worked, choose **Require
