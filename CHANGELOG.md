@@ -6,6 +6,19 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+- [End-to-end tests](docs/tests.md). A test calls your API, sends signed events, waits for
+  what your app sends to a mock or webhook, steers mocks, talks over WebSocket, and checks
+  all of it. With saved values, environments with secrets, rows of data, loops, retries,
+  conditions, reused tests and a clean-up that always runs.
+- An editor that runs a test before it is saved and shows what happened to each step.
+  Click a value of an answer to check it or to use it later.
+- Tests from Postman, Insomnia, Hoppscotch, Bruno, OpenAPI, HAR, `.http` files and curl,
+  and from requests that were captured.
+- `sidegate test` for the command line and CI: it can start your app, wait for it, and
+  write JUnit, HTML or JSON. Tests and environments are part of `sidegate.yaml`.
+- Tests on a schedule, `test` and `runTests` in the library, and seven tools for agents.
+
 ### Changed
 - Every selector is the program's own component instead of the browser's: lists,
   suggestions while typing, tick boxes and number fields look and behave the same

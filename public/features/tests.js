@@ -15,7 +15,7 @@ const tabs = (current) => h('nav', { class: 'tabs', 'aria-label': t('Tests') }, 
 export function environmentSelect() {
   const { environments, environmentId } = state.tests;
   if (!environments.length) return button(t('Add environment'), () => go('test-environments'), { small: true, kind: 'ghost', icon: 'plus' });
-  return h('span', { class: 'row' }, h('span', { class: 'small muted' }, t('Environment')), select(environmentId || '', [['', t('None')], ...environments.map((env) => [env.id, env.name]), ['+', t('Edit environments…')]], (id) => (id === '+' ? go('test-environments') : chooseEnvironment(id)), { fit: true, 'aria-label': t('Environment') })());
+  return h('span', { class: 'row' }, h('span', { class: 'small muted wide-only' }, t('Environment')), select(environmentId || '', [['', t('None')], ...environments.map((env) => [env.id, env.name]), ['+', t('Edit environments…')]], (id) => (id === '+' ? go('test-environments') : chooseEnvironment(id)), { fit: true, 'aria-label': t('Environment') })());
 }
 
 // ---------------- list ----------------
@@ -51,7 +51,7 @@ function testRow(test) {
       { label: t('Duplicate'), icon: 'copy', run: () => duplicateTest(test) }, { label: t('See as text'), icon: 'eye', run: () => viewSource(test) },
       { label: test.enabled ? t('Leave out of “Run all”') : t('Include in “Run all”'), icon: test.enabled ? 'pause' : 'play', run: () => mutate(async () => { await api.patch(`/tests/${test.id}`, { enabled: !test.enabled }); await loadTests(); }) }, null,
       { label: t('Delete…'), icon: 'trash', danger: true, run: () => deleteTest(test) },
-    ]));
+    ], { small: true }));
 }
 let examples = null;
 function startHere() {

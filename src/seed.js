@@ -8,6 +8,8 @@ import { acquireLock } from './lib/instanceLock.js';
 import { Store } from './store.js';
 import { presetFor } from './lib/hmac.js';
 import { defaultAuth, defaultHmac, defaultRate } from './store.js';
+import { TestStore } from './tests/store.js';
+import { normalize } from './tests/definition.js';
 
 const config = loadConfig();
 let release;
@@ -22,7 +24,7 @@ const store = new Store(db);
 const reset = process.argv.includes('--reset');
 
 function clearAll() {
-  for (const t of ['requests', 'match_rules', 'scenarios', 'endpoints', 'projects', 'funnel_history', 'workspaces']) {
+  for (const t of ['test_runs', 'tests', 'test_environments', 'requests', 'match_rules', 'scenarios', 'endpoints', 'projects', 'funnel_history', 'workspaces']) {
     db.exec(`DELETE FROM ${t}`);
   }
   db.exec("UPDATE funnel_state SET active=0, since=NULL, base_url=NULL, region=NULL, machine=NULL, last_error=NULL WHERE id=1");
@@ -94,6 +96,21 @@ function seedMock(wsId, projectId, def, scenarios, rules, reqCount) {
   return id;
 }
 
+// Tests of the mocks above, so that they work without an app to test.
+function seedTests(workspaceId) {
+  const tests = new TestStore(store);
+  const token = store.getEndpointBySlug('mock-payments').config.auth.token;
+  tests.createEnvironment(workspaceId, { name: 'Local', variables: [{ name: 'paymentsUrl', value: '{{sidegate}}/mock-payments/v1' }, { name: 'paymentsKey', value: token, secret: true }] });
+  const auth = { type: 'bearer', token: '{{paymentsKey}}' };
+  const charge = (amount, checks, more = {}) => ({ request: 'POST {{paymentsUrl}}/charges', auth, body: { amount, currency: 'brl' }, checks, ...more });
+  for (const definition of [
+    { name: 'A charge is created', suite: 'Payments', tags: ['smoke'], description: 'The main path, from the request to what the provider received.', steps: [charge(4990, [{ status: 200 }, { 'body.paid': true }, { 'body.id': { regex: '^ch_' } }, { time: { '<': 1000 } }], { name: 'Charge the card', save: { chargeId: 'body.id' } }), { name: 'The provider was asked once', expect: 'mock-payments', method: 'POST', where: [{ when: 'body', key: 'amount', value: '4990' }], exactly: 1 }] },
+    { name: 'A refused card is explained', suite: 'Payments', tags: ['smoke'], steps: [{ name: 'The next cards are refused', mock: 'mock-payments', respond: 'Card declined' }, charge(4990, [{ status: 402 }, { 'body.error.code': 'card_declined' }], { name: 'Try to charge' })] },
+    { name: 'Amounts are accepted', suite: 'Payments', data: [{ name: 'small', amount: 100 }, { name: 'usual', amount: 4990 }, { name: 'large', amount: 999900 }], steps: [charge('{{amount | number}}', [{ status: 200 }])] },
+    { name: 'Repeated events arrive signed', suite: 'Webhooks', tags: ['webhooks'], steps: [{ name: 'Send the same event three times', event: 'stripe payment_intent.succeeded', to: 'stripe-prod', duplicates: 2 }, { name: 'All three have a valid signature', expect: 'stripe-prod', signature: 'valid', exactly: 3 }] },
+  ]) tests.create(workspaceId, normalize(definition).value);
+}
+
 function run() {
   if (reset) {
     const saved = backupDb(db, config.dbPath, 'reset');
@@ -155,7 +172,9 @@ function run() {
       { name: 'Unauthorized', status: 401, delay: 0, body: { error: 'invalid_token', message: 'Token has expired' } },
     ], [], 28);
 
-  console.log('Seeded 3 workspaces, 2 projects, 6 endpoints and captured requests.');
+  seedTests(wsId);
+
+  console.log('Seeded 3 workspaces, 2 projects, 6 endpoints, 4 tests and captured requests.');
   console.log('Active workspace: Sidegate. Run the app with `npm start`.');
 }
 

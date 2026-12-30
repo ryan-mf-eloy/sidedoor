@@ -1,4 +1,7 @@
-# Tests and CI
+# Use Sidegate in your own tests
+
+To write whole tests in Sidegate itself, see [End-to-end tests](tests.md). This page is about
+using it from test code you already have, in any language.
 
 ## In a JavaScript test
 
@@ -33,6 +36,20 @@ const report = await sd.simulate({
 });
 assert.equal(report.delivered, 20);
 assert.equal(report.badSignaturesAccepted, 0);
+```
+
+Whole flows can be written as steps, and stored tests run from code. A failure is thrown
+with every step that led to it:
+
+```js
+await sd.test({
+  name: 'Refund',
+  steps: [
+    { event: 'stripe charge.refunded', to: 'http://localhost:3000/webhooks/stripe', secret: 'whsec_test' },
+    { request: 'GET http://localhost:3000/orders/7', retry: '5s', checks: [{ 'body.state': 'refunded' }] },
+  ],
+});
+await sd.runTests({ tags: ['smoke'] });        // those of a file given to sd.apply()
 ```
 
 ## In any language

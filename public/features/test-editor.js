@@ -100,7 +100,8 @@ function addMenu(entry, list, label, { small = true, kind = '' } = {}) {
   const add = (type) => { const step = freshStep(type); edit(entry, (f) => { at(f, list).push(step); }); choose(step.id); };
   return menu((props) => h('button', { type: 'button', class: `btn ${small ? 'sm' : ''} ${kind}`, ...props }, icon('plus', { w: 14 }), label), typeItems(add));
 }
-const choose = (id) => { replaceQuery({ ...state.route.query, step: id }); update(); };
+// Below the list on a small screen, so it is brought into view.
+const choose = (id) => { replaceQuery({ ...state.route.query, step: id }); update(); if (window.innerWidth <= 900) requestAnimationFrame(() => requestAnimationFrame(() => { const panel = document.getElementById('step-panel'); if (panel) panel.scrollIntoView({ block: 'start' }); })); };
 function stepButton({ step, path, depth, index, total }, entry, chosen) {
   const outcome = stepOutcome(step.id);
   const wrong = Object.keys(entry.errors).some((key) => key.startsWith(`${path}.`) && !key.startsWith(`${path}.steps.`));
@@ -149,7 +150,7 @@ function stepsPart(test, entry, view) {
       h('div', {}, addMenu(entry, 'steps', t('Add step'), { small: false })),
       h('div', { style: 'margin-top:14px' }, h('h3', {}, t('Clean-up')), h('p', { class: 'small muted' }, t('Always runs at the end, also after a failure.'))),
       value.cleanup.length > 0 && stepList(entry, 'cleanup', chosen), h('div', {}, addMenu(entry, 'cleanup', t('Add clean-up step')))),
-    h('div', { class: 'stack', key: chosen ? chosen.step.id : 'none' }, chosen ? stepPanel(test, entry, chosen) : h('div', { class: 'card' }, h('p', { class: 'muted' }, t('Add a step to begin.')))));
+    h('div', { class: 'stack', id: 'step-panel', key: chosen ? chosen.step.id : 'none' }, chosen ? stepPanel(test, entry, chosen) : h('div', { class: 'card' }, h('p', { class: 'muted' }, t('Add a step to begin.')))));
 }
 
 // ---------------- one step ----------------

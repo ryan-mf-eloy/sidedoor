@@ -69,11 +69,13 @@ function chart(series, period) {
 }
 export function dashboard() {
   const { counts, overview, activity, endpoints } = state;
-  const stat = (label, value, to) => h('a', { class: 'card card-link', href: to }, h('div', { class: 'muted small' }, label), h('div', { class: 'stat' }, number(value || 0)));
+  const stat = (label, value, to, aside) => h('a', { class: 'card card-link', href: to }, h('div', { class: 'row small' }, h('span', { class: 'muted grow' }, label), aside), h('div', { class: 'stat' }, number(value || 0)));
+  const tests = state.tests ? state.tests.tests : [];
+  const failing = tests.filter((test) => test.last && test.last.status === 'failed').length;
   return h('div', { class: 'page' },
     h('div', { class: 'page-head' }, h('h1', { class: 'grow' }, t('Dashboard')), endpoints.length > 0 && [linkButton(t('New webhook'), href('new', { kind: 'webhook' }), { icon: 'plus' }), linkButton(t('New mock'), href('new', { kind: 'mock' }), { icon: 'plus' })]),
     (!endpoints.length || !activity.length) && onboarding(),
-    endpoints.length > 0 && h('div', { class: 'grid3' }, stat(t('Webhooks'), counts.webhooks, href('webhooks')), stat(t('Mock servers'), counts.mocks, href('mocks')), stat(t('Requests stored'), counts.totalRequests, href('settings'))),
+    endpoints.length > 0 && h('div', { class: 'grid3' }, stat(t('Webhooks'), counts.webhooks, href('webhooks')), stat(t('Mock servers'), counts.mocks, href('mocks')), tests.length > 0 && stat(t('Tests'), tests.length, href('tests'), failing > 0 && badge(t('{n} failing', { n: number(failing) }), 'danger')), stat(t('Requests stored'), counts.totalRequests, href('settings'))),
     overview && (overview.total > 0 || activity.length > 0) && h('section', { class: 'card stack' },
       h('div', { class: 'row wrap' }, h('h2', { class: 'grow' }, t('Traffic')), segmented(t('Period'), state.overviewPeriod, [['24h', '24h'], ['7d', t('7 days')], ['30d', t('30 days')]], (period) => { state.overviewPeriod = period; loadDashboard(); update(); })),
       chart(overview.series, overview.period),

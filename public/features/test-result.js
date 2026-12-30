@@ -57,7 +57,10 @@ export function checksView(checks) {
   return h('ul', { class: 'checks' }, checks.map((check, i) => h('li', { key: i, class: check.passed ? '' : 'bad' }, statusSign(check.passed ? 'passed' : 'failed', { size: 14 }), h('span', { class: 'grow break' }, check.label,
     !check.passed && h('span', { class: 'got' }, check.actual === null || check.actual === undefined ? t('Got nothing') : t('Got {value}', { value: typeof check.actual === 'string' ? `“${check.actual}”` : JSON.stringify(check.actual) }), ['matches', 'schema'].includes(check.op) && h('span', { class: 'break' }, ` — ${check.message}`))))));
 }
+// Is there anything to show about a step besides its name?
+const hasMore = (step) => !!(step.checks || step.request || step.response || step.messages || step.summary || step.saved || step.near || (step.message && step.status === 'failed'));
 export function stepDetail(step, id, actions) {
+  if (!hasMore(step) && !step.message) return h('p', { class: 'small muted' }, step.name);
   const failing = (step.checks || []).some((check) => !check.passed);
   const links = (step.requestIds || []).slice(0, 5);
   return h('div', { class: 'stack' },
@@ -74,7 +77,6 @@ export function stepDetail(step, id, actions) {
 }
 
 // ---------------- all of it ----------------
-const hasMore = (step) => !!(step.checks || step.request || step.response || step.messages || step.summary || step.saved || step.near || (step.message && step.status === 'failed'));
 function stepRow(step, id, depth) {
   const key = `open-${id}`;
   const parent = !!step.children;

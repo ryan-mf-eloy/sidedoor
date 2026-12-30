@@ -5,7 +5,8 @@
 **Build and test webhook and API integrations on your own computer.**
 
 Capture and replay webhooks, imitate HTTP, WebSocket, Socket.IO and GraphQL APIs, send
-signed provider events, and let your AI agent do all of it within limits you set.
+signed provider events, test your app from end to end, and let your AI agent do all of it
+within limits you set.
 It runs on your machine and keeps everything in one SQLite file.
 
 [![CI](https://github.com/ryan-mf-eloy/sidegate/actions/workflows/ci.yml/badge.svg)](https://github.com/ryan-mf-eloy/sidegate/actions/workflows/ci.yml)
@@ -45,6 +46,8 @@ not control. Sidegate gives you both sides of the conversation:
 
 - **Receive** what a provider sends, check its signature and see every byte.
 - **Imitate** the provider, with the errors, delays and callbacks you need to handle.
+- **Test** the whole flow: what your app answers, what it sends on, and what it does when
+  the provider fails or repeats itself.
 - **Open a door** to the internet only when a real provider must reach you.
 
 It is a tool for development and tests, not a gateway for production.
@@ -126,6 +129,10 @@ needs `--add-host=host.docker.internal:host-gateway`.
     <td valign="top"><a href="docs/webhooks.md#test-repeats-and-order"><img src="https://raw.githubusercontent.com/ryan-mf-eloy/sidegate/main/docs/screenshots/simulation.webp" alt="Result of repeated, unordered and forged deliveries"></a><br><b>Test repeats and order.</b> Duplicates, retries and forged signatures, on purpose.</td>
   </tr>
   <tr>
+    <td valign="top"><a href="docs/tests.md"><img src="https://raw.githubusercontent.com/ryan-mf-eloy/sidegate/main/docs/screenshots/test-editor.webp" alt="A test with its steps and the answer of one of them"></a><br><b>End-to-end tests.</b> Click a value of an answer to check it.</td>
+    <td valign="top"><a href="docs/tests.md#what-a-run-shows"><img src="https://raw.githubusercontent.com/ryan-mf-eloy/sidegate/main/docs/screenshots/test-run.webp" alt="A failed run with what was expected and what came"></a><br><b>What was expected, and what came,</b> here or in CI.</td>
+  </tr>
+  <tr>
     <td valign="top"><a href="docs/mocks.md"><img src="https://raw.githubusercontent.com/ryan-mf-eloy/sidegate/main/docs/screenshots/mock-server.webp" alt="Routes and responses of a mock"></a><br><b>Mock servers</b> with many routes and as many answers as you need.</td>
     <td valign="top"><a href="docs/mocks.md#rules"><img src="https://raw.githubusercontent.com/ryan-mf-eloy/sidegate/main/docs/screenshots/mock-rules.webp" alt="Rules that pick a response"></a><br><b>Rules</b> pick the answer from what was sent.</td>
   </tr>
@@ -158,8 +165,9 @@ Light or dark, with the keyboard alone, and on a phone:
 | **[Ways in](docs/mocks.md#start-from-something-you-have)** | OpenAPI, Swagger, Postman, HAR, curl, recording of a real API, and ready-made Pix, chat and unreliable servers |
 | **[Provider events](docs/webhooks.md#send-signed-events)** | A catalogue of signed events, and deliveries with duplicates, retries, disorder and forged signatures |
 | **[Realtime](docs/realtime.md)** | WebSocket, Socket.IO 4 and GraphQL with subscriptions |
-| **[AI agents](docs/agents.md)** | An MCP server with 38 tools and installers for Claude, ChatGPT and Codex, Gemini, Cursor, VS Code and others; permissions, approvals and a record of what they did |
-| **[Tests and CI](docs/testing.md)** | A library for JavaScript tests, `sidegate.yaml` in Git, a command line, and an API with an OpenAPI description |
+| **[AI agents](docs/agents.md)** | An MCP server with 45 tools and installers for Claude, ChatGPT and Codex, Gemini, Cursor, VS Code and others; permissions, approvals and a record of what they did |
+| **[End-to-end tests](docs/tests.md)** | Requests, signed events, expected calls, mocks and WebSocket in one test; checks, variables, environments, data rows, loops and retries; schedule; import from Postman, Insomnia, OpenAPI, HAR and others; JUnit and HTML reports |
+| **[In your code and CI](docs/testing.md)** | A library for JavaScript tests, `sidegate.yaml` in Git, a command line, and an API with an OpenAPI description |
 | **[Public access](docs/public-access.md)** | Tailscale Funnel, Cloudflare Tunnel or ngrok, for the traffic port only |
 
 Signatures of **Stripe**, **GitHub**, **Shopify**, **Slack**, **Twilio**, **Meta**,
@@ -174,7 +182,8 @@ HMAC.
 | [Mock servers](docs/mocks.md) | Imitate an HTTP API |
 | [Realtime and GraphQL](docs/realtime.md) | Script conversations and answer operations |
 | [AI agents](docs/agents.md) | Connect an agent and decide what it may do |
-| [Tests and CI](docs/testing.md) | Use Sidegate from a test or a pipeline |
+| [End-to-end tests](docs/tests.md) | Test your API, webhooks and what your app sends to others |
+| [In your own tests](docs/testing.md) | Use Sidegate from test code or a pipeline |
 | [Public access](docs/public-access.md) | Let a real provider reach your computer |
 | [Reference](docs/reference.md) | Commands, settings, configuration file, API, data and upgrades |
 
@@ -197,6 +206,12 @@ sidegate import openapi.yaml
 
 ```bash
 sidegate mcp install --client claude-code
+```
+
+**Run your end-to-end tests**, here or in CI, with your app started and stopped for you:
+
+```bash
+sidegate test --file sidegate.yaml --start "npm start" --wait-for http://localhost:3000/health
 ```
 
 **Use it in a test:**

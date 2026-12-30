@@ -28,7 +28,8 @@ export function openMenu(anchor, items) {
     // Closed first: a dialog that opens now gives the focus back to the button.
     onclick: () => { closePopup(true); if (item.run) item.run(); },
   }, item.icon && icon(item.icon), item.node, h('span', { class: 'grow' }, item.label, item.hint && h('span', { class: 'hint' }, item.hint)), item.checked && icon('check')))), panel);
-  openPopup(anchor, panel, { align: 'end', maxHeight: 420 });
+  // Items that explain themselves take two lines each.
+  openPopup(anchor, panel, { align: 'end', maxHeight: items.some((item) => item && item.hint) ? 580 : 420 });
   entries()[0].focus();
 }
 
@@ -40,4 +41,4 @@ export function menu(trigger, items) {
     onclick: (event) => { if (isPopupOf(event.currentTarget)) closePopup(); else openMenu(event.currentTarget, items); },
   });
 }
-export const moreMenu = (label, items) => menu(({ onclick, ...props }) => button('', onclick, { ...props, icon: 'kebab', label }), items);
+export const moreMenu = (label, items, { small = false } = {}) => menu(({ onclick, ...props }) => button('', onclick, { ...props, small, icon: 'kebab', label }), items);

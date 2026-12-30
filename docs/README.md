@@ -6,7 +6,8 @@
 | [Mock servers](mocks.md) | Imitate an HTTP API: routes, rules, sequences, faults, templates and callbacks |
 | [Realtime and GraphQL](realtime.md) | Script WebSocket and Socket.IO conversations, and answer GraphQL operations |
 | [AI agents](agents.md) | Let Claude, ChatGPT, Gemini, Cursor and others work in Sidegate, within limits |
-| [Tests and CI](testing.md) | Use Sidegate from a test, from a file in Git, or from any language |
+| [End-to-end tests](tests.md) | Write tests that call your API, send webhooks and watch your mocks; run them in CI |
+| [In your own tests](testing.md) | Use Sidegate from a JavaScript test, from a file in Git, or from any language |
 | [Public access](public-access.md) | Let a real provider reach your computer |
 | [Reference](reference.md) | Commands, settings, the configuration file, the API, data and upgrades |
 

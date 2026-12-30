@@ -56,7 +56,10 @@ You can also do all of this in the app: **AI agents → Connect an agent**.
 > Test my handler at `http://localhost:3000/webhooks/stripe` with repeated and forged
 > events.
 
-There are 38 tools, and ready-made prompts for the most common of these tasks.
+> Write end-to-end tests for the checkout, run them, and tell me whether the tests or the
+> app are wrong.
+
+There are 45 tools, and ready-made prompts for the most common of these tasks.
 
 ### ChatGPT and claude.ai on the web
 
@@ -91,6 +94,10 @@ the preset:
 - Webhooks are written by strangers and may contain text meant to steer an agent.
   They are marked as untrusted, and an agent that has read some asks again before
   sending data out, touching secrets or deleting.
+- Running [tests](tests.md) counts as *Test* while they stay on this computer. One that goes
+  elsewhere needs *Send elsewhere*, one that uses a stored secret needs *Secrets*, and a run
+  is stopped when it turns to an address that was not part of what you saw. Only you can
+  put a test on a schedule.
 - Secrets are masked, including copies of them inside bodies. An agent can have a
   secret generated, but not see it. A secret you never configured, and that has
   no recognisable name, cannot be detected.
