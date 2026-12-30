@@ -1,4 +1,4 @@
-// How each MCP client is told about Sidedoor. Formats were checked against the
+// How each MCP client is told about Sidegate. Formats were checked against the
 // documentation of each client in December 2026; keep `checked` up to date.
 import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
@@ -6,11 +6,12 @@ import { homedir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { saveToken } from './bridge.js';
+import { OLD_NAME } from './paths.js';
 
-export const NAME = 'sidedoor';
-const home = (...parts) => join(process.env.SIDEDOOR_CLIENT_HOME || homedir(), ...parts);
-const appData = () => process.env.SIDEDOOR_CLIENT_HOME || process.env.APPDATA || join(homedir(), 'AppData', 'Roaming');
-const BIN = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'bin', 'sidedoor.js');
+export const NAME = 'sidegate';
+const home = (...parts) => join(process.env.SIDEGATE_CLIENT_HOME || homedir(), ...parts);
+const appData = () => process.env.SIDEGATE_CLIENT_HOME || process.env.APPDATA || join(homedir(), 'AppData', 'Roaming');
+const BIN = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'bin', 'sidegate.js');
 
 // The program itself rather than npx: some clients give up on a server that
 // takes seconds to start, and npx may fetch a different version.
@@ -37,7 +38,7 @@ export const CLIENTS = [
   { id: 'jetbrains', logo: 'jetbrains.svg', name: 'JetBrains AI Assistant', at: ['mcpServers', NAME], note: 'Settings, Tools, AI Assistant, Model Context Protocol, Add. Paste this.', checked: '2026-12-30' },
   { id: 'cline', logo: 'cline.svg', name: 'Cline', cli: cli('cline', ['mcp', 'add', NAME, '--yes', '--']), at: ['mcpServers', NAME], checked: '2026-12-30' },
   { id: 'goose', logo: 'goose.svg', name: 'Goose', at: ['mcpServers', NAME], checked: '2026-12-30',
-    link: () => { const { command, args } = launch('goose'); return `goose://extension?cmd=${encodeURIComponent(command)}${args.map((a) => `&arg=${encodeURIComponent(a)}`).join('')}&timeout=300&id=${NAME}&name=Sidedoor&description=${encodeURIComponent('Local webhooks and mocks')}`; } },
+    link: () => { const { command, args } = launch('goose'); return `goose://extension?cmd=${encodeURIComponent(command)}${args.map((a) => `&arg=${encodeURIComponent(a)}`).join('')}&timeout=300&id=${NAME}&name=Sidegate&description=${encodeURIComponent('Local webhooks and mocks')}`; } },
   { id: 'generic', logo: 'mcp.svg', name: 'Another MCP client', at: ['mcpServers', NAME], note: 'Most clients accept this block.', checked: '2026-12-30' },
   { id: 'chatgpt-web', logo: 'openai.svg', name: 'ChatGPT on the web', group: 'public', note: 'Cannot reach this computer directly. Use the Codex or ChatGPT desktop app, or the OpenAI Secure MCP Tunnel with the command below.' },
   { id: 'claude-web', logo: 'claude.svg', name: 'claude.ai on the web', group: 'public', note: 'Cannot reach this computer. Use Claude Desktop or Claude Code, which connect locally.' },
@@ -60,7 +61,7 @@ export function clientCatalogue() {
   return CLIENTS.map((client) => {
     const file = client.file ? client.file() : null;
     const detected = !!((client.cli && onPath(client.cli.binary)) || (file && existsSync(dirname(file))));
-    const command = client.id === 'chatgpt-web' ? `tunnel-client init --sample sample_mcp_stdio_local --profile sidedoor --tunnel-id <TUNNEL_ID> --mcp-command "${[launch('chatgpt-web').command, ...launch('chatgpt-web').args].map(quote).join(' ')}"`
+    const command = client.id === 'chatgpt-web' ? `tunnel-client init --sample sample_mcp_stdio_local --profile sidegate --tunnel-id <TUNNEL_ID> --mcp-command "${[launch('chatgpt-web').command, ...launch('chatgpt-web').args].map(quote).join(' ')}"`
       : client.cli ? [client.cli.binary, ...fullArgs(client)].map(quote).join(' ') : null;
     return {
       id: client.id, name: client.name, logo: `/logos/${client.logo}`, group: client.group || 'local', detected,
@@ -128,6 +129,16 @@ export function setEntry(text, path, entry) {
   return `${source.slice(0, last)},\n${indent(depth + 1)}${added}${source.slice(last)}`;
 }
 
+// The entry this program wrote when it was called Sidedoor. Another program may
+// use that name too, so only one that starts this program is taken out.
+function withoutOldEntry(text, path) {
+  if (!text.trim()) return text;
+  const old = [...path.slice(0, -1), OLD_NAME];
+  let node = scan(text);
+  for (const key of old) { const member = node.members && node.members.findLast((m) => m.key === key); if (!member) return text; node = member.child; }
+  return /[\\/]bin[\\/]+sidedoor\.js"\s*,\s*"mcp"/.test(text.slice(node.from, node.to)) ? removeEntry(text, old) : text;
+}
+
 export function removeEntry(text, path) {
   let node = scan(text);
   for (let depth = 0; depth < path.length; depth++) {
@@ -146,12 +157,12 @@ export function removeEntry(text, path) {
   return text;
 }
 
-// The backup is the file as it was before Sidedoor was first in it.
+// The backup is the file as it was before Sidegate was first in it.
 function writeSafely(path, content, backup) {
   mkdirSync(dirname(path), { recursive: true });
   // Configuration kept elsewhere and linked here stays linked.
   const file = existsSync(path) ? realpathSync(path) : path;
-  if (backup && existsSync(file)) copyFileSync(file, `${path}.before-sidedoor`);
+  if (backup && existsSync(file)) copyFileSync(file, `${path}.before-sidegate`);
   const temporary = `${file}.${process.pid}.tmp`;
   writeFileSync(temporary, content, { mode: 0o600 });
   renameSync(temporary, file);
@@ -164,17 +175,17 @@ function runCli(client, args) {
   if (done.error || done.status !== 0) throw new Error(`${client.cli.binary} did not accept the change: ${(done.stderr || done.stdout || done.error && done.error.message || '').trim().slice(0, 400)}`);
 }
 
-// Shows, or makes, the change that adds Sidedoor to a client.
+// Shows, or makes, the change that adds Sidegate to a client.
 export async function install(id, { dryRun = true, ctx, agentId } = {}) {
   const client = find(id);
   const useCli = client.cli && onPath(client.cli.binary);
-  if (!useCli && !client.file) throw new Error(client.note || `Add Sidedoor to ${client.name} by hand with the block shown.`);
+  if (!useCli && !client.file) throw new Error(client.note || `Add Sidegate to ${client.name} by hand with the block shown.`);
   const result = { client: id, command: null, file: null, before: null, after: null, applied: false };
   if (useCli) result.command = [client.cli.binary, ...fullArgs(client)].map(quote).join(' ');
   else {
     result.file = client.file();
     result.before = existsSync(result.file) ? readFileSync(result.file, 'utf8') : '';
-    result.after = setEntry(result.before, client.at, entryOf(client));
+    result.after = setEntry(withoutOldEntry(result.before, client.at), client.at, entryOf(client));
   }
   if (dryRun) return result;
   // An agent created in the app is handed its token here, never through the
@@ -198,7 +209,7 @@ export async function uninstall(id) {
   const file = client.file && client.file();
   if (!file || !existsSync(file)) return { client: id, applied: false };
   const before = readFileSync(file, 'utf8');
-  const after = removeEntry(before, client.at);
+  const after = removeEntry(withoutOldEntry(before, client.at), client.at);
   if (after !== before) writeSafely(file, after, false);
   return { client: id, file, applied: after !== before };
 }

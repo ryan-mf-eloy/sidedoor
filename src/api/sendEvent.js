@@ -15,13 +15,13 @@ export function renderEvent({ provider, type, body, headers = {}, query = {}, li
   if (provider && !found) throw new ApiError(400, 'Unknown provider', { provider: 'Not in the catalogue' });
   if (type && found && !found.event && body === undefined) throw new ApiError(400, 'Unknown event', { type: `Known: ${found.provider.events.map((e) => e.type).join(', ')}` });
   const event = found && found.event || {};
-  const extra = { 'Content-Type': 'application/json', 'User-Agent': 'Sidedoor', ...event.headers, ...headers };
+  const extra = { 'Content-Type': 'application/json', 'User-Agent': 'Sidegate', ...event.headers, ...headers };
   const params = new URLSearchParams();
   let payload;
   try {
     for (const [key, value] of Object.entries({ ...event.query, ...query })) params.set(key, render(String(value), {}, { strict: true }));
     const context = { request: { query: multiMap(params) } };
-    payload = literal ? body : render(body !== undefined ? body : event.body ? eventText(event.body) : '{"type":"sidedoor.test"}', context, { json: isJsonType(extra['Content-Type']), strict: true });
+    payload = literal ? body : render(body !== undefined ? body : event.body ? eventText(event.body) : '{"type":"sidegate.test"}', context, { json: isJsonType(extra['Content-Type']), strict: true });
   } catch (error) { if (error instanceof TemplateError) throw new ApiError(400, error.message, { body: error.message }); throw error; }
   return { found, payload, params, extra };
 }

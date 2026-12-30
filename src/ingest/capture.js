@@ -13,7 +13,7 @@ export function createRecorder(ctx, ep, base, respond) {
     catch (error) {
       const message = String(error && error.message || error);
       // eslint-disable-next-line no-console
-      console.error('[sidedoor] capture failed:', message);
+      console.error('[sidegate] capture failed:', message);
       ctx.events.broadcast('capture_error', { endpointId: ep.id, message });
       return null;
     }

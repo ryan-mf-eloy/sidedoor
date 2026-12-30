@@ -220,7 +220,7 @@ export async function handleMock(ctx, ep, rc, respond) {
   } catch (error) {
     // Not enriched with request data, which may contain credentials.
     // eslint-disable-next-line no-console
-    console.error('[sidedoor] event scheduling error:', error && error.message || error);
+    console.error('[sidegate] event scheduling error:', error && error.message || error);
   }
 }
 

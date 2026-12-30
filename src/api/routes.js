@@ -343,7 +343,7 @@ export function createApiRouter() {
       retention: store.getRetention(),
     };
   });
-  r.get('/version', ({ ctx }) => ({ name: 'sidedoor', version: version(), instanceId: ctx.instanceId, apiVersion: 1 }));
+  r.get('/version', ({ ctx }) => ({ name: 'sidegate', version: version(), instanceId: ctx.instanceId, apiVersion: 1 }));
   r.get('/openapi.json', () => openApiDocument(version()));
 
   // ---------- storage ----------
@@ -742,7 +742,7 @@ export function createApiRouter() {
   r.get('/config', ({ ctx, query, res }) => {
     const doc = exportConfig(ctx.store, workspaceOf(ctx, query.workspace), query.endpoint);
     if (query.format === 'json') return doc;
-    res.writeHead(200, { 'Content-Type': 'application/yaml; charset=utf-8', 'Content-Disposition': 'attachment; filename="sidedoor.yaml"' });
+    res.writeHead(200, { 'Content-Type': 'application/yaml; charset=utf-8', 'Content-Disposition': 'attachment; filename="sidegate.yaml"' });
     res.end(toYaml(doc));
   });
   r.post('/config/diff', ({ ctx, body }) => readable(() => diffConfig(ctx.store, workspaceOf(ctx, body.workspaceId), readConfig(body.text), { prune: body.prune, env: { ...process.env, ...body.variables } })));
@@ -760,7 +760,7 @@ export function createApiRouter() {
     const doc = readConfig(pack);
     const taken = doc.endpoints.filter((ep) => ctx.store.getEndpointBySlug(ep.slug)).map((ep) => ep.slug);
     if (taken.length) throw new ApiError(409, `Already in use: ${taken.join(', ')}. Delete or rename it first.`);
-    const done = await applyConfig(within(rc), ctx.store, doc, { workspaceId: workspaceOf(ctx, body.workspaceId), env: { SIDEDOOR_INGEST: `http://localhost:${ctx.ingestPort}` } });
+    const done = await applyConfig(within(rc), ctx.store, doc, { workspaceId: workspaceOf(ctx, body.workspaceId), env: Object.fromEntries(['SIDEGATE_INGEST', 'SIDEDOOR_INGEST'].map((name) => [name, `http://localhost:${ctx.ingestPort}`])) });
     if (done.problems.length) throw new Error(`Pack ${params.id}: ${JSON.stringify(done.problems)}`);
     return { created: doc.endpoints.map((ep) => presentEndpoint(ctx, ctx.store.getEndpointBySlug(ep.slug))).map(({ id, name, slug, urls }) => ({ id, name, slug, urls })) };
   });

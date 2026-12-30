@@ -53,7 +53,7 @@ function graphqlError(message, code) {
   return new GraphQLError(message, { extensions: code ? { code } : undefined });
 }
 
-function errorResult(error, fallbackCode = 'SIDEDOOR_GRAPHQL_ERROR') {
+function errorResult(error, fallbackCode = 'SIDEGATE_GRAPHQL_ERROR') {
   return {
     errors: [{
       message: error && error.message ? error.message : String(error),
@@ -196,11 +196,11 @@ export function isIntrospectionOperation(operation) {
 }
 
 export function fixtureNotFoundResult() {
-  return errorResult(graphqlError('No fixture matches this GraphQL operation', 'SIDEDOOR_FIXTURE_NOT_FOUND'));
+  return errorResult(graphqlError('No fixture matches this GraphQL operation', 'SIDEGATE_FIXTURE_NOT_FOUND'));
 }
 
 export function inspectorOnlyResult() {
-  return errorResult(graphqlError('This GraphQL inspector captures the operation but has no mock fixture', 'SIDEDOOR_INSPECTOR_ONLY'));
+  return errorResult(graphqlError('This GraphQL inspector captures the operation but has no mock fixture', 'SIDEGATE_INSPECTOR_ONLY'));
 }
 
 export function invalidOperationResult(errors) {

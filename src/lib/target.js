@@ -1,10 +1,10 @@
-// Rules for every URL Sidedoor itself calls (forwarding, replay, callbacks).
+// Rules for every URL Sidegate itself calls (forwarding, replay, callbacks).
 // HOP_HEADER marks that traffic: the ingest listener uses it to stop forwarding
 // loops, and the admin listener refuses any request that carries it.
 import { isIP } from 'node:net';
 
-export const HOP_HEADER = 'x-sidedoor-hop';
-export const TAG_HEADER = 'x-sidedoor-tag';
+export const HOP_HEADER = 'x-sidegate-hop';
+export const TAG_HEADER = 'x-sidegate-tag';
 export const MAX_HOPS = 5;
 
 export function hopCount(headers) {
@@ -35,6 +35,6 @@ export function targetProblem(value, { adminPort } = {}) {
   try { url = new URL(String(value)); } catch { return 'Enter a full URL, for example http://localhost:3000/webhook'; }
   if (url.protocol !== 'http:' && url.protocol !== 'https:') return 'Only http and https URLs are supported';
   const port = Number(url.port) || (url.protocol === 'https:' ? 443 : 80);
-  if (adminPort && port === Number(adminPort) && isLoopbackHost(url.hostname)) return 'The Sidedoor admin port cannot be a destination';
+  if (adminPort && port === Number(adminPort) && isLoopbackHost(url.hostname)) return 'The Sidegate admin port cannot be a destination';
   return null;
 }

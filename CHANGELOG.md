@@ -7,16 +7,18 @@ All notable changes are listed here. The format follows
 ## [Unreleased]
 
 ### Added
+- Documentation for every part, with a reference of commands, settings and the
+  configuration file. Its links and examples are tested.
 - A new interface: light and dark themes, Portuguese and English, keyboard and
   phone support, notes, selection, saved searches and a command palette.
 - Mock servers with many routes and path parameters, stored values, sequences
   per key, combined conditions, connection faults and event streams.
 - Mocks from OpenAPI, Swagger, Postman, HAR and curl, or recorded from the real
   API; ready-made Pix, chat completion and unreliable servers.
-- `sidedoor.yaml`: export, compare and apply, also with `start --config` in CI.
+- `sidegate.yaml`: export, compare and apply, also with `start --config` in CI.
 - Provider events with valid signatures, and simulated deliveries with
   duplicates, retries, disorder and forged signatures.
-- `import { startSidedoor } from 'sidedoor'` for tests.
+- `import { startSidegate } from 'sidegate'` for tests.
 - JSON Schema checks, notes on requests, search across endpoints, Cloudflare
   Tunnel and ngrok, templates in realtime scripts.
 - AI agents over MCP: 38 tools, ready-made prompts, one-command setup for 13
@@ -28,7 +30,7 @@ All notable changes are listed here. The format follows
 - Signature providers: Standard Webhooks, Meta, Mercado Pago, PagBank, Woovi and
   Discord, a previous secret for rotation, and custom signed-payload templates.
 - Retention limits, storage report, backups, and pinned requests.
-- `sidedoor` command, per-user data folder, Docker image, and `/__sd/api/v1`
+- `sidegate` command, per-user data folder, Docker image, and `/__sd/api/v1`
   with an OpenAPI document at `/__sd/api/v1/openapi.json`.
 - Change events with their author, and replay of events missed while offline.
 - Admin sign-in token, created automatically when the admin listener is not
@@ -36,6 +38,12 @@ All notable changes are listed here. The format follows
 - Socket.IO acknowledgement payloads and abrupt disconnects in scripts.
 
 ### Changed
+- The program is now called Sidegate; it was Sidedoor. The command is `sidegate`,
+  the configuration file `sidegate.yaml`, and settings start with `SIDEGATE_`.
+  Existing data, `SIDEDOOR_` settings, `sidedoor: 1` files, the old Socket.IO path,
+  the `X-Sidedoor-Delivery-Id` header and connected agents keep working. Error
+  codes now start with `SIDEGATE_`. If an agent was added through its own command
+  line, remove its `sidedoor` entry after adding `sidegate`.
 - The mock editor has one tab each for responses, rules, callbacks and the
   address; new rules work as soon as they are saved.
 - Deleting a request can be undone. Dropped connections are no longer recorded as
@@ -48,10 +56,12 @@ All notable changes are listed here. The format follows
 - Credentials are write-only in API responses; `GET /endpoints/:id/secrets`
   returns them.
 - Callbacks of different runs are delivered in parallel, in order within a run.
-- The default database moved out of the program folder. An existing
-  `sidedoor.db` next to the program is still used.
+- The default database moved out of the program folder. A
+  database next to the program is still used.
 - Node.js 24.2 or newer is required.
 
 ### Fixed
+- A forwarding rule in a file or sent to the API without `enabled` is on, as a rule of
+  a mock already was.
 - Twilio signatures, Stripe secret rotation, and forwarded compressed responses.
 - Lost webhooks, crashes and freezes caused by unusual payloads.

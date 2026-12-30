@@ -117,7 +117,7 @@ test('form fields work in rules', async (t) => {
 
 test('provider signatures', () => {
   const now = Date.now(), ts = String(Math.floor(now / 1000)), body = '{"é":1}';
-  // Everything Sidedoor can sign, it accepts, and nothing else.
+  // Everything Sidegate can sign, it accepts, and nothing else.
   for (const provider of Object.keys(HMAC_PRESETS).filter((p) => p !== 'discord')) {
     const cfg = { enabled: true, provider, secret: provider === 'standard' ? 'whsec_c2VjcmV0' : 'secret', tolerance: 300 };
     const url = 'https://h.example/x?data.id=AB1', query = { 'data.id': 'AB1' };

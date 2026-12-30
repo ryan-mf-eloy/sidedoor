@@ -1,7 +1,7 @@
 {
-  "name": "sidedoor",
+  "name": "sidegate",
   "version": "1.0.0",
-  "description": "Sidedoor: a local-first webhook inspector, API mock server, and realtime protocol test harness.",
+  "description": "Sidegate: a local-first webhook inspector, API mock server, and realtime protocol test harness.",
   "license": "MIT",
   "type": "module",
   "private": true,
@@ -17,7 +17,7 @@
     "./package.json": "./package.json"
   },
   "bin": {
-    "sidedoor": "bin/sidedoor.js"
+    "sidegate": "bin/sidegate.js"
   },
   "scripts": {
     "start": "node --disable-warning=ExperimentalWarning src/server.js",

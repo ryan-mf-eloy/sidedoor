@@ -24,7 +24,8 @@ function hydrateConfig(row) {
     hmac: { ...defaultHmac(), ...object(row.config_hmac) },
     rate: { ...defaultRate(), ...object(row.config_rate) },
     realtime: { ...defaultRealtimeConfig(), ...object(row.config_realtime) },
-    rules: [].concat(safeParse(row.config_rules, []) || []),
+    // A rule written by hand is on unless it says otherwise.
+    rules: [].concat(safeParse(row.config_rules, []) || []).map((rule) => ({ enabled: true, ...rule })),
     ruleMatch: row.rule_match || 'all',
   };
 }
@@ -629,7 +630,7 @@ export class Store {
       const cut = this.db.prepare("SELECT id, run_id, attempt_count, sequence_index, COALESCE(started_at,?) AS started FROM event_jobs WHERE status='running'").all(now);
       for (const job of cut) {
         const attempt = job.attempt_count + 1;
-        this.db.prepare("INSERT INTO event_attempts(id,job_id,attempt_no,status,error,duration_ms,started_at,finished_at) VALUES(?,?,?,'failed','Interrupted: Sidedoor stopped during this delivery',0,?,?)").run(newId('ea'), job.id, attempt, job.started, now);
+        this.db.prepare("INSERT INTO event_attempts(id,job_id,attempt_no,status,error,duration_ms,started_at,finished_at) VALUES(?,?,?,'failed','Interrupted: Sidegate stopped during this delivery',0,?,?)").run(newId('ea'), job.id, attempt, job.started, now);
         const exhausted = attempt >= MAX_INTERRUPTIONS;
         this.db.prepare(`UPDATE event_jobs SET attempt_count=?${exhausted ? ", status='failed', last_error='Interrupted too many times', finished_at=" + Number(now) : ''} WHERE id=?`).run(attempt, job.id);
         if (exhausted) { this._activateNextBlockedJob(job.run_id, job.sequence_index, now); this._refreshEventRunStatus(job.run_id, now); }
@@ -1113,7 +1114,7 @@ export class Store {
   }
   // Requests left half-way by a crash.
   interruptPendingRequests() {
-    return this.db.prepare("UPDATE requests SET outcome='interrupted', note='Sidedoor stopped before answering' WHERE outcome='pending'").run().changes;
+    return this.db.prepare("UPDATE requests SET outcome='interrupted', note='Sidegate stopped before answering' WHERE outcome='pending'").run().changes;
   }
   // Exact bytes of a stored body.
   requestBytes(id) {

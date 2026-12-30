@@ -1,5 +1,5 @@
 # Point a client here to see how it copes.
-sidedoor: 1
+sidegate: 1
 endpoints:
   - slug: flaky
     name: Unreliable API

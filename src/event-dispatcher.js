@@ -72,7 +72,7 @@ export class EventDispatcher {
     this.failures++;
     this.lastError = String(error && error.message || error);
     // eslint-disable-next-line no-console
-    console.error('[sidedoor] callback queue paused:', this.lastError);
+    console.error('[sidegate] callback queue paused:', this.lastError);
     if (this.stopped || !this.started) return;
     if (this.timer) clearTimeout(this.timer);
     this.timer = setTimeout(() => { this.timer = null; this.wake(); }, Math.min(30_000, 250 * 2 ** Math.min(this.failures, 7)));

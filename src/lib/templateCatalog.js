@@ -103,7 +103,7 @@ export const TEMPLATE_CATALOG = Object.freeze({
   }),
   mockResponse: Object.freeze({
     title: 'Response variables',
-    description: 'Values available while Sidedoor renders a mock scenario response.',
+    description: 'Values available while Sidegate renders a mock scenario response.',
     syntax: '{{variable}}',
     suggestions: Object.freeze([...mockResponse, ...generated].map((item) => Object.freeze(item))),
   }),

@@ -1,4 +1,4 @@
-// Managing agents: for the person using Sidedoor, never for the agents.
+// Managing agents: for the person using Sidegate, never for the agents.
 import { ApiError } from './router.js';
 import { PRESETS, SCOPES } from '../mcp/policy.js';
 import { clientCatalogue, install } from '../mcp/clients.js';
@@ -22,7 +22,7 @@ export function addAgentRoutes(r) {
   r.get('/approvals', ({ ctx, query }) => ctx.agents.listApprovals(query.status));
   r.post('/approvals/:id/decision', ({ ctx, params, body, actor }) => {
     // Decisions belong on the screen, where the person sees what they approve.
-    if (actor.kind !== 'ui') throw new ApiError(403, 'Decide in the Sidedoor window');
+    if (actor.kind !== 'ui') throw new ApiError(403, 'Decide in the Sidegate window');
     const approval = ctx.agents.decide(params.id, body.decision);
     if (!approval) throw new ApiError(409, 'This request was already decided or has expired');
     return approval;
@@ -30,7 +30,7 @@ export function addAgentRoutes(r) {
   // The command-line bridge asks for access on first use.
   r.post('/pairing', ({ ctx, body }) => {
     const pairing = ctx.agents.requestPairing(body);
-    if (!pairing) throw new ApiError(429, 'Too many agents are waiting for approval. Decide on them in Sidedoor first.');
+    if (!pairing) throw new ApiError(429, 'Too many agents are waiting for approval. Decide on them in Sidegate first.');
     return pairing;
   });
 }

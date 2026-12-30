@@ -2,6 +2,7 @@ node_modules/
 *.db
 *.db-shm
 *.db-wal
+sidegate.db*
 sidedoor.db*
 .DS_Store
 *.log

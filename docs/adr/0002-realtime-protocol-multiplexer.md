@@ -2,7 +2,7 @@
 
 ## Context
 
-Sidedoor previously accepted HTTP requests only. API integrations increasingly use
+Sidegate previously accepted HTTP requests only. API integrations increasingly use
 raw WebSocket conversations, Socket.IO, and GraphQL subscriptions, but the
 administrative surface must remain localhost-only and existing HTTP mock/webhook
 behavior must not change. The project also documented a zero-runtime-dependency
@@ -14,7 +14,7 @@ Keep the existing two-listener model. The ingest HTTP server continues to serve
 HTTP endpoints and also owns protocol upgrades:
 
 - raw WebSocket and `graphql-transport-ws` upgrade at `/<slug>`;
-- Socket.IO owns `/_sidedoor/socket.io/` and resolves `/<slug>` as its namespace;
+- Socket.IO owns `/_sidegate/socket.io/` and resolves `/<slug>` as its namespace;
 - the admin listener remains HTTP/SSE only and never accepts public protocol
   traffic.
 

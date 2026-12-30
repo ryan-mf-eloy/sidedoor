@@ -1,5 +1,5 @@
 // Webhook signatures: verification for incoming requests and signing for the
-// ones Sidedoor sends. Everything works on bytes, because re-encoding a body
+// ones Sidegate sends. Everything works on bytes, because re-encoding a body
 // changes what was signed.
 import { createHash, createHmac, createPublicKey, timingSafeEqual, verify as verifyDetached } from 'node:crypto';
 
@@ -183,7 +183,7 @@ export function verify(cfg, { headers = {}, rawBody, query = {}, form = null, ur
   }
 }
 
-// Signature headers for a request Sidedoor sends. Returns only headers; the
+// Signature headers for a request Sidegate sends. Returns only headers; the
 // secret and the signature never enter delivery history.
 export function buildOutboundHmacHeaders(cfg, { body = '', now = Date.now(), url = '', query = {}, form = null, id = '' } = {}) {
   if (!cfg || !cfg.enabled) return {};
@@ -214,7 +214,7 @@ export function buildOutboundHmacHeaders(cfg, { body = '', now = Date.now(), url
     case 'pagbank':
       return { [header]: createHash('sha256').update(join(`${secret}-`, body)).digest('hex') };
     case 'discord':
-      throw new Error('Discord signs with a private key Sidedoor does not have');
+      throw new Error('Discord signs with a private key Sidegate does not have');
     default: {
       const headers = cfg.timestampHeader ? { [cfg.timestampHeader]: ts } : {};
       return { ...headers, [header]: prefix + compute(algo, secret, customPayload(cfg, { body: bytes(body), headers, url }), encoding) };

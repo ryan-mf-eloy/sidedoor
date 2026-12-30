@@ -51,7 +51,7 @@ export class Events {
       try { listener(type, data); }
       catch (error) {
         // eslint-disable-next-line no-console
-        console.error('[sidedoor] event listener failed:', error && error.message || error);
+        console.error('[sidegate] event listener failed:', error && error.message || error);
       }
     }
     for (const res of this.clients) {

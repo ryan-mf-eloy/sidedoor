@@ -17,16 +17,16 @@ export interface Endpoint {
   failNext(times?: number): Promise<unknown>;
   reset(): Promise<unknown>;
 }
-export interface Sidedoor {
+export interface Sidegate {
   readonly url: string;
   mock(route?: Route & { slug?: string; routes?: Route[] }): Promise<Endpoint>;
   webhook(options?: Record<string, unknown> & { name?: string; slug?: string }): Promise<Endpoint>;
   import(document: string | object, options?: { name?: string; slug?: string; routes?: string[] }): Promise<Endpoint>;
   pack(id: 'pix' | 'llm' | 'flaky'): Promise<Record<string, Endpoint>>;
-  apply(file: string, variables?: Record<string, string>): Promise<Sidedoor>;
+  apply(file: string, variables?: Record<string, string>): Promise<Sidegate>;
   endpoint(slug: string): Endpoint | null;
   simulate(options: ProviderEvent & { endpointId?: string; target?: string; copies?: number; duplicates?: number; shuffle?: boolean; concurrency?: number; retries?: number; retryDelayMs?: number; badSignatures?: number }): Promise<{ events: number; delivered: number; sends: number; retried: number; badSignaturesAccepted: number }>;
   stop(): Promise<void>;
   [Symbol.asyncDispose](): Promise<void>;
 }
-export function startSidedoor(options?: Record<string, unknown>): Promise<Sidedoor>;
+export function startSidegate(options?: Record<string, unknown>): Promise<Sidegate>;

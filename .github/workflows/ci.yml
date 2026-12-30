@@ -31,8 +31,8 @@ jobs:
           npm pack --pack-destination "$RUNNER_TEMP"
           cd "$RUNNER_TEMP"
           npm init -y > /dev/null
-          npm install ./sidedoor-*.tgz
-          npx --no-install sidedoor --version
+          npm install ./sidegate-*.tgz
+          npx --no-install sidegate --version
   quality:
     runs-on: ubuntu-latest
     steps:

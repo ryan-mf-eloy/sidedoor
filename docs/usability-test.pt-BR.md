@@ -1,6 +1,6 @@
 # Roteiro de teste com usuários
 
-Para observar 3 a 5 pessoas que nunca usaram o Sidedoor. Cada sessão leva cerca
+Para observar 3 a 5 pessoas que nunca usaram o Sidegate. Cada sessão leva cerca
 de 40 minutos. O objetivo é achar o que confunde, não avaliar a pessoa.
 
 ## Antes
@@ -8,7 +8,7 @@ de 40 minutos. O objetivo é achar o que confunde, não avaliar a pessoa.
 Comece com uma instalação vazia, em outra pasta e outras portas:
 
 ```bash
-SIDEDOOR_HOME=/tmp/teste-sidedoor sidedoor start --port 4910 --ingest-port 4911 --open
+SIDEGATE_HOME=/tmp/teste-sidegate sidegate start --port 4910 --ingest-port 4911 --open
 ```
 
 Convide quem integra APIs no dia a dia: pelo menos uma pessoa de back-end e uma de

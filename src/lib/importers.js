@@ -27,8 +27,8 @@ export function detectKind(text) {
   if (doc.openapi || doc.swagger) return 'openapi';
   if (doc.log && Array.isArray(doc.log.entries)) return 'har';
   if (doc.info && doc.item) return 'postman';
-  if (doc.sidedoor) return 'sidedoor';
-  throw new ImportError('Not recognised. Use an OpenAPI, Swagger, Postman or HAR document, a Sidedoor file or a curl command.');
+  if (doc.sidegate || doc.sidedoor) return 'sidegate';
+  throw new ImportError('Not recognised. Use an OpenAPI, Swagger, Postman or HAR document, a Sidegate file or a curl command.');
 }
 
 // ---- OpenAPI 3.x and Swagger 2 ----
@@ -208,7 +208,7 @@ function fromCurl(text) {
 // → { kind, name, slug, routes: [{ name, methods, path, scenarios }], warnings }
 export function planImport(text, { name } = {}) {
   const kind = detectKind(text);
-  if (kind === 'sidedoor') throw new ImportError('This is a Sidedoor file: apply it instead of importing it');
+  if (kind === 'sidegate') throw new ImportError('This is a Sidegate file: apply it instead of importing it');
   let plan;
   try { plan = kind === 'curl' ? fromCurl(text) : { openapi: fromOpenApi, postman: fromPostman, har: fromHar }[kind](parseDocument(text)); }
   catch (error) {

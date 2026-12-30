@@ -1,5 +1,5 @@
 // Other ways to be reachable from the internet, for people without Tailscale.
-// Each one runs as a child process for as long as Sidedoor does; the interface
+// Each one runs as a child process for as long as Sidegate does; the interface
 // and the stored state are those of tailscale.js.
 import { spawn, spawnSync } from 'node:child_process';
 

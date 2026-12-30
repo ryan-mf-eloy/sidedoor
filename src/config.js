@@ -3,7 +3,7 @@
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { existsSync } from 'node:fs';
-import { dataDir } from './mcp/paths.js';
+import { dataDir, newOrOld } from './mcp/paths.js';
 
 export { dataDir };
 
@@ -17,52 +17,52 @@ function int(v, dflt) {
 
 function defaultDbPath(env) {
   // A database from an earlier version, in the folder it was started from.
-  const legacy = join(ROOT, 'sidedoor.db');
-  return existsSync(legacy) ? legacy : join(dataDir(env), 'sidedoor.db');
+  const legacy = newOrOld(ROOT, 'sidegate.db', 'sidedoor.db');
+  return existsSync(legacy) ? legacy : newOrOld(dataDir(env), 'sidegate.db', 'sidedoor.db');
 }
 
 export function loadConfig(overrides = {}) {
   const env = process.env;
   return {
     // Admin UI + REST API — bound to localhost only, never funnelled.
-    adminHost: env.SIDEDOOR_HOST || '127.0.0.1',
-    adminPort: int(env.SIDEDOOR_PORT, 4600),
+    adminHost: env.SIDEGATE_HOST || '127.0.0.1',
+    adminPort: int(env.SIDEGATE_PORT, 4600),
 
     // Password for the admin UI and API. Optional on localhost; when the admin
     // listener is reachable from elsewhere one is created on first start.
-    adminToken: env.SIDEDOOR_ADMIN_TOKEN || '',
+    adminToken: env.SIDEGATE_ADMIN_TOKEN || '',
 
     // Ingest runtime — the only surface Tailscale Funnel exposes.
-    ingestHost: env.SIDEDOOR_INGEST_HOST || '0.0.0.0',
-    ingestPort: int(env.SIDEDOOR_INGEST_PORT, 4601),
+    ingestHost: env.SIDEGATE_INGEST_HOST || '0.0.0.0',
+    ingestPort: int(env.SIDEGATE_INGEST_PORT, 4601),
 
     // SQLite database file. ':memory:' for ephemeral/test instances.
-    dbPath: env.SIDEDOOR_DB || defaultDbPath(env),
+    dbPath: env.SIDEGATE_DB || defaultDbPath(env),
 
     // Static assets (the SPA).
     publicDir: join(ROOT, 'public'),
 
     // Max ingest body captured (bytes). Larger requests get 413.
-    maxBodyBytes: int(env.SIDEDOOR_MAX_BODY, 5 * 1024 * 1024),
+    maxBodyBytes: int(env.SIDEGATE_MAX_BODY, 5 * 1024 * 1024),
 
     // Bytes of request bodies held in memory at once, across all requests.
-    maxInflightBytes: int(env.SIDEDOOR_MAX_INFLIGHT, 128 * 1024 * 1024),
+    maxInflightBytes: int(env.SIDEGATE_MAX_INFLIGHT, 128 * 1024 * 1024),
 
     // Set when a reverse proxy that sets X-Forwarded-* is in front of ingest.
-    trustProxy: env.SIDEDOOR_TRUST_PROXY === '1' || env.SIDEDOOR_TRUST_PROXY === 'true',
+    trustProxy: env.SIDEGATE_TRUST_PROXY === '1' || env.SIDEGATE_TRUST_PROXY === 'true',
 
     // Extra host names the admin UI may be opened with (comma separated).
-    allowedHosts: String(env.SIDEDOOR_ALLOWED_HOSTS || '').split(',').map((v) => v.trim().toLowerCase()).filter(Boolean),
+    allowedHosts: String(env.SIDEGATE_ALLOWED_HOSTS || '').split(',').map((v) => v.trim().toLowerCase()).filter(Boolean),
 
     // Absolute process-wide WebSocket/Socket.IO frame ceiling. Individual
     // endpoints can only choose a smaller value in their realtime settings.
-    maxRealtimeFrameBytes: int(env.SIDEDOOR_MAX_REALTIME_FRAME, 16 * 1024 * 1024),
+    maxRealtimeFrameBytes: int(env.SIDEGATE_MAX_REALTIME_FRAME, 16 * 1024 * 1024),
 
     // Path to the tailscale CLI.
-    tailscaleBin: env.SIDEDOOR_TAILSCALE_BIN || 'tailscale',
+    tailscaleBin: env.SIDEGATE_TAILSCALE_BIN || 'tailscale',
 
     // Background funnel-status poll interval (ms). 0 disables polling.
-    funnelPollMs: int(env.SIDEDOOR_FUNNEL_POLL_MS, 10000),
+    funnelPollMs: int(env.SIDEGATE_FUNNEL_POLL_MS, 10000),
 
     root: ROOT,
     ...overrides,

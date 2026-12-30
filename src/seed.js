@@ -77,12 +77,14 @@ function seedMock(wsId, projectId, def, scenarios, rules, reqCount) {
     store.addMatchRule(id, { when: r.when, key: r.key, op: r.op, value: r.value, then: thenSc ? thenSc.id : null });
   }
   const now = Date.now();
+  // A day of traffic, denser towards now.
+  const ago = (i) => 1_800_000 + Math.round(22 * 3_600_000 * (i / reqCount) ** 1.4);
   for (let i = reqCount - 1; i >= 0; i--) { // oldest first, like real traffic
     const sc = scObjs[i % 5 === 0 && scObjs.length > 1 ? 1 : 0];
     const body = def.method === 'GET' ? null : JSON.stringify({ amount: [1990, 4990, 12900, 25000, 8990][i % 5], currency: 'brl', source: 'tok_' + rid(8), description: 'Order #' + (10230 + i) });
     store.insertRequest({
       endpointId: id, method: def.method, path: def.path, status: sc.status, ip: '191.' + (180 + (i * 7) % 40) + '.' + (10 + (i * 13) % 200) + '.' + (20 + (i * 3) % 180),
-      size: (body ? body.length : 0) + 412, receivedAt: now - 1800000 - i * 260000, eventLabel: sc.name, scenarioId: sc.id, contentType: 'application/json',
+      size: (body ? body.length : 0) + 412, receivedAt: now - ago(i), eventLabel: sc.name, scenarioId: sc.id, contentType: 'application/json',
       headers: def.method === 'GET' ? { Authorization: 'Bearer usr_tok_' + rid(8), Accept: 'application/json' } : { 'Content-Type': 'application/json', Authorization: 'Bearer sk_live_' + rid(6) + '...', 'Idempotency-Key': 'idem_' + rid(10) },
       query: {}, body, responseStatus: sc.status, responseHeaders: sc.headers || { 'Content-Type': 'application/json' },
       responseBody: typeof sc.body === 'string' ? sc.body : JSON.stringify(sc.body, null, 2), outcome: 'mock',
@@ -104,14 +106,14 @@ function run() {
   }
 
   // Workspaces
-  let sidedoor = store.listWorkspaces()[0];
-  if (!sidedoor) sidedoor = store.createWorkspace({ name: 'Sidedoor', icon: 'box', color: '#edecec' });
-  else store.updateWorkspace(sidedoor.id, { name: 'Sidedoor', icon: 'box', color: '#edecec' });
+  let sidegate = store.listWorkspaces()[0];
+  if (!sidegate) sidegate = store.createWorkspace({ name: 'Sidegate', icon: 'box', color: '#edecec' });
+  else store.updateWorkspace(sidegate.id, { name: 'Sidegate', icon: 'box', color: '#edecec' });
   store.createWorkspace({ name: 'Acme Payments', icon: 'zap', color: '#238636' });
   store.createWorkspace({ name: 'Staging', icon: 'flask', color: '#d69a3c' });
-  store.setActiveWorkspace(sidedoor.id);
+  store.setActiveWorkspace(sidegate.id);
 
-  const wsId = sidedoor.id;
+  const wsId = sidegate.id;
   const gateway = store.createProject(wsId, 'Payments Gateway');
   const integ = store.createProject(wsId, 'Partner Integrations');
 
@@ -145,16 +147,16 @@ function run() {
     [
       { when: 'header', key: 'X-Test-Scenario', op: 'equals', value: 'decline', thenIndex: 1 },
       { when: 'body', key: 'amount', op: '>', value: '1000000', thenIndex: 2 },
-    ], 16);
+    ], 64);
 
   seedMock(wsId, integ.id, { name: 'Auth Service', slug: 'mock-auth', method: 'GET', path: '/me', mode: 'sequence', auth: { type: 'none' } },
     [
       { name: 'Authorized', status: 200, delay: 0, body: { user: { id: 'usr_' + rid(6), email: 'dev@local', role: 'admin' }, token_valid: true } },
       { name: 'Unauthorized', status: 401, delay: 0, body: { error: 'invalid_token', message: 'Token has expired' } },
-    ], [], 9);
+    ], [], 28);
 
   console.log('Seeded 3 workspaces, 2 projects, 6 endpoints and captured requests.');
-  console.log('Active workspace: Sidedoor. Run the app with `npm start`.');
+  console.log('Active workspace: Sidegate. Run the app with `npm start`.');
 }
 
 run();

@@ -279,8 +279,8 @@ test('manual test flows run immediately with fixtures and queued runs can be can
 test('scheduled deliveries survive an application restart using SQLite on disk', async (t) => {
   const calls = [];
   const receiver = await startReceiver(async (request) => { calls.push(request); return { status: 204 }; });
-  const dir = mkdtempSync(join(tmpdir(), 'sidedoor-async-restart-'));
-  const dbPath = join(dir, 'sidedoor.db');
+  const dir = mkdtempSync(join(tmpdir(), 'sidegate-async-restart-'));
+  const dbPath = join(dir, 'sidegate.db');
   let first = null;
   let second = null;
   t.after(async () => {

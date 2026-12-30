@@ -7,10 +7,10 @@ import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { WebSocket } from 'ws';
-import { startSidedoor } from 'sidedoor';
+import { startSidegate } from 'sidegate';
 import { bootTestApp, api } from './helpers.js';
 
-const start = async (t) => { const sd = await startSidedoor(); t.after(() => sd.stop()); return sd; };
+const start = async (t) => { const sd = await startSidegate(); t.after(() => sd.stop()); return sd; };
 const post = (url, body, headers = {}) => fetch(url, { method: 'POST', body: JSON.stringify(body), headers: { 'content-type': 'application/json', ...headers } });
 async function server(t, handler) {
   const s = http.createServer(handler);

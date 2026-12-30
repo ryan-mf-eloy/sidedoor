@@ -207,12 +207,12 @@ test('a configuration file reproduces a workspace, without secrets, and applying
   await ok(app, 'POST', '/endpoints', { type: 'mock', protocol: 'graphql', name: 'GQL', slug: 'gql', sdl: 'type Query { a: Int }' });
   const yaml = await (await fetch(`${app.adminUrl}/__sd/api/config`)).text();
   assert.ok(!/cb-secret|hook-secret/.test(yaml));
-  assert.match(yaml, /\$\{SIDEDOOR_HOOK_AUTH_TOKEN\}/);
+  assert.match(yaml, /\$\{SIDEGATE_HOOK_AUTH_TOKEN\}/);
   const same = await ok(app, 'POST', '/config/diff', { text: yaml });
   assert.deepEqual([same.create.length, same.update.length, same.unchanged.length], [0, 0, 5], JSON.stringify(same));
 
   const other = await boot(t);
-  const variables = { SIDEDOOR_HOOK_AUTH_TOKEN: 'fresh', SIDEDOOR_PAY_CB_AUTH_TOKEN: 'fresh2' };
+  const variables = { SIDEGATE_HOOK_AUTH_TOKEN: 'fresh', SIDEGATE_PAY_CB_AUTH_TOKEN: 'fresh2' };
   const applied = await ok(other, 'POST', '/config/apply', { text: yaml, variables });
   assert.deepEqual(applied.problems, []);
   assert.deepEqual(applied.missingVariables, []);
@@ -223,7 +223,7 @@ test('a configuration file reproduces a workspace, without secrets, and applying
   assert.equal((await fetch(`${other.ingestUrl}/pedidos/orders/5`)).status, 200);
   assert.equal((await post(`${other.ingestUrl}/hook`, {}, { authorization: 'Bearer wrong' })).status, 401);
   // A file in fewer words, once applied, is recognised too, until something changes.
-  const short = 'sidedoor: 1\nendpoints:\n  - { slug: brief, type: inspector, auth: { method: bearer, token: "${BRIEF}" } }\n';
+  const short = 'sidegate: 1\nendpoints:\n  - { slug: brief, type: inspector, auth: { method: bearer, token: "${BRIEF}" } }\n';
   const plan = async (value) => { const d = await ok(other, 'POST', '/config/diff', { text: short, variables: { BRIEF: value } }); return [d.create.length, d.update.length, d.unchanged.length]; };
   assert.deepEqual(await plan('t1'), [1, 0, 0]);
   await ok(other, 'POST', '/config/apply', { text: short, variables: { BRIEF: 't1' } });
@@ -238,10 +238,10 @@ test('a configuration file reproduces a workspace, without secrets, and applying
   const after = (await ok(other, 'GET', '/endpoints')).find((e) => e.slug === 'pay');
   assert.equal(after.id, before.id);
   assert.ok(after.requestCount >= 3);
-  const bad = await ok(other, 'POST', '/config/apply', { text: 'sidedoor: 1\nendpoints:\n  - slug: pay\n    type: mock\n    routes: [{ methods: [GET], path: /, scenarios: [{ name: a, status: 99999 }] }]\n' });
+  const bad = await ok(other, 'POST', '/config/apply', { text: 'sidegate: 1\nendpoints:\n  - slug: pay\n    type: mock\n    routes: [{ methods: [GET], path: /, scenarios: [{ name: a, status: 99999 }] }]\n' });
   assert.equal(bad.problems[0].slug, 'pay');
   assert.equal((await fetch(`${other.ingestUrl}/pay?x=1`)).status, 409);
-  const pruned = await ok(other, 'POST', '/config/apply', { text: 'sidedoor: 1\nendpoints: []\n', prune: true });
+  const pruned = await ok(other, 'POST', '/config/apply', { text: 'sidegate: 1\nendpoints: []\n', prune: true });
   assert.equal(pruned.remove.length, 5);
   assert.equal((await ok(other, 'GET', '/endpoints')).length, 0);
 });

@@ -1,6 +1,6 @@
 # An OpenAI-compatible chat API for tests that must not cost money. Ask for a
 # stream with "stream": true, or for an error with the header x-mock-error.
-sidedoor: 1
+sidegate: 1
 endpoints:
   - slug: llm
     name: Chat completions
@@ -9,7 +9,7 @@ endpoints:
       - name: Models
         methods: [GET]
         path: /v1/models
-        scenarios: [{ name: Models, body: { object: list, data: [{ id: mock-model, object: model, owned_by: sidedoor }] } }]
+        scenarios: [{ name: Models, body: { object: list, data: [{ id: mock-model, object: model, owned_by: sidegate }] } }]
       - name: Chat
         methods: [POST]
         path: /v1/chat/completions

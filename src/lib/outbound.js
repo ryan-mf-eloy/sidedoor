@@ -130,7 +130,7 @@ export async function sendOutboundEvent(event, context, { fetchImpl = globalThis
   try {
     const response = await fetchImpl(built.url, {
       method: built.method,
-      headers: { ...built.headers, [HOP_HEADER]: String(hop + 1), ...(deliveryId ? { 'X-Sidedoor-Delivery-Id': deliveryId } : {}) },
+      headers: { ...built.headers, [HOP_HEADER]: String(hop + 1), ...(deliveryId ? { 'X-Sidegate-Delivery-Id': deliveryId, 'X-Sidedoor-Delivery-Id': deliveryId } : {}) },
       body: built.body,
       // Do not follow redirects. Keeping the response visible lets the
       // retry classifier treat 3xx as the required final delivery failure.

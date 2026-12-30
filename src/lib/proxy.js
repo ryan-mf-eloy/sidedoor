@@ -1,4 +1,4 @@
-// The one way Sidedoor passes an HTTP request on: used by forwarding and replay.
+// The one way Sidegate passes an HTTP request on: used by forwarding and replay.
 import { isUtf8 } from 'node:buffer';
 import { HOP_HEADER, targetProblem } from './target.js';
 

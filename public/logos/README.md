@@ -1,6 +1,6 @@
 # Logos
 
-Official logos of the products Sidedoor connects to, used only to identify them.
+Official logos of the products Sidegate connects to, used only to identify them.
 They belong to their owners, are not covered by the license of this project, and
 imply no endorsement. Background tiles were removed and margins evened out; the
 shapes are unchanged. Single-colour logos are shown black on light and white on dark.

@@ -48,7 +48,7 @@ export function toast(text, { kind = 'info', action = null, ms = 5000 } = {}) {
 export function dismissToast(id) { state.toasts = state.toasts.filter((item) => item.id !== id); update(); }
 
 export function describe(error) {
-  if (error && error.code === 'offline') return t('No connection to Sidedoor. Nothing was changed.');
+  if (error && error.code === 'offline') return t('No connection to Sidegate. Nothing was changed.');
   const [field] = Object.entries(error && error.fields || {});
   return field ? `${field[0]}: ${t(field[1])}` : t(error && error.message || 'Something went wrong');
 }
