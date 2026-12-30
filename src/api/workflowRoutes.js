@@ -25,11 +25,18 @@ export function checkedWorkflow(ctx, workspaceId, input, old = null) {
   if (problems) { const [where, message] = Object.entries(problems)[0]; throw new ApiError(400, `${where}: ${message}`, problems); }
   return value;
 }
+// A card by its id, or by the test on it.
+export function cardIn(nodes, reference, where) {
+  const name = String(reference).toLowerCase();
+  const found = nodes.find((node) => node.id === reference) || nodes.find((node) => node.kind === 'test' && (node.ref === reference || String(node.name).toLowerCase() === name));
+  if (!found) throw new ApiError(400, `There is no card "${reference}"`, { [where]: 'Not found' });
+  return found;
+}
 const contentIn = (map) => (node) => (node.kind === 'test' ? map.test(node.ref) : node.kind === 'endpoint' ? map.endpoint(node.ref) : null);
 // Cards that were added get a place; the content decides how much room they need.
 export function laidOut(value, map, { all = false, show = [] } = {}) {
   let { nodes } = value;
-  if (show.length) nodes = withUses(nodes, show, map, freeId);
+  if (show.length) nodes = withUses(nodes, show.map((reference) => cardIn(nodes, reference, 'show').id), map, freeId);
   if (nodes.length > MAX.nodes) throw new ApiError(400, `A workflow has at most ${MAX.nodes} cards`, { nodes: 'Too many' });
   if (!all && nodes.every((node) => Number.isFinite(node.x) && Number.isFinite(node.y))) return { ...value, nodes };
   const { edges } = connect(nodes, map);
@@ -73,14 +80,14 @@ export function addWorkflowRoutes(r) {
   r.get('/workflows/:id', ({ ctx, params }) => viewOf(ctx, workflowOf(ctx, params.id)));
   r.get('/workflows/:id/source', ({ ctx, params }) => { const workflow = workflowOf(ctx, params.id); const map = new Connections(ctx, workflow.workspaceId); return { text: YAML.stringify(short(viewOf(ctx, workflow, map), (id) => (map.endpoint(id) || {}).slug), { lineWidth: 0 }) }; });
   r.post('/workflows', ({ ctx, body, actor, limits }) => {
-    const { workspaceId: wanted, testIds = [], everything, ...input } = body;
+    const { workspaceId: wanted, testIds = [], everything, show = [], arrange: arranged, ...input } = body;
     const workspaceId = workspaceOf(ctx, wanted);
     const map = new Connections(ctx, workspaceId);
     const { store, workflows } = ctx.tests;
     const all = everything ? [...store.list(workspaceId).map((test) => ({ test: test.id })), ...map.names.map((ep) => ({ endpoint: ep.id }))].slice(0, MAX.nodes) : [];
     const value = checkedWorkflow(ctx, workspaceId, { ...input, nodes: [...(input.nodes || []), ...testIds.map((id) => ({ test: id })), ...all] });
     if (workflows.byName(workspaceId, value.name)) throw new ApiError(409, `There is already a workflow called "${value.name}"`, { name: 'Already used' });
-    const made = laidOut(value, map, { show: testIds.length || everything ? value.nodes.map((node) => node.id) : [] });
+    const made = laidOut(value, map, { all: arranged, show: testIds.length || everything ? value.nodes.map((node) => node.id) : show });
     return viewOf(ctx, workflows.create(workspaceId, made, limitsFor(actor, limits)), map);
   });
   // Slugs are unique in all workspaces, names of tests in one.

@@ -17,7 +17,7 @@ import { accessScreen, agentsScreen, settingsScreen } from './features/system.js
 import { environmentsScreen, newTest, testRunScreen, testRunsScreen, testsScreen } from './features/tests.js';
 import { runTests } from './core/tests.js';
 import { testScreen } from './features/test-editor.js';
-import { save as saveBoard } from './core/workflows.js';
+import { dropChanges, save as saveBoard, trouble } from './core/workflows.js';
 import { workflowScreen } from './features/workflow.js';
 import { workflowsScreen } from './features/workflows.js';
 import { backLink, crumbs, levels, screenTitle, section } from './features/where.js';
@@ -228,13 +228,15 @@ async function navigate() {
   const leaving = here && !stays ? Object.keys(state.forms).filter((key) => key.startsWith(here) && !(route.params.test && key.startsWith(there))) : [];
   const forget = () => { for (const key of leaving) delete state.forms[key]; };
   const dirty = leaving.find((key) => isDirty(state.forms[key]));
-  if (dirty) {
+  const { board } = state;
+  const unsaved = board && route.params.workflow !== board.id && trouble(board);
+  if (dirty || unsaved) {
     const target = location.hash;
     const steps = distance(target);
     const again = () => { if (steps) history.go(steps); else location.hash = target; };
     returning = true;
     if (steps) history.go(-steps); else history.back();
-    confirm({ title: t('Leave without saving?'), text: t('Your changes to {name} have not been saved.', { name: state.endpoint ? state.endpoint.name : (dirty.startsWith('test-') && state.forms[dirty].value.name) || '' }), action: t('Leave'), danger: true, run: () => { forget(); again(); } });
+    confirm({ title: t('Leave without saving?'), text: unsaved && !dirty ? t('Your changes to {name} have not been saved. {reason}', { name: JSON.parse(board.base).name, reason: unsaved }) : t('Your changes to {name} have not been saved.', { name: state.endpoint ? state.endpoint.name : (dirty.startsWith('test-') && state.forms[dirty].value.name) || '' }), action: t('Leave'), danger: true, run: () => { forget(); if (unsaved) dropChanges(); again(); } });
     return;
   }
   forget();
@@ -251,7 +253,7 @@ async function navigate() {
   if (back) { restoreScroll(); requestAnimationFrame(restoreScroll); }
 }
 addEventListener('hashchange', navigate);
-addEventListener('beforeunload', (event) => { if (anyDirty()) event.preventDefault(); });
+addEventListener('beforeunload', (event) => { if (anyDirty() || (state.board && trouble(state.board))) event.preventDefault(); });
 addEventListener('pagehide', () => { flushDeletes(); saveBoard({ keepalive: true }); });
 setInterval(() => { if (!document.hidden && state.ready) update(); }, 30_000); // relative times
 

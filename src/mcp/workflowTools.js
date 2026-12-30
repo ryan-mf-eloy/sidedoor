@@ -1,13 +1,14 @@
 // Workflows for agents: see what is connected, put tests in an order, run them.
 // What a card adds to its test is a decision of the person, as with a test itself.
-import { bool, list, obj, str, text } from '../lib/schema.js';
+import { bool, int, list, obj, str, text } from '../lib/schema.js';
 import { ApiError } from '../api/router.js';
 import { crosses } from '../api/reach.js';
-import { checkedWorkflow } from '../api/workflowRoutes.js';
+import { cardIn, checkedWorkflow } from '../api/workflowRoutes.js';
 import { MASK } from '../lib/secrets.js';
 import { hasGap, hideCredentials, patched } from '../tests/credentials.js';
 import { workflowOutlook } from '../tests/outlook.js';
 import { WHEN, short } from '../workflows/definition.js';
+import { Connections } from '../workflows/map.js';
 import { after } from '../../public/core/board-plan.js';
 import { WAIT_MS, allowed, effectsOf, environmentOf, literalSecret, need, outcome, theirs } from './testTools.js';
 
@@ -31,11 +32,27 @@ function chosen(api, { workspaceId, workflowId, name }) {
   return found;
 }
 
+// Tests and everything else for a workflow that exists already: what is on it stays as it is.
+function extended({ testIds, everything, ...args }, api) {
+  if (!args.workflowId || !(testIds || everything)) return args;
+  const old = own(api, args.workflowId);
+  const map = new Connections(api.ctx, old.workspaceId);
+  const { store } = api.ctx.tests;
+  const refs = [...(testIds || []).map((reference) => { const test = store.get(reference) || store.byName(old.workspaceId, reference); if (!test || test.workspaceId !== old.workspaceId) throw new ApiError(400, `There is no test "${reference}"`, { testIds: 'Not found' }); return test.id; }), ...(everything ? store.list(old.workspaceId).map((test) => test.id) : [])];
+  const tests = [...new Set(refs)];
+  const idOf = (node) => (typeof node === 'string' || (node && node.test) ? store.get(node.test || node) || store.byName(old.workspaceId, node.test || node) : node && node.endpoint ? map.find(node.endpoint) : null) || {};
+  const present = new Set(args.nodes ? args.nodes.map((node) => idOf(node).id) : old.nodes.map((node) => node.ref));
+  const cards_ = [...tests.map((id) => ({ ref: id, card: { test: id } })), ...(everything ? map.names.map((ep) => ({ ref: ep.id, card: { endpoint: ep.id } })) : [])].filter((item) => !present.has(item.ref));
+  return { ...args, add: [...(args.add || []), ...cards_.map((item) => item.card)], show: [...(args.show || []), ...tests] };
+}
 // The workflow as it would be saved, and what that would let it do.
-function composed({ workspaceId, workflowId, name, description, nodes, links, add = [], remove = [], change = [], connect = [], disconnect = [] }, api) {
+function composed({ workspaceId, workflowId, version, name, description, nodes, links, add = [], remove = [], change = [], connect = [], disconnect = [] }, api) {
   const old = workflowId ? own(api, workflowId) : null;
   const workspace = old ? old.workspaceId : api.workspace(workspaceId);
   if (!old && !name) throw new ApiError(400, 'Give the workflow a name', { name: 'Required' });
+  // Whoever sends all of it has to know all of it: something may have been added since.
+  if (old && version === undefined && (nodes || links)) throw new ApiError(400, 'Say which version these nodes or links replace, or change only a part with add, remove, change, connect and disconnect', { version: 'Required' });
+  if (version !== undefined && (!old || version !== old.version)) throw new ApiError(old ? 409 : 400, old ? `This workflow was changed in the meantime and is at version ${old.version}. Read it again before you replace it` : 'A new workflow has no version', { version: old ? 'Not the latest' : 'Only with workflowId' });
   const known = old ? old.nodes : [];
   const cardOf = (reference) => known.find((node) => node.id === reference) || known.find((node) => node.kind === 'test' && node.name.toLowerCase() === String(reference).toLowerCase());
   const must = (reference, where) => cardOf(reference) || (() => { throw new ApiError(400, `There is no card "${reference}"`, { [where]: 'Not found' }); })();
@@ -54,6 +71,7 @@ function composed({ workspaceId, workflowId, name, description, nodes, links, ad
     });
   }
   all = [...all, ...add];
+  for (const out of disconnect) { const [from, to] = [must(out.from, 'disconnect'), must(out.to, 'disconnect')]; if (!old.links.some((item) => item.from === from.id && item.to === to.id)) throw new ApiError(400, `There is no arrow from "${out.from}" to "${out.to}"`, { disconnect: 'Not found' }); }
   const apart = (item) => disconnect.some((out) => (cardOf(out.from) || {}).id === item.from && (cardOf(out.to) || {}).id === item.to);
   const present = new Set(all.map((node) => node && node.id));
   const arrows = [...(links || (old ? old.links : []).filter((item) => present.has(item.from) && present.has(item.to))).filter((item) => !apart(item)), ...connect];
@@ -118,8 +136,8 @@ function runOutlook(api, args) {
   const workflow = chosen(api, args);
   const { workspaceId } = workflow;
   const env = environmentOf(api, workspaceId, args.environment);
-  const nodeIds = args.from ? after(args.from, workflow.links) : args.nodeIds || null;
-  for (const id of nodeIds || []) if (!workflow.nodes.some((node) => node.id === id && node.kind === 'test')) throw new ApiError(400, `There is no test on the card "${id}"`, { nodeIds: 'Not found' });
+  const cardFor = (reference, where) => { const node = cardIn(workflow.nodes, reference, where); if (node.kind !== 'test') throw new ApiError(400, `There is no test on the card "${reference}"`, { [where]: 'Not a test' }); return node.id; };
+  const nodeIds = args.from ? after(cardFor(args.from, 'from'), workflow.links) : args.nodeIds ? args.nodeIds.map((id) => cardFor(id, 'nodeIds')) : null;
   const found = workflowOutlook(api, workflow, env, args.variables, nodeIds);
   const written = (Object.keys(args.variables || {}).length > 0 || !!(env && env.limits) || !!workflow.limits) && found.definitions.some((test) => theirs(test) && literalSecret(test)) || Object.values(found.more).some((item) => item.written);
   return { workflow, env, nodeIds, ...found, written };
@@ -139,12 +157,12 @@ export const workflowTools = [
   },
   {
     name: 'save_workflow', scopes: ['build'], annotations: WRITE, title: 'Build a workflow',
-    description: `Creates a workflow, or changes the one with workflowId. Give nodes and links for all of it, or change a part: add cards, remove them, change: [{ id, … }], connect and disconnect. testIds begins with these tests and everything they use; everything takes the whole workspace. show adds a card for whatever these cards use, arrange puts all of them in order. The person sees each change on the canvas at once. ${SYNTAX}`,
+    description: `Creates a workflow, or changes the one with workflowId. Change a part of it with add, remove, change: [{ id, … }], connect and disconnect, or give nodes and links for all of it, together with the version you have read. testIds puts these tests on it with everything they use; everything takes the whole workspace. show adds a card for whatever these cards use, arrange puts all of them in order. The person sees each change on the canvas at once. ${SYNTAX}`,
     routes: ['POST /workflows', 'PATCH /workflows/:id', 'POST /workflows/:id/duplicate'],
     input: obj({
-      workspaceId: str(), workflowId: str(), name: str({ maxLength: 200 }), description: text({ maxLength: 5000 }), nodes: cards('All cards; those that are left out are taken away'), links: list(link, { maxItems: 1000, description: 'All arrows between tests' }),
+      workspaceId: str(), workflowId: str(), version: int(1, 1_000_000_000), name: str({ maxLength: 200 }), description: text({ maxLength: 5000 }), nodes: cards('All cards; those that are left out are taken away'), links: list(link, { maxItems: 1000, description: 'All arrows between tests' }),
       add: cards('Cards to add'), remove: ids('Cards to take away; tests and endpoints themselves stay'), change: cards('{ id, … } with the fields to change'), connect: list(link, { maxItems: 300 }), disconnect: list(link, { maxItems: 300 }),
-      testIds: ids('Begin with these tests'), everything: bool(), show: ids('Cards to complete with what they use'), arrange: bool(), copy: bool({ description: 'Make a copy of workflowId and change that' }),
+      testIds: ids('Put these tests on it, with what they use'), everything: bool(), show: ids('Cards to complete with what they use'), arrange: bool(), copy: bool({ description: 'Make a copy of workflowId and change that' }),
     }),
     needsFor: (args, api) => need(savedOutlook(args, api)),
     guard(args, api) {
@@ -154,13 +172,14 @@ export const workflowTools = [
       return { title: `Save a workflow that ${does}`.slice(0, 300), summary: `“${found.name}” ${does} whenever it runs`, effects: ['Nothing is sent now'], destination: found.places.join(', ') || null, state: [found.nodes, found.links], always: crosses(found.places) };
     },
     async run({ workspaceId, testIds, everything, show: complete, arrange, copy, ...args }, api) {
-      if (copy) { if (!args.workflowId) throw new ApiError(400, 'Say what to copy with workflowId', { workflowId: 'Required' }); own(api, args.workflowId); const made = await api.call('POST', `/workflows/${args.workflowId}/duplicate`); args = { ...args, workflowId: made.id, name: args.name || made.name }; }
-      const found = composed({ workspaceId, ...args }, api);
+      if (copy) { if (!args.workflowId) throw new ApiError(400, 'Say what to copy with workflowId', { workflowId: 'Required' }); own(api, args.workflowId); const made = await api.call('POST', `/workflows/${args.workflowId}/duplicate`); args = { ...args, workflowId: made.id, version: made.version, name: args.name || made.name }; }
+      const put = extended({ workspaceId, testIds, everything, show: complete, ...args }, api);
+      const found = composed(put, api);
       const { name, description, nodes, links } = found.value;
       const limits = limitsOf(found);
-      if (!found.old) return show(await api.call('POST', '/workflows', { body: { name, description, nodes, links, workspaceId: found.workspace, ...(testIds ? { testIds } : {}), ...(everything ? { everything } : {}) }, limits }), api);
-      if (testIds) nodes.push(...testIds.map((id) => ({ test: id })));
-      const saved = await api.call('PATCH', `/workflows/${found.old.id}`, { body: { name, description, nodes, links, ...(complete ? { show: complete } : {}), ...(arrange ? { arrange } : {}) }, limits });
+      const more = { ...(put.show && put.show.length ? { show: put.show } : {}), ...(arrange ? { arrange } : {}) };
+      if (!found.old) return show(await api.call('POST', '/workflows', { body: { name, description, nodes, links, workspaceId: found.workspace, ...more, ...(testIds ? { testIds } : {}), ...(everything ? { everything } : {}) }, limits }), api);
+      const saved = await api.call('PATCH', `/workflows/${found.old.id}`, { body: { name, description, nodes, links, baseVersion: found.old.version, ...more }, limits });
       return show(saved, api);
     },
   },
@@ -168,7 +187,7 @@ export const workflowTools = [
     name: 'run_workflow', scopes: ['run'], annotations: OUTSIDE, title: 'Run a workflow',
     description: `Runs the tests of a workflow in their order: all of them, only some cards (nodeIds), or one card and everything after it (from). Waits up to ${WAIT_MS / 1000} seconds and returns how each card went with every failed step. A longer run goes on; read it with get_test_run.`,
     routes: ['POST /test-runs', 'GET /test-runs/:id'],
-    input: obj({ workspaceId: str(), workflowId: str(), name: str({ description: 'Name of the workflow, in place of workflowId' }), nodeIds: ids('Only these cards'), from: str({ description: 'This card and what comes after it' }), environment: str({ description: 'Name of the environment; the active one when left out' }), variables: { type: 'object', description: 'Values that win over all others' }, bail: bool({ description: 'Stop after the first test that fails' }) }),
+    input: obj({ workspaceId: str(), workflowId: str(), name: str({ description: 'Name of the workflow, in place of workflowId' }), nodeIds: ids('Only these cards, by id or name of the test'), from: str({ description: 'This card, by id or name of its test, and what comes after it' }), environment: str({ description: 'Name of the environment; the active one when left out' }), variables: { type: 'object', description: 'Values that win over all others' }, bail: bool({ description: 'Stop after the first test that fails' }) }),
     needsFor: (args, api) => need(runOutlook(api, args)),
     guard(args, api) {
       const found = runOutlook(api, args);
@@ -189,7 +208,7 @@ export const workflowTools = [
     },
   },
 ];
-function savedOutlook({ testIds, everything: _everything, show: _show, arrange: _arrange, copy: _copy, ...args }, api) {
-  const { fresh, value } = composed(args, api);
+function savedOutlook({ arrange: _arrange, copy: _copy, ...args }, api) {
+  const { fresh, value } = composed(extended(args, api), api);
   return { ...fresh, name: value.name, nodes: value.nodes.map(({ id, ref, values }) => [id, ref, values]), links: value.links };
 }

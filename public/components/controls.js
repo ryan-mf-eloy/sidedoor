@@ -2,7 +2,7 @@
 // look and behave differently everywhere (test/ui.test.js keeps them out).
 import { h } from '../core/vdom.js';
 import { t } from '../core/i18n.js';
-import { copyText, settle, state } from '../core/store.js';
+import { copyText, settle, state, update } from '../core/store.js';
 import { icon } from './icons.js';
 
 // button('Save', save, { kind: 'primary', icon: 'check' }). With `label` the
@@ -30,6 +30,14 @@ export function input(value, oninput, props = {}) {
   if (props.type === 'number') return stepper(value, oninput, props);
   return (own) => h('input', { type: 'text', class: `input ${props.mono ? 'mono' : ''}`, autocomplete: 'off', spellcheck: 'false', value, oninput: (event) => oninput(event.target.value), ...own, ...props, mono: undefined });
 }
+// Some values are kept in another form than they are typed in: "Order " without its space,
+// "0." as 0, and nothing at all as what was there before. The field shows what is typed as
+// long as one is in it, and then what was kept. → [value, oninput, more props]
+let typed = { key: null, text: '' };
+export function asTyped(key, value, oninput) {
+  const forget = () => { if (typed.key === key) { typed = { key: null, text: '' }; update(); } };
+  return [typed.key === key ? typed.text : value, (text) => { typed = { key, text }; oninput(text); update(); }, { onblur: forget, mount: forget }];
+}
 export function textarea(value, oninput, { frame = null, ...props } = {}) {
   const field = (own) => h('textarea', { class: `input ${props.mono ? 'mono' : ''}`, value, spellcheck: 'false', oninput: (event) => oninput(event.target.value), ...own, ...props, mono: undefined });
   // `frame` puts something of the caller around it, such as the way to wrap its lines.
@@ -48,7 +56,7 @@ function stepper(value, oninput, { type: _type, mono: _mono, min, max, step: _st
   const arrow = (change, name) => h('span', { class: 'stepper-key', onmousedown: (event) => event.preventDefault(), onclick: (event) => by(event.currentTarget.closest('.stepper').firstElementChild, change) }, icon(name, { w: 12 }));
   return (own) => h('div', { class: 'stepper' },
     h('input', {
-      type: 'text', inputmode: 'decimal', role: 'spinbutton', class: 'input', autocomplete: 'off', spellcheck: 'false', value, 'aria-valuenow': value === '' ? undefined : value, 'aria-valuemin': min, 'aria-valuemax': max, ...own, ...props,
+      type: 'text', inputmode: 'decimal', role: 'spinbutton', class: 'input', autocomplete: 'off', spellcheck: 'false', value, 'aria-valuenow': value === '' || Number.isNaN(Number(value)) ? undefined : Number(value), 'aria-valuemin': min, 'aria-valuemax': max, ...own, ...props,
       oninput: (event) => { const text = digits(event.target.value); if (text !== event.target.value) event.target.value = text; oninput(text); },
       onkeydown: (event) => { const change = { ArrowUp: 1, ArrowDown: -1, PageUp: 10, PageDown: -10 }[event.key]; if (change) { event.preventDefault(); by(event.currentTarget, change); } },
     }), h('span', { class: 'stepper-keys', 'aria-hidden': 'true' }, arrow(1, 'up'), arrow(-1, 'down')));

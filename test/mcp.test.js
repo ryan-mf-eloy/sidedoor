@@ -620,6 +620,38 @@ test('an agent builds a workflow, changes parts of it and runs it', async (t) =>
   assert.deepEqual([copy.name, copy.id === made.id, copy.nodes.length], ['Money again', false, 3]);
   assert.equal((await call('delete_tests', { workflowId: copy.id })).code, 'approval_pending');
   assert.equal((await call('save_workflow', { name: 'All', everything: true })).nodes.length, 4);
+
+  // By the name of its test as well.
+  assert.deepEqual((await call('run_workflow', { name: 'All', nodeIds: ['Tidy'] })).tests.map((item) => item.card), ['tidy']);
+  assert.ok((await call('run_workflow', { name: 'All', from: 'pay' })).fields.from);
+});
+
+test('an agent completes a workflow, and replaces only what it has read', async (t) => {
+  const app = await boot(t);
+  const { call } = await connect(t, app, (await agent(app)).token);
+  await make(app, { type: 'mock', name: 'Pay', slug: 'pay', method: 'POST', path: '/charges' });
+  await make(app, { type: 'inspector', name: 'Alone', slug: 'alone' });
+  for (const name of ['Charge', 'Refund']) assert.ok((await call('save_test', { test: { name, steps: [{ request: 'POST {{sidegate}}/pay/charges' }] } })).id);
+  const ids = (found) => found.nodes.map((node) => node.id);
+
+  // On a new one and on one that exists, the same words do the same.
+  const made = await call('save_workflow', { name: 'One', nodes: [{ test: 'Charge', at: [900, 900] }], show: ['Charge'], arrange: true });
+  assert.deepEqual([ids(made), made.nodes[0].at], [['charge', 'pay'], [40, 40]]);
+  assert.deepEqual(ids(await call('save_workflow', { workflowId: made.id, testIds: ['Charge', 'Refund'] })), ['charge', 'pay', 'refund']);
+  assert.deepEqual(ids(await call('save_workflow', { workflowId: made.id, everything: true })), ['charge', 'pay', 'refund', 'alone']);
+  for (const [args, field] of [[{ testIds: ['Nope'] }, 'testIds'], [{ show: ['nope'] }, 'show'], [{ disconnect: [{ from: 'Charge', to: 'Refund' }] }, 'disconnect']]) assert.ok((await call('save_workflow', { workflowId: made.id, ...args })).fields[field], field);
+
+  // The person adds a note while the agent thinks about all of it.
+  const read = await call('list_workflows', { workflowId: made.id });
+  const all = { workflowId: made.id, nodes: read.nodes.map(({ id, test, endpoint, at }) => ({ id, ...(test ? { test } : { endpoint }), at })) };
+  assert.ok((await call('save_workflow', all)).fields.version);
+  const { nodes } = (await api(app, 'GET', `/workflows/${made.id}`)).json;
+  await api(app, 'PATCH', `/workflows/${made.id}`, { nodes: [...nodes, { note: 'Mine' }] });
+  const late = await call('save_workflow', { ...all, version: read.version });
+  assert.deepEqual([late.code, !!late.fields.version], ['conflict', true]);
+  const fresh = await call('list_workflows', { workflowId: made.id });
+  assert.ok(ids(fresh).includes('note'));
+  assert.deepEqual(ids(await call('save_workflow', { ...all, version: fresh.version })), ['charge', 'pay', 'refund', 'alone']);
 });
 
 test('a workflow of an agent opens no way to a secret or another computer', async (t) => {
@@ -661,7 +693,7 @@ test('a workflow of an agent opens no way to a secret or another computer', asyn
   const own = (await api(app, 'POST', '/workflows', { name: 'Own', nodes: [{ test: 'Plain', values: { password: 'plain-password-1', what: 'y' } }] })).json;
   const seen = await call('list_workflows', { workflowId: own.id });
   assert.ok(!JSON.stringify(seen).includes('plain-password-1'));
-  const moved = await call('save_workflow', { workflowId: own.id, nodes: seen.nodes.map(({ id, test, values }) => ({ id, test, values: { ...values, what: 'z' } })), add: ['Listener'] });
+  const moved = await call('save_workflow', { workflowId: own.id, version: seen.version, nodes: seen.nodes.map(({ id, test, values }) => ({ id, test, values: { ...values, what: 'z' } })), add: ['Listener'] });
   assert.ok(moved.id, JSON.stringify(moved));
   assert.deepEqual((await api(app, 'GET', `/workflows/${own.id}`)).json.nodes[0].values, { password: 'plain-password-1', what: 'z' });
   // Nor given to another test by putting that one on the card.

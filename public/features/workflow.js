@@ -9,9 +9,9 @@ import { mutate, openDialog, state, toast, update } from '../core/store.js';
 import { go, href } from '../core/data.js';
 import { finished, loadTests, stopRun } from '../core/tests.js';
 import { SIZE, heightOf, lineAt, linesOf, widthOf } from '../core/board-layout.js';
-import { addAndShow, addCards, bounds, canLink, cardOf, change, connect, contentOf, editCard, editLink, edges, isApp, isMissing, loadWorkflows, nameOf, order, pick, pickLink, picked, pickedLink, placed, redo, reloadBoard, removeCards, resultOf, runWorkflow, saveWorkflowNow, statusOf, stepStatus, testsChanged, tidy, undo } from '../core/workflows.js';
+import { addAndShow, addCards, bounds, canLink, cardOf, change, connect, contentOf, editCard, editLink, edges, isApp, isMissing, loadWorkflows, nameOf, order, pick, pickLink, picked, pickedLink, placed, redo, reloadBoard, removeCards, resultOf, runWorkflow, save, saveTests, saveWorkflowNow, statusOf, stepStatus, testsChanged, tidy, trouble, undo } from '../core/workflows.js';
 import { STEP_TYPES } from '../core/test-drafts.js';
-import { button, code, confirm, dialogView, empty, icon, loading, menu, methodTone, moreMenu, note, openMenu, segmented, statusTone } from '../components/base.js';
+import { asTyped, button, code, confirm, dialogView, empty, icon, loading, menu, methodTone, moreMenu, note, openMenu, segmented, statusTone } from '../components/base.js';
 import { statusBadge, statusSign, statusText } from './test-result.js';
 import { agentNote, environmentSelect, newTestBody } from './tests.js';
 import { chooseThings } from './workflow-picker.js';
@@ -27,10 +27,11 @@ export function workflowScreen() {
   const { board, workflow, tests } = state;
   if (!board || !workflow || !tests || board.id !== state.route.params.workflow) return loading();
   const list = (state.boardMode || (window.innerWidth <= 640 ? 'list' : 'canvas')) === 'list';
+  const problem = trouble(board);
   return h('div', { class: 'board-page' }, head(board, workflow, list),
-    workflow.limits && h('div', { class: 'board-note' }, agentNote(workflow.limits, 'workflow', `/workflows/${workflow.id}`)),
-    board.failed && h('div', { class: 'board-note' }, note('danger', t('Not saved. {reason}', { reason: board.failed }))),
-    h('div', { class: `board-area ${board.side ? 'with-side' : ''} ${list ? 'as-list' : ''}` }, list ? listView(board) : canvas(board), side()));
+    workflow.limits && h('div', { class: 'board-note', key: 'limits' }, agentNote(workflow.limits, 'workflow', `/workflows/${workflow.id}`)),
+    problem && h('div', { class: 'board-note', key: 'problem' }, note('danger', h('div', { class: 'row wrap' }, h('span', { class: 'grow' }, t('Not saved. {reason}', { reason: problem })), board.failed && button(t('Try again'), () => save(), { small: true, waiting: !!board.saving })))),
+    h('div', { key: 'area', class: `board-area ${board.side ? 'with-side' : ''} ${list ? 'as-list' : ''}` }, list ? listView(board) : canvas(board), side()));
 }
 function head(board, workflow, list) {
   const { run } = board;
@@ -39,7 +40,7 @@ function head(board, workflow, list) {
   const chosen = picked().filter((id) => (cardOf(id) || {}).kind === 'test');
   const tests = board.draft.nodes.some((node) => node.kind === 'test');
   const done = run ? run.passed + run.failed : 0;
-  return h('div', { class: 'board-head' },
+  return h('div', { class: 'board-head', key: 'head' },
     h('div', { class: 'grow' }, titleOf(board), h('div', { class: 'row wrap small muted', role: 'status' }, run ? [statusBadge(run.status), busy ? h('span', {}, t('{done} of {total}', { done, total: run.total })) : h('span', { title: stamp(run.startedAt) }, relative(run.startedAt)), h('a', { class: 'link', href: href('test-run', { run: run.id }) }, t('Open this run'))] : h('span', {}, t('Never run')), board.saving && h('span', {}, t('Saving…')))),
     h('div', { class: 'row wrap board-actions' },
       segmented(t('View'), list ? 'list' : 'canvas', [['canvas', t('Canvas')], ['list', t('List')]], (mode) => { state.boardMode = mode; update(); }),
@@ -56,8 +57,8 @@ function titleOf(board) {
   const key = `flow-${board.id}`;
   if (state.busy.rename !== key) return h('div', { class: 'row title-row' }, h('h1', { class: 'ellipsis' }, board.draft.name || t('Untitled')), button('', () => { state.busy.rename = key; update(); }, { small: true, kind: 'ghost', icon: 'edit', label: t('Rename') }));
   const finish = () => { if (state.busy.rename === key) { state.busy.rename = null; update(); } };
-  const put = (value) => { if (value.trim()) change((draft) => { draft.name = value; }, { together: 'name' }); };
-  return h('h1', {}, h('input', { class: 'input title-input', value: board.draft.name, 'aria-label': t('Name of the workflow'), oninput: (event) => put(event.target.value), onblur: finish, onkeydown: (event) => { if (['Enter', 'Escape'].includes(event.key)) { event.preventDefault(); event.stopPropagation(); finish(); } }, mount: (el) => { el.focus(); el.select(); } }));
+  const [shown, put, more] = asTyped(key, board.draft.name, (value) => { if (value.trim()) change((draft) => { draft.name = value; }, { together: 'name' }); });
+  return h('h1', {}, h('input', { class: 'input title-input', value: shown, maxlength: 200, 'aria-label': t('Name of the workflow'), oninput: (event) => put(event.target.value), onblur: () => { more.onblur(); finish(); }, onkeydown: (event) => { if (['Enter', 'Escape'].includes(event.key)) { event.preventDefault(); event.stopPropagation(); finish(); } }, mount: (el) => { more.mount(); el.focus(); el.select(); } }));
 }
 
 // ---------------- what one does with a workflow as a whole ----------------
@@ -130,6 +131,10 @@ let quiet = false; // the click that ends a drag means nothing
 const touches = new Map();
 const FAR = 4;
 const between = () => { const [a, b] = [...touches.values()]; return { x: (a.clientX + b.clientX) / 2, y: (a.clientY + b.clientY) / 2, d: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) }; };
+// Nothing is held any more: its card was taken away elsewhere, or the button let go where
+// the canvas could not hear of it.
+function release() { gesture = null; touches.clear(); }
+const isGone = ({ card, from }) => [card, from].some((id) => typeof id === 'string' && !cardOf(id));
 function down(event) {
   if (event.target.closest('.board-tools, textarea, .board-start')) return;
   quiet = false;
@@ -166,6 +171,7 @@ function move(event) {
     return;
   }
   if (event.pointerId !== gesture.id) return;
+  if (event.pointerType === 'mouse' && !event.buttons) { release(); update(); return; }
   const dx = event.clientX - gesture.x;
   const dy = event.clientY - gesture.y;
   if (!gesture.moved) {
@@ -180,7 +186,7 @@ function move(event) {
   if (gesture.type === 'pan') { board.view = { z, x: gesture.view.x + dx, y: gesture.view.y + dy }; look(); return; }
   if (gesture.type === 'move') Object.assign(gesture, { dx: Math.round(dx / z / SIZE.grid) * SIZE.grid, dy: Math.round(dy / z / SIZE.grid) * SIZE.grid });
   if (gesture.type === 'frame') gesture.at = world(event);
-  if (gesture.type === 'size') editCard(gesture.card, (node) => { node.w = Math.min(800, Math.max(120, Math.round((gesture.w + dx / z) / 8) * 8)); node.h = Math.min(800, Math.max(56, Math.round((gesture.h + dy / z) / 8) * 8)); }, { together: 'size' });
+  if (gesture.type === 'size') gesture.size = { w: Math.min(800, Math.max(120, Math.round((gesture.w + dx / z) / 8) * 8)), h: Math.min(800, Math.max(56, Math.round((gesture.h + dy / z) / 8) * 8)) };
   if (gesture.type === 'link') { const under = document.elementsFromPoint(event.clientX, event.clientY).map((el) => el.closest('[data-card]')).find(Boolean); Object.assign(gesture, { at: world(event), over: under && under.dataset.card !== gesture.from ? under.dataset.card : null }); }
   update();
 }
@@ -190,11 +196,12 @@ function up(event) {
   if (!done || (done.id !== undefined && done.id !== event.pointerId)) return;
   gesture = null;
   if (done.type === 'pinch') { quiet = true; return; }
-  if (!done.moved) return;
+  if (!done.moved || isGone(done)) return;
   quiet = true;
   if (event.type === 'pointercancel') { update(); return; }
   if (done.type === 'move' && (done.dx || done.dy)) change((draft) => { for (const node of draft.nodes) if (done.ids.includes(node.id)) Object.assign(node, { x: node.x + done.dx, y: node.y + done.dy }); });
   if (done.type === 'frame') { const box = frameOf(done); pick(state.board.draft.nodes.filter((node) => node.x < box.x + box.w && node.x + widthOf(node) > box.x && node.y < box.y + box.h && node.y + heightOf(node, contentOf(node)) > box.y).map((node) => node.id)); }
+  if (done.type === 'size' && done.size) editCard(done.card, (node) => { Object.assign(node, done.size); });
   if (done.type === 'link') dropLink(done, event);
   update();
 }
@@ -270,11 +277,13 @@ function keys(event) {
   else if (event.key === '1') { stop(); fit(); }
 }
 document.addEventListener('keydown', keys);
+// What is done before and after one goes somewhere else is not one thing to undo.
+document.addEventListener('focusin', () => { if (state.board) state.board.together = null; });
 export function takeAway(ids) {
   const names = ids.map((id) => nameOf(cardOf(id)));
-  removeCards(ids);
+  const back = removeCards(ids);
   hold();
-  toast(ids.length === 1 ? t('“{name}” was taken off the canvas.', { name: names[0] }) : t('{n} cards were taken off the canvas.', { n: ids.length }), { action: { label: t('Undo'), run: undo } });
+  toast(ids.length === 1 ? t('“{name}” was taken off the canvas.', { name: names[0] }) : t('{n} cards were taken off the canvas.', { n: ids.length }), { action: { label: t('Undo'), run: back } });
 }
 
 // ---------------- adding ----------------
@@ -303,6 +312,8 @@ function afterItems(from) {
   return [...addItems(null, from), ...(others.length ? [null, ...others.map((node) => ({ label: t('Then run {name}', { name: nameOf(node) }), icon: 'link', run: () => connect(from, node.id) }))] : [])];
 }
 function dropLink({ from, at, over }, event) {
+  // Let go outside of the canvas: never mind.
+  if (!boardEl().contains(document.elementFromPoint(event.clientX, event.clientY))) return;
   const target = over && cardOf(over);
   if (!target) { openAt(event, addItems({ x: at.x - SIZE.test / 2, y: at.y }, from)); return; }
   if (target.kind === 'test') { if (!connect(from, target.id)) toast(state.board.draft.links.some((link) => link.from === from && link.to === target.id) ? t('These two are connected already.') : t('That would go in a circle: “{name}” already runs before it.', { name: nameOf(target) }), { kind: 'error' }); else pickLink({ from, to: target.id }); return; }
@@ -324,8 +335,7 @@ export function stepItems(from, target) {
 }
 async function addStep(card, step) {
   // What is being changed beside the canvas goes first.
-  const open = state.forms[`test-${card.ref}-edit`];
-  if (testsChanged().includes(`test-${card.ref}-edit`) && open.save && !await open.save()) return;
+  if (testsChanged().includes(`test-${card.ref}-edit`) && !await saveTests([`test-${card.ref}-edit`])) return;
   const made = await mutate(async () => { const test = await api.get(`/tests/${card.ref}`); return api.patch(`/tests/${card.ref}`, { steps: [...test.steps, step], baseVersion: test.version }); });
   if (!made) return;
   if (state.test && state.test.id === made.id) state.test = made;
@@ -339,6 +349,7 @@ const WHAT = { test: 'Test', endpoint: 'Endpoint', place: 'Server', note: 'Note'
 // Where a card is right now: a drag is not a change before it ends.
 const placeOf = (node) => (gesture && gesture.type === 'move' && gesture.moved && gesture.ids.includes(node.id) ? { x: node.x + gesture.dx, y: node.y + gesture.dy } : node);
 function canvas(board) {
+  if (gesture && isGone(gesture)) release();
   const { view } = board;
   const nodes = placed();
   const links = board.draft.links.filter((item) => [item.from, item.to].every((id) => nodes.some((node) => node.id === id)));
@@ -354,12 +365,12 @@ function canvas(board) {
   return h('div', {
     key: 'canvas', id: 'board', class: `board ${gesture && gesture.moved ? `is-${gesture.type}` : ''}`, tabindex: '0', role: 'region', 'aria-label': t('Canvas'), 'aria-describedby': 'board-keys',
     style: groundOf(shown),
-    mount: () => { if (!state.board.view) fit({ least: 0.6 }); }, onpointerdown: down, onpointermove: move, onpointerup: up, onpointercancel: up, onwheel: wheel, onclick: click, ondblclick: twice,
+    mount: () => { release(); if (!state.board.view) fit({ least: 0.6 }); }, unmount: release, onpointerdown: down, onpointermove: move, onpointerup: up, onpointercancel: up, onwheel: wheel, onclick: click, ondblclick: twice,
   },
   h('p', { id: 'board-keys', class: 'sr-only' }, t('Tab goes from card to card and Enter chooses one. Arrow keys move the chosen card, Delete takes it away.')),
   h('div', { class: `board-world ${board.glide ? 'gliding' : ''}`, style: `${worldOf(shown)}${view ? '' : ';visibility:hidden'}` },
     lines(draft, all, { chosen, row, link }),
-    draft.nodes.map((node, i) => cardView(node, i, { ids, near, row: chosen === node ? row : null })),
+    draft.nodes.map((node) => (gesture && gesture.type === 'size' && gesture.size && gesture.card === node.id ? { ...node, ...gesture.size } : node)).map((node, i) => cardView(node, i, { ids, near, row: chosen && chosen.id === node.id ? row : null })),
     draft.links.map((item) => linkLabel(item, draft.links, link, near && !(chosen && (item.from === chosen.id || item.to === chosen.id)))),
     gesture && gesture.type === 'frame' && gesture.moved && h('div', { class: 'board-frame', style: (({ x, y, w, h: tall }) => `left:${x}px;top:${y}px;width:${w}px;height:${tall}px`)(frameOf(gesture)) })),
   h('span', { id: 'board-point', class: 'board-point', tabindex: '-1', 'aria-label': t('Add') }),
@@ -399,6 +410,12 @@ function rowView(node, item, chosen) {
   const status = stepStatus(node, item.id);
   return h('button', { key: item.id, type: 'button', tabindex: '-1', class: `board-row ${chosen ? 'on' : ''} ${item.off ? 'off' : ''} ${status === 'running' ? 'now' : ''}`, 'data-row': item.id, style: item.depth ? `padding-left:${12 + Math.min(item.depth, 4) * 12}px` : undefined, title: item.name }, h('span', { class: 'sign muted' }, icon((STEP_TYPES[item.type] || STEP_TYPES.check).icon, { w: 14 })), h('span', { class: 'grow ellipsis' }, item.name), status && !['not_run', 'queued'].includes(status) && statusSign(status, { size: 13 }));
 }
+// The lines that have no room. One that failed among them is the one to know of.
+function moreRow(node, content, from, left) {
+  const bad = node.kind === 'test' && content.steps.slice(from).find((step) => stepStatus(node, step.id) === 'failed');
+  if (!bad) return h('div', { key: 'more', class: 'board-row muted' }, t('and {n} more', { n: left }));
+  return h('button', { key: 'more', type: 'button', tabindex: '-1', class: 'board-row', 'data-row': bad.id, title: bad.name }, h('span', { class: 'grow ellipsis' }, bad.name), h('span', { class: 'muted nowrap' }, t('+ {n} more', { n: left - 1 })), statusSign('failed', { size: 13 }));
+}
 function cardView(node, i, { ids, near, row }) {
   const content = contentOf(node);
   const at = placeOf(node);
@@ -424,7 +441,7 @@ function cardView(node, i, { ids, near, row }) {
         node.kind === 'test' ? h('span', { class: 'board-number' }, place) : h('span', { class: 'board-icon' }, icon(iconOf(node, content), { w: 16 })),
         h('span', { class: 'grow' }, h('span', { class: `board-name ellipsis ${node.kind === 'place' && !isApp(node) ? 'mono' : ''}` }, name), h('span', { class: `board-says ellipsis ${bad ? 't-danger' : ''} ${node.kind === 'endpoint' ? 'mono' : ''}` }, gone ? t('This was deleted') : bad ? result.message : status === 'not_run' && result && result.message ? result.message : says(node, content))),
         status && statusSign(status, { size: 17 }), hit && h('span', { class: `mono small ${statusTone(hit.request.status)}`, title: t('Latest request since you opened this canvas') }, hit.request.status)),
-      shown.length > 0 && h('div', { class: 'board-rows' }, shown.map((item) => rowView(node, item, row === item.id)), left > 0 && h('div', { class: 'board-row muted' }, t('and {n} more', { n: left }))),
+      shown.length > 0 && h('div', { class: 'board-rows' }, shown.map((item) => rowView(node, item, row === item.id)), left > 0 && moreRow(node, content, shown.length, left)),
       hit && h('span', { key: `hit-${hit.n}`, class: 'board-ping' }),
       node.kind === 'test' && !gone && h('button', { type: 'button', class: 'board-handle', 'data-handle': node.id, onfocus: () => revealHandle(node.id), 'aria-haspopup': 'menu', 'aria-label': t('What runs after {name}', { name }), title: t('Drag to what comes next, or click') }, icon('plus', { w: 12 })));
   });
@@ -432,8 +449,8 @@ function cardView(node, i, { ids, near, row }) {
 function noteCard(node, base, writing, on) {
   const done = () => { if (state.board && state.board.writing === node.id) { state.board.writing = null; update(); } };
   return h('div', base,
-    writing ? h('textarea', { class: 'board-write', value: node.text, 'aria-label': t('Text of the note'), placeholder: t('Write something…'), oninput: (event) => editCard(node.id, (item) => { item.text = event.target.value; }, { together: `note-${node.id}` }), onblur: done, onkeydown: (event) => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); done(); const card = document.querySelector(`[data-card="${CSS.escape(node.id)}"] .board-title`); if (card) card.focus(); } }, mount: (el) => { el.focus(); el.setSelectionRange(el.value.length, el.value.length); } })
-      : h('button', { type: 'button', class: 'board-title board-text', 'aria-pressed': String(on), 'aria-label': `${t('Note')}: ${node.text || t('empty')}`, title: t('Double-click to write') }, node.text || h('span', { class: 'muted' }, t('Double-click to write'))),
+    writing ? h('textarea', { class: 'board-write', value: node.text, maxlength: 5000, 'aria-label': t('Text of the note'), placeholder: t('Write something…'), oninput: (event) => editCard(node.id, (item) => { item.text = event.target.value; }, { together: `note-${node.id}` }), onblur: done, onkeydown: (event) => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); done(); const card = document.querySelector(`[data-card="${CSS.escape(node.id)}"] .board-title`); if (card) card.focus(); } }, mount: (el) => { el.focus({ preventScroll: true }); el.setSelectionRange(el.value.length, el.value.length); reveal(node.id); } })
+      : h('button', { type: 'button', class: 'board-title board-text', 'aria-pressed': String(on), 'aria-label': `${t('Note')}: ${node.text || t('empty')}`, title: t('Double-click to write'), onfocus: () => reveal(node.id) }, node.text || h('span', { class: 'muted' }, t('Double-click to write'))),
     on && h('span', { class: 'board-size', 'data-size': '', 'aria-hidden': 'true' }));
 }
 

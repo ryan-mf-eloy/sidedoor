@@ -398,7 +398,7 @@ sd-json-editor { min-width: 0; isolation: isolate; }
 .board-head { display: flex; align-items: flex-start; flex-wrap: wrap; gap: 10px var(--sp-4); padding: 16px 24px 12px; border-bottom: 1px solid var(--border); } .board-head > .grow { flex: 1 1 330px; min-width: 0; } .board-head .title-row h1 { min-width: 0; } .board-actions { justify-content: flex-end; align-items: center; } .board-actions .segmented { align-self: center; }
 .board-note { padding: 12px 24px 0; } .board-note .agent-note { margin: 0; }
 .board-area { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); position: relative; } .board-area.with-side { grid-template-columns: minmax(0, 1fr) auto; }
-.board { position: relative; overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none; cursor: grab; background-color: var(--bg); background-image: radial-gradient(var(--border-strong) 1px, transparent 1.2px); }
+.board { position: relative; overflow: hidden; overflow: clip; touch-action: none; user-select: none; -webkit-user-select: none; cursor: grab; background-color: var(--bg); background-image: radial-gradient(var(--border-strong) 1px, transparent 1.2px); }
 .board:focus-visible { outline-offset: -2px; border-radius: 0; } .board.is-pan { cursor: grabbing; } .board.is-pan .board-world { will-change: transform; } .board.is-frame, .board.is-link { cursor: crosshair; }
 .board-world { position: absolute; left: 0; top: 0; width: 0; height: 0; transform-origin: 0 0; }
 .board-lines { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }

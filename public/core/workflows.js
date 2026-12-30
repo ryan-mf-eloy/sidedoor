@@ -30,7 +30,7 @@ export const freeWorkflowName = (base) => { const taken = new Set((state.workflo
 
 // ---------------- opening ----------------
 const cameras = new Map(); // where each canvas was left
-const freshBoard = (workflow) => ({ id: workflow.id, workspaceId: workflow.workspaceId, draft: draftOf(workflow), base: '', version: workflow.version, past: [], future: [], together: null, timer: null, saving: null, failed: null, run: null, runs: null, live: new Map(), hits: new Map(), view: cameras.get(workflow.id) || null, side: window.innerWidth > 900, glide: false });
+const freshBoard = (workflow) => ({ id: workflow.id, workspaceId: workflow.workspaceId, draft: draftOf(workflow), base: '', version: workflow.version, past: [], future: [], together: null, timer: null, saving: null, failed: null, refused: null, run: null, runs: null, live: new Map(), hits: new Map(), view: cameras.get(workflow.id) || null, side: window.innerWidth > 900, glide: false });
 export async function openWorkflow(id) {
   const workflow = await api.get(`/workflows/${id}`);
   if (state.route.params.workflow !== id) return;
@@ -44,7 +44,7 @@ export async function openWorkflow(id) {
 export function closeWorkflow() {
   const { board } = state;
   if (!board) return;
-  save().catch(() => {});
+  save().then(() => { if (board.failed) toast(t('“{name}” was not saved. {reason}', { name: board.draft.name, reason: board.failed }), { kind: 'error' }); }, () => {});
   if (board.view) cameras.set(board.id, board.view);
   Object.assign(state, { board: null, workflow: null, test: null, testView: null });
 }
@@ -64,7 +64,7 @@ export const order = () => { const { board } = state; const key = JSON.stringify
 export function freeCardId(name) {
   const base = String(name).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'card';
   let id = base;
-  for (let n = 2; cardOf(id); n++) id = `${base}-${n}`;
+  for (let n = 2; cardOf(id) || id in {}; n++) id = `${base}-${n}`;
   return id;
 }
 
@@ -133,7 +133,31 @@ function take(board, fresh, sent) {
   board.base = JSON.stringify(theirs);
   if (state.board === board) state.workflow = fresh;
 }
-const isSaved = (board) => JSON.stringify(board.draft) === board.base;
+// A name that another workflow has is not sent again: everything else is kept meanwhile.
+const toSend = (board) => (board.refused && board.refused.name === board.draft.name ? { ...board.draft, name: JSON.parse(board.base).name } : board.draft);
+const isSaved = (board) => JSON.stringify(toSend(board)) === board.base;
+// What could not be saved, in words, or null.
+export const trouble = (board) => board.failed || (board.refused && board.refused.name === board.draft.name ? board.refused.reason : null);
+export function dropChanges() { const { board } = state; clearTimeout(board.timer); Object.assign(board, { timer: null, base: JSON.stringify(board.draft), failed: null, refused: null }); }
+// The server finds something wrong with what was sent. → true when the rest can be saved now.
+function refusal(board, sent, error) {
+  const wrong = Object.entries(error.fields || {});
+  if (!wrong.length) return false;
+  if (error.fields.name && sent.name !== JSON.parse(board.base).name) { board.refused = { name: sent.name, reason: error.message }; return true; }
+  // A card that was brought back, or put there, while its test was deleted.
+  const gone = wrong.map(([path, text]) => /^nodes\.\d+\.(test|endpoint)$/.test(path) && text !== 'Required' && sent.nodes[path.split('.')[1]]).filter(Boolean);
+  if (!gone.length) return false;
+  const ids = gone.map((node) => node.id);
+  board.draft.nodes = board.draft.nodes.filter((node) => !ids.includes(node.id));
+  board.draft.links = board.draft.links.filter((link) => !ids.includes(link.from) && !ids.includes(link.to));
+  for (const node of gone) toast(t('“{name}” does not exist any more, so it is not on the canvas either.', { name: node.name || node.ref }));
+  return true;
+}
+function reasonOf(board, sent, error) {
+  const [path, text] = Object.entries(error.fields || {})[0] || [];
+  const node = path && state.board === board && sent.nodes[(/^nodes\.(\d+)/.exec(path) || [])[1]];
+  return node ? t('{name}: {reason}', { name: nameOf(node), reason: t(text) }) : describe(error);
+}
 // One after another, each with what is there by then.
 export async function save(options) {
   const { board } = state;
@@ -142,27 +166,36 @@ export async function save(options) {
   board.timer = null;
   while (board.saving) await board.saving;
   if (isSaved(board)) return;
+  let again = false;
+  let sent;
   board.saving = (async () => {
     try {
       // Somebody else was faster: both changes are kept.
       for (let tries = 0; !isSaved(board); tries++) {
-        const sent = JSON.stringify(board.draft);
+        sent = JSON.stringify(toSend(board));
         try { take(board, await api.request('PATCH', `/workflows/${board.id}`, { ...JSON.parse(sent), baseVersion: board.version }, options), sent); break; }
         catch (error) { if (error.status !== 409 || Object.keys(error.fields).length || tries > 4) throw error; adopt(board, await api.get(`/workflows/${board.id}`)); }
       }
       board.failed = null;
       if (state.workflows) refreshWorkflows();
     } catch (error) {
-      if (error.status === 404) { if (state.board === board) set({ missing: true }); } else board.failed = describe(error);
+      if (error.status === 404) { if (state.board === board) set({ missing: true }); }
+      else if (refusal(board, JSON.parse(sent), error)) again = true;
+      // Changed there all the time: it has its turn in a moment.
+      else if (error.status === 409 && state.board === board) later();
+      else board.failed = reasonOf(board, JSON.parse(sent), error);
     } finally { board.saving = null; update(); }
   })();
   await board.saving;
+  if (again && state.board === board) await save(options);
 }
 // What was changed somewhere else can be undone here like a change of one's own.
 function adopt(board, fresh) {
   const before = JSON.stringify(board.draft);
+  const watched = state.board === board ? [...new Set([...picked(), board.writing])].map(cardOf).filter(Boolean).map((node) => ({ ...node, title: nameOf(node) })) : [];
   take(board, fresh, board.base);
   if (JSON.stringify(board.draft) === before) return false;
+  for (const { title, ...node } of watched) if (!cardOf(node.id)) toast(t('“{name}” was taken off the canvas somewhere else.', { name: title }), { action: { label: t('Undo'), run: () => putBack(board, [node], JSON.parse(before).links) } });
   board.past.push(before);
   if (board.past.length > UNDO) board.past.shift();
   Object.assign(board, { together: null, future: [] });
@@ -226,7 +259,22 @@ export async function addAndShow(cards, { uses = true, ...options } = {}) {
   pick(ids.length === 1 ? ids : []);
   return ids;
 }
-export function removeCards(ids) { change((draft) => { draft.nodes = draft.nodes.filter((node) => !ids.includes(node.id)); draft.links = draft.links.filter((link) => !ids.includes(link.from) && !ids.includes(link.to)); }); pick([]); }
+// Exactly these cards and their arrows, whatever was done since.
+function putBack(board, nodes, links) {
+  if (state.board !== board) return;
+  change((draft) => {
+    draft.nodes.push(...copy(nodes.filter((node) => !cardOf(node.id))));
+    for (const link of links) if (nodes.some((node) => node.id === link.from || node.id === link.to) && cardOf(link.from) && cardOf(link.to) && canLink(link.from, link.to)) draft.links.push(copy(link));
+  });
+}
+// → what puts them back.
+export function removeCards(ids) {
+  const { board } = state;
+  const { nodes, links } = copy(board.draft);
+  change((draft) => { draft.nodes = draft.nodes.filter((node) => !ids.includes(node.id)); draft.links = draft.links.filter((link) => !ids.includes(link.from) && !ids.includes(link.to)); });
+  pick([]);
+  return () => putBack(board, nodes.filter((node) => ids.includes(node.id)), links);
+}
 // Not to itself, not twice, and never in a circle.
 export const canLink = (from, to) => from !== to && !state.board.draft.links.some((link) => link.from === from && link.to === to) && !after(to, state.board.draft.links).includes(from);
 export function connect(from, to, when = 'passed') { if (!canLink(from, to)) return false; change((draft) => { draft.links.push({ from, to, when }); }); return true; }
@@ -240,16 +288,31 @@ export const bounds = () => boundsOf(placed(), contentOf);
 
 // ---------------- running ----------------
 export const testsChanged = () => Object.keys(state.forms).filter((key) => /^test-.+-edit$/.test(key) && isDirty(state.forms[key]));
+// → false when one of them cannot be saved: it is shown then, with the reason beside it.
+export async function saveTests(keys = testsChanged()) {
+  for (const key of keys) {
+    const entry = state.forms[key];
+    if (!entry.save || await entry.save()) continue;
+    const node = state.board && state.board.draft.nodes.find((item) => item.kind === 'test' && `test-${item.ref}-edit` === key);
+    if (node) pick([node.id], { line: entry.mistake });
+    toast(t('Not run: the changes to “{name}” could not be saved.', { name: entry.value.name }), { kind: 'error' });
+    return false;
+  }
+  return true;
+}
 export async function runWorkflow(nodeIds = null, { bail = false } = {}) {
-  if (!await saveWorkflowNow()) return null;
+  if (!await saveWorkflowNow()) { toast(t('Not run: the workflow could not be saved. {reason}', { reason: state.board.failed }), { kind: 'error' }); return null; }
   // What was changed beside the canvas is what is meant to run.
-  for (const key of testsChanged()) if (state.forms[key].save && !await state.forms[key].save()) return null;
+  if (!await saveTests()) return null;
   const run = await mutate(() => api.post('/test-runs', { workspaceId: state.workspace, workflowId: state.board.id, environmentId: (state.tests && state.tests.environmentId) || null, ...(nodeIds ? { nodeIds } : {}), ...(bail ? { bail } : {}) }), { busy: 'flow-run' });
   if (run && state.board) await showRun(run.id);
   return run;
 }
 export async function showRun(id) {
   const { board } = state;
+  // The address names the run that was asked for, not one from before.
+  const { run: named, ...query } = state.route.query;
+  if (named && named !== id) replaceQuery(query);
   const run = id ? await api.get(`/test-runs/${id}?steps=1`) : null;
   if (state.board !== board || (board.run && run && board.run.id === run.id && finished(board.run) && !finished(run))) return;
   if (!board.run || !run || board.run.id !== run.id || finished(run)) board.live = new Map();

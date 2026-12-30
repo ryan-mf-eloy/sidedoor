@@ -157,7 +157,7 @@ Everything else is as with [tests in CI](tests.md#in-a-file-and-in-ci): `--start
 Everything on the canvas is open to an [AI agent](agents.md). It can read a workflow with all its
 connections, build one from a description, add and connect tests, change conditions and
 values, run it, and read what happened. What it changes appears on your screen at once, and
-is one step to undo.
+is one step to undo. You can both work on it at the same time: what you change is kept.
 
 > Build a workflow for our checkout: an order is placed, paid by webhook and refunded. If the
 > refund fails, check that the customer is told.

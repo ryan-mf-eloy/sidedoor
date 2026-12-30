@@ -236,6 +236,156 @@ test('what an agent or another window changes appears on the canvas at once', op
   await page.locator('.board-card.gone').waitFor();
 });
 
+test('what is typed stays as it is typed, and is kept in its own form', options, async (t) => {
+  const here = await place();
+  const wf = await here.workflow({ nodes: [{ test: here.order.id, wait: '2s' }, { place: 'http://localhost:3000' }] });
+  const page = await open(t, `#/workflows/${wf.id}`);
+  const kept = (holds) => saved(wf.id, holds);
+  await page.getByRole('button', { name: 'Rename' }).click();
+  await page.keyboard.type('Order ');
+  await kept((found) => found.name === 'Order');
+  await page.keyboard.type('and refund');
+  await kept((found) => found.name === 'Order and refund');
+  await page.keyboard.press('Control+a');
+  await page.keyboard.press('Backspace');
+  await page.keyboard.type('Shop');
+  await kept((found) => found.name === 'Shop');
+  await page.keyboard.press('Enter');
+
+  await card(page, 'http://localhost:3000').locator('.board-title').click();
+  await page.locator('#side-place').fill('http://localhost:80');
+  await kept((found) => found.nodes[1].ref === 'http://localhost');
+  await page.keyboard.press('End');
+  await page.keyboard.type('80');
+  await kept((found) => found.nodes[1].ref === 'http://localhost:8080');
+
+  await card(page, 'Order').locator('.board-title').click();
+  await page.locator('#side-wait').click();
+  await page.keyboard.press('Control+a');
+  await page.keyboard.type('0.05', { delay: 40 });
+  await kept((found) => found.nodes[0].waitMs === 50);
+  assert.equal(await page.locator('#side-wait').inputValue(), '0.05');
+});
+
+test('what cannot be saved is said, holds nothing else up and is not lost in silence', options, async (t) => {
+  const here = await place();
+  await here.workflow({ name: 'Taken' });
+  const wf = await here.workflow({ testIds: [here.order.id, here.next.id], nodes: [{ note: 'Start' }] });
+  const page = await open(t, `#/workflows/${wf.id}`);
+  // The message appears above the canvas while one types.
+  await card(page, 'Start').locator('.board-title').click();
+  await page.locator('#side-note').click();
+  await page.keyboard.press('Control+End');
+  let refused = 0;
+  await page.route(/\/workflows\/flow-[^/]+$/, (route) => (route.request().method() === 'PATCH' && !refused++ ? route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"Broken","code":"internal"}' }) : route.continue()));
+  await page.keyboard.type(' one');
+  await page.getByText('Not saved. Broken').waitFor();
+  await page.keyboard.type(' two');
+  await saved(wf.id, (found) => found.nodes[0].text === 'Start one two');
+  await page.getByText('Not saved. Broken').waitFor({ state: 'detached' });
+
+  // A name that is taken does not keep the rest from being saved.
+  await page.getByRole('button', { name: 'Rename' }).click();
+  await page.keyboard.type('Taken');
+  await page.keyboard.press('Enter');
+  await page.getByText('Not saved. There is already a workflow called').waitFor();
+  await drag(page, card(page, 'Order').locator('[data-handle]'), card(page, 'Next'));
+  assert.equal((await saved(wf.id, (found) => found.links.length === 1)).name, 'Flow');
+  await page.getByRole('link', { name: 'Dashboard' }).click();
+  await page.getByRole('dialog', { name: 'Leave without saving?' }).getByRole('button', { name: 'Cancel' }).click();
+  assert.equal(await page.locator('h1').innerText(), 'Taken');
+  await page.getByRole('link', { name: 'Dashboard' }).click();
+  await page.getByRole('button', { name: 'Leave', exact: true }).click();
+  await page.waitForURL(/dashboard/);
+});
+
+test('changes to a test that cannot be saved stop the run and are shown', options, async (t) => {
+  const here = await place();
+  const wf = await here.workflow({ testIds: [here.order.id, here.next.id] });
+  const page = await open(t, `#/workflows/${wf.id}`);
+  await card(page, 'Order').locator('.board-row').first().click();
+  await page.locator('#step-panel').getByLabel('Address').fill('');
+  await card(page, 'Next').locator('.board-title').click();
+  await page.getByRole('button', { name: 'Save and run' }).click();
+  await page.getByText('Not run: the changes to “Order” could not be saved.').waitFor();
+  await page.waitForFunction(() => /card=order&step=/.test(location.hash));
+  await page.locator('#step-panel').getByLabel('Address').waitFor();
+  assert.equal((await ok('GET', `/test-runs?workspace=${here.workspaceId}&workflow=${wf.id}`)).length, 0);
+});
+
+test('a hand that lets go elsewhere, or of a card that is gone, leaves the canvas as it was', options, async (t) => {
+  const here = await place();
+  const wf = await here.workflow({ nodes: [{ test: here.order.id, at: [40, 40] }, { test: here.next.id, at: [400, 40] }, { note: 'Far away', at: [2600, 2200], size: [240, 120] }] });
+  const page = await open(t, `#/workflows/${wf.id}`);
+  const world = () => page.locator('.board-world').getAttribute('style');
+  await card(page, 'Order').waitFor();
+  // Its card is taken away by somebody else in the middle of a line.
+  const [x, y] = await center(card(page, 'Order').locator('[data-handle]'));
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 60, y + 60, { steps: 4 });
+  await ok('PATCH', `/workflows/${wf.id}`, { nodes: wf.nodes.slice(1) });
+  await card(page, 'Order').waitFor({ state: 'detached' });
+  await page.mouse.move(x + 90, y + 90);
+  await page.mouse.up();
+  assert.equal(await page.getByRole('menu').count(), 0);
+
+  // The button is let go outside, before the canvas could hold on to the pointer.
+  const box = await page.locator('#board').boundingBox();
+  const before = await world();
+  await page.mouse.move(box.x + 2, box.y + 300);
+  await page.mouse.down();
+  await page.mouse.move(box.x - 1, box.y + 300);
+  await page.mouse.up();
+  await page.mouse.move(box.x + 300, box.y + 200, { steps: 5 });
+  assert.equal(await world(), before);
+
+  // A note that is out of sight is brought into view; the canvas itself does not scroll.
+  await card(page, 'Far away').locator('.board-title').focus();
+  await page.waitForFunction((old) => document.querySelector('.board-world').getAttribute('style') !== old, before);
+  assert.deepEqual(await page.locator('#board').evaluate((el) => [el.scrollLeft, el.scrollTop]), [0, 0]);
+  await page.keyboard.press('Enter');
+  const [cx, cy] = await center(page.locator('[data-size]'));
+  await page.mouse.move(cx, cy);
+  await page.mouse.down();
+  await page.mouse.move(cx - 60, cy + 40, { steps: 4 });
+  await page.keyboard.press('Escape');
+  await page.mouse.up();
+  assert.match(await page.locator('.board-card.sticky').getAttribute('style'), /width:240px;height:120px/);
+});
+
+test('“Undo” in a message brings back what the message is about', options, async (t) => {
+  const here = await place();
+  const wf = await here.workflow({ testIds: [here.order.id, here.next.id, here.report.id], links: [{ from: 'Order', to: 'Next' }] });
+  const page = await open(t, `#/workflows/${wf.id}`);
+  for (const name of ['Order', 'Report']) { await card(page, name).locator('.board-title').click(); await page.keyboard.press('Delete'); await card(page, name).waitFor({ state: 'detached' }); }
+  await page.locator('.toast').filter({ hasText: 'Order' }).getByRole('button', { name: 'Undo' }).click();
+  await card(page, 'Order').waitFor();
+  await saved(wf.id, (found) => found.nodes.map((node) => node.id).join() === 'next,shop,order' && found.links.length === 1);
+  // One whose test was deleted meanwhile cannot come back, and holds nothing up.
+  await ok('DELETE', `/tests/${here.report.id}`);
+  await page.locator('.toast').filter({ hasText: 'Report' }).getByRole('button', { name: 'Undo' }).click();
+  await page.getByText('“Report” does not exist any more').waitFor();
+  await card(page, 'Report').waitFor({ state: 'detached' });
+  await card(page, 'Next').locator('.board-title').click();
+  await page.keyboard.press('Delete');
+  await saved(wf.id, (found) => !found.nodes.some((node) => node.id === 'next'));
+});
+
+test('a long test names the step that failed, and a new run takes the place of an old one', options, async (t) => {
+  const here = await place();
+  const long = await ok('POST', '/tests', { name: 'Long', workspaceId: here.workspaceId, variables: { good: 'no' }, steps: Array.from({ length: 30 }, (_, i) => ({ name: `Part ${i + 1}`, check: { 'variable.good': i === 24 ? 'yes' : 'no' } })) });
+  const wf = await here.workflow({ testIds: [long.id] });
+  const old = await ok('POST', '/test-runs', { workflowId: wf.id, workspaceId: here.workspaceId, wait: true });
+  await ok('PATCH', `/tests/${long.id}`, { variables: { good: 'yes' } });
+  const page = await open(t, `#/w/${here.workspaceId}/workflows/${wf.id}?run=${old.id}`);
+  await card(page, 'Long').locator('.board-row').last().filter({ hasText: 'Part 25' }).click();
+  await page.waitForFunction(() => /step=/.test(location.hash));
+  await page.getByRole('button', { name: 'Run', exact: true }).click();
+  await card(page, 'Long').locator('.board-row').last().filter({ hasText: /^and \d+ more$/ }).waitFor();
+  assert.doesNotMatch(await page.evaluate(() => location.hash), /run=/);
+});
+
 test('on a phone a workflow is a list, and each part opens in full', options, async (t) => {
   const here = await place();
   const flow = await here.workflow({ testIds: [here.order.id, here.next.id] });

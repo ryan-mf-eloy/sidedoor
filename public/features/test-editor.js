@@ -28,7 +28,7 @@ const loadCatalog = () => { if (!catalog) { catalog = []; api.get('/events/catal
 function working(test, onSaved = () => {}) {
   const entry = form(formKey(test), testDraft(test));
   // After a refusal the step with the first mistake is the one to look at.
-  const toMistake = () => { const found = Object.keys(entry.errors).map((path) => /^(?:steps|cleanup)\.\d+(?:\.steps\.\d+)*/.exec(path)).find(Boolean); const step = found && at(entry.value, found[0]); if (step && !state.route.params.part) choose(step.id); };
+  const toMistake = () => { const found = Object.keys(entry.errors).map((path) => /^(?:steps|cleanup)\.\d+(?:\.steps\.\d+)*/.exec(path)).find(Boolean); const step = found && at(entry.value, found[0]); entry.mistake = step ? step.id : undefined; if (step && !state.route.params.part && state.test && state.test.id === test.id) choose(step.id); };
   const save = async () => { entry.notRun = false; const saved = await submit(entry, async (draft) => {
     const fresh = await api.patch(`/tests/${test.id}`, { ...testForApi(draft), baseVersion: test.version });
     if (state.test && state.test.id === fresh.id) state.test = fresh;

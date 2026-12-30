@@ -8,7 +8,7 @@ import { href } from '../core/data.js';
 import { finished } from '../core/tests.js';
 import { after } from '../core/board-plan.js';
 import { ask, canLink, cardOf, change, connect, contentOf, editCard, editLink, edges, isApp, isMissing, nameOf, pick, pickLink, picked, pickedLink, reloadBoard, resultOf, runWorkflow, showRun, statusOf } from '../core/workflows.js';
-import { badge, button, copyIcon, field, icon, input, linkButton, loading, menu, method, note, select, status as httpStatus, statusTone, suggest, textarea } from '../components/base.js';
+import { asTyped, badge, button, copyIcon, field, icon, input, linkButton, loading, menu, method, note, select, status as httpStatus, statusTone, suggest, textarea } from '../components/base.js';
 import { statusBadge, statusSign, statusText } from './test-result.js';
 import { testBeside } from './test-editor.js';
 import { every } from './tests.js';
@@ -41,7 +41,7 @@ function workflowSide(board) {
   const kinds = new Set(edges().map((edge) => KIND[edge.how] || edge.how));
   return [
     h('div', { class: 'row' }, h('h2', { class: 'grow' }, t('This workflow')), close()),
-    field(t('What it is for'), textarea(draft.description, (value) => change((item) => { item.description = value; }, { together: 'about' }), { rows: 2, placeholder: t('Optional') }), { id: 'flow-about' }),
+    field(t('What it is for'), textarea(draft.description, (value) => change((item) => { item.description = value; }, { together: 'about' }), { rows: 2, maxlength: 5000, placeholder: t('Optional') }), { id: 'flow-about' }),
     field(t('Run by itself'), select(minutes, known.some(([n]) => n === minutes) ? known : [...known, [minutes, every(minutes)]], (value) => change((item) => { item.everyMinutes = Number(value) || null; })), { id: 'flow-every', hint: t('While Sidegate is running, in the active environment.') }),
     section(t('Latest runs'), !board.runs ? loading() : board.runs.length ? h('ul', { class: 'card flush' }, board.runs.map((run) => h('li', { key: run.id }, h('button', { type: 'button', class: 'list-row side-row', 'aria-current': board.run && board.run.id === run.id ? 'true' : undefined, title: stamp(run.startedAt), onclick: () => showRun(run.id) }, statusSign(run.status), h('span', { class: 'grow' }, relative(run.startedAt)), h('span', { class: 'small muted' }, run.finishedAt ? t('{passed} passed, {failed} failed', { passed: run.passed, failed: run.failed }) : statusText(run.status)))))) : h('p', { class: 'small muted' }, t('It has not run yet.')),
       board.run && finished(board.run) && h('div', {}, button(t('Clear the results from the canvas'), () => showRun(null), { small: true, kind: 'ghost' }))),
@@ -91,6 +91,11 @@ function values(node, test) {
     rows.length > 0 && h('div', { class: 'pairs' }, rows.map((row, i) => h('div', { key: i, class: 'row' }, suggest(row.name, (value) => list((next) => { next[i].name = value; }), names, { mono: true, placeholder: t('name'), 'aria-label': t('Name {n}', { n: i + 1 }) })({ id: `side-value-${i}` }), input(row.value, (value) => list((next) => { next[i].value = value; }), { mono: true, placeholder: t('value'), 'aria-label': t('Value {n}', { n: i + 1 }) })({}), button('', () => list((next) => { next.splice(i, 1); }), { small: true, kind: 'ghost', icon: 'x', label: t('Remove {name}', { name: row.name || i + 1 }) })))),
     h('div', {}, button(t('Add value'), () => { list((next) => { next.push({ name: '', value: '' }); }); requestAnimationFrame(() => requestAnimationFrame(() => { const el = document.getElementById(`side-value-${rows.length}`); if (el) el.focus(); })); }, { small: true, kind: 'ghost', icon: 'plus' })));
 }
+const LONGEST = 600; // seconds
+function waitInput(node) {
+  const [shown, put, more] = asTyped(`wait-${node.id}`, node.waitMs ? node.waitMs / 1000 : '', (value) => editCard(node.id, (item) => { const ms = Math.round(Math.min(LONGEST, Number(value)) * 1000); if (ms > 0) item.waitMs = ms; else delete item.waitMs; }, { together: `wait-${node.id}` }));
+  return input(shown, put, { type: 'number', min: 0, max: LONGEST, step: 'any', placeholder: '0', ...more });
+}
 function testSide(node) {
   const content = contentOf(node);
   const { test, board } = state;
@@ -114,7 +119,7 @@ function testSide(node) {
     conditions(node),
     beside.form(section(t('Steps'), beside.steps()), bar),
     values(node, test),
-    section('', field(t('Wait before it, in seconds'), input(node.waitMs ? node.waitMs / 1000 : '', (value) => editCard(node.id, (item) => { const ms = Math.round(Number(value) * 1000); if (ms > 0) item.waitMs = ms; else delete item.waitMs; }, { together: `wait-${node.id}` }), { type: 'number', min: 0, step: 'any', placeholder: '0' }), { id: 'side-wait' })),
+    section('', field(t('Wait before it, in seconds'), waitInput(node), { id: 'side-wait' })),
     cardActions(node),
   ];
 }
@@ -162,10 +167,11 @@ function testMenu(node) {
 function placeSide(node) {
   const { addresses = [] } = state.workflow.places[node.id] || {};
   const app = isApp(node);
+  const [shown, put, more] = asTyped(`place-${node.id}`, node.ref, (value) => { if (value.trim()) editCard(node.id, (item) => { item.ref = value; }, { together: `place-${node.id}` }); });
   const variable = (/^\{\{\s*([\w-]+)\s*\}\}/.exec(node.ref) || [])[1];
   return [
     heading('app', app ? t('Your app') : t('A server that is called'), close()),
-    field(t('Address'), input(node.ref, (value) => { if (value.trim()) editCard(node.id, (item) => { item.ref = value; }, { together: `place-${node.id}` }); }, { mono: true }), { id: 'side-place', hint: t('A variable such as {name}, or an address such as https://api.example.com', { name: '{{baseUrl}}' }) }),
+    field(t('Address'), input(shown, put, { mono: true, maxlength: 500, ...more }), { id: 'side-place', hint: t('A variable such as {name}, or an address such as https://api.example.com', { name: '{{baseUrl}}' }) }),
     addresses.length > 0 && h('p', { class: 'small' }, t('Now at'), ' ', addresses.map((address) => h('code', { key: address, class: 'break', style: 'margin-right:8px' }, address))),
     variable && h('p', { class: 'small' }, h('a', { class: 'link', href: href('test-environments') }, t('Change {name} in the environments', { name: variable }))),
     h('div', {}, testMenu(node)), usedBy(node), cardActions(node),
@@ -176,7 +182,7 @@ function placeSide(node) {
 const COLORS = () => [['yellow', t('Yellow')], ['green', t('Green')], ['blue', t('Blue')], ['red', t('Red')], ['purple', t('Purple')], ['grey', t('Grey')]];
 const noteSide = (node) => [
   heading('note', t('Note'), close()),
-  field(t('Text'), textarea(node.text, (value) => editCard(node.id, (item) => { item.text = value; }, { together: `note-${node.id}` }), { rows: 6 }), { id: 'side-note' }),
+  field(t('Text'), textarea(node.text, (value) => editCard(node.id, (item) => { item.text = value; }, { together: `note-${node.id}` }), { rows: 6, maxlength: 5000 }), { id: 'side-note' }),
   h('div', { class: 'row wrap', role: 'group', 'aria-label': t('Color') }, COLORS().map(([color, label]) => h('button', { key: color, type: 'button', class: `note-color ${color}`, 'aria-label': label, title: label, 'aria-pressed': String((node.color || 'yellow') === color), onclick: () => editCard(node.id, (item) => { item.color = color; }) }))),
   cardActions(node),
 ];

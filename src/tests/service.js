@@ -81,7 +81,7 @@ export class Tests {
     for (const id of nodeIds || []) if (!workflow.nodes.some((node) => node.id === id && node.kind === 'test')) throw new ApiError(400, `There is no test on the card "${id}"`, { nodeIds: 'Not found' });
     return inOrder(workflow.nodes, workflow.links).filter((node) => !nodeIds || nodeIds.includes(node.id)).map((node) => {
       const test = this.store.get(node.ref);
-      if (!test || test.workspaceId !== workflow.workspaceId) throw new ApiError(400, `The test “${node.name || node.ref}” is no longer there. Take it off the workflow, or put another one in its place`, { [node.id]: 'Deleted' });
+      if (!test || test.workspaceId !== workflow.workspaceId) throw new ApiError(400, `The test “${node.name || node.ref}” is no longer there. Take it off the workflow, or put another one in its place`);
       return { node, test };
     });
   }

@@ -82,7 +82,8 @@ export function normalize(input, find, old = null) {
   const { value, fields } = validate(schema, raw);
   if (fields) return { problems: fields };
   const before = new Map((old ? old.nodes : []).map((node) => [node.id, node]));
-  const taken = new Set((value.nodes || []).map((node) => node.id).filter(Boolean));
+  // Never what every object has by itself, such as "constructor": much is looked up by id.
+  const taken = new Set([...(value.nodes || []).map((node) => node.id).filter(Boolean), ...Object.getOwnPropertyNames(Object.prototype)]);
   const freeId = (base) => { let id = base; for (let n = 2; taken.has(id); n++) id = `${base}-${n}`; taken.add(id); return id; };
   const seen = new Set();
   const nodes = (value.nodes || []).map((node, i) => {
@@ -105,6 +106,7 @@ export function normalize(input, find, old = null) {
       else { problems[`${where}.${node.kind}`] = node.ref ? `There is no ${node.kind === 'test' ? 'test' : 'webhook or mock'} called "${node.ref}"` : 'Required'; out = { ...common, ref: '', name: '' }; }
       if (node.kind === 'test') Object.assign(out, node.values && Object.keys(node.values).length ? { values: node.values } : {}, node.waitMs ? { waitMs: node.waitMs } : {}, node.needs === 'any' ? { needs: 'any' } : {});
     }
+    if (node.id && node.id in {}) problems[`${where}.id`] = 'Use another id';
     if (node.id && seen.has(node.id)) problems[`${where}.id`] = `"${node.id}" is used twice`;
     const id = node.id || freeId((node.kind === 'note' ? 'note' : slugify(out.name || out.ref) || node.kind).slice(0, 60));
     seen.add(id);
