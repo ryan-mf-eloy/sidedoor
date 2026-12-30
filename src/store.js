@@ -204,6 +204,8 @@ export class Store {
     ep.retention = row.retention ? object(row.retention) : null;
     ep.selection = object(row.selection);
     ep.answer = row.answer ? object(row.answer) : null;
+    ep.record = row.record ? object(row.record) : null;
+    ep.validation = row.validation ? object(row.validation) : null;
     ep.project = ep.project_id ? this.getProject(ep.project_id) : null;
     if (ep.type === 'mock') {
       ep.scenarios = loaded ? loaded.scenarios : this.listScenarios(ep.id);
@@ -263,6 +265,7 @@ export class Store {
     if (patch.forwardOptions) set('forward_options', toColumn({ ...defaultForwardOptions(), ...object(ep.forward_options), ...patch.forwardOptions }));
     if (patch.selection) set('selection', JSON.stringify({ ...object(ep.selection), ...patch.selection }));
     if ('answer' in patch) set('answer', patch.answer == null ? null : JSON.stringify(patch.answer));
+    for (const key of ['record', 'validation']) if (key in patch) set(key, patch[key] == null ? null : JSON.stringify(patch[key]));
     if (patch.failNext != null) set('fail_next', patch.failNext);
     if ('retention' in patch) set('retention', patch.retention == null ? null : toColumn(patch.retention));
     if (patch.auth) set('config_auth', toColumn({ ...cfg.auth, ...patch.auth }));
@@ -292,23 +295,23 @@ export class Store {
 
   // ---- mock routes ----
   hydrateRoute(row) {
-    return { id: row.id, endpointId: row.endpoint_id, name: row.name || '', methods: safeParse(row.methods, []) || [], path: row.path, pathMode: row.path_mode, mode: row.mode, selection: object(row.selection), enabled: !!row.enabled, position: row.position };
+    return { id: row.id, endpointId: row.endpoint_id, name: row.name || '', methods: safeParse(row.methods, []) || [], path: row.path, pathMode: row.path_mode, mode: row.mode, selection: object(row.selection), enabled: !!row.enabled, position: row.position, validation: row.validation ? object(row.validation) : null };
   }
   listRoutes(endpointId) { return this.db.prepare('SELECT * FROM mock_routes WHERE endpoint_id=? ORDER BY position, rowid').all(endpointId).map((row) => this.hydrateRoute(row)); }
   getRoute(id) { const row = this.db.prepare('SELECT * FROM mock_routes WHERE id=?').get(id); return row ? this.hydrateRoute(row) : null; }
   addRoute(endpointId, data) {
     const id = newId('rt');
     const position = this.db.prepare('SELECT COALESCE(MAX(position),-1)+1 AS p FROM mock_routes WHERE endpoint_id=?').get(endpointId).p;
-    this.db.prepare('INSERT INTO mock_routes(id,endpoint_id,name,methods,path,path_mode,mode,selection,enabled,position) VALUES(?,?,?,?,?,?,?,?,?,?)')
-      .run(id, endpointId, data.name || null, JSON.stringify(data.methods || ['GET']), data.path, data.pathMode || 'exact', data.mode || 'single', data.selection ? JSON.stringify(data.selection) : null, data.enabled === false ? 0 : 1, position);
+    this.db.prepare('INSERT INTO mock_routes(id,endpoint_id,name,methods,path,path_mode,mode,selection,enabled,position,validation) VALUES(?,?,?,?,?,?,?,?,?,?,?)')
+      .run(id, endpointId, data.name || null, JSON.stringify(data.methods || ['GET']), data.path, data.pathMode || 'exact', data.mode || 'single', data.selection ? JSON.stringify(data.selection) : null, data.enabled === false ? 0 : 1, position, data.validation ? JSON.stringify(data.validation) : null);
     return this.getRoute(id);
   }
   updateRoute(id, patch) {
     const current = this.getRoute(id);
     if (!current) return null;
     const next = { ...current, ...patch };
-    this.db.prepare('UPDATE mock_routes SET name=?, methods=?, path=?, path_mode=?, mode=?, selection=?, enabled=? WHERE id=?')
-      .run(next.name || null, JSON.stringify(next.methods), next.path, next.pathMode, next.mode, JSON.stringify(next.selection || {}), next.enabled ? 1 : 0, id);
+    this.db.prepare('UPDATE mock_routes SET name=?, methods=?, path=?, path_mode=?, mode=?, selection=?, enabled=?, validation=? WHERE id=?')
+      .run(next.name || null, JSON.stringify(next.methods), next.path, next.pathMode, next.mode, JSON.stringify(next.selection || {}), next.enabled ? 1 : 0, next.validation ? JSON.stringify(next.validation) : null, id);
     return this.getRoute(id);
   }
   deleteRoute(id) { return this.db.prepare('DELETE FROM mock_routes WHERE id=?').run(id).changes > 0; }
@@ -1102,7 +1105,7 @@ export class Store {
       rawHeaders: safeParse(r.headers_raw, null), rawQuery: r.query_raw || '',
       // Present when the readable body is not what was sent (binary or compressed).
       bodyBase64: r.body_raw ? Buffer.from(r.body_raw).toString('base64') : null,
-      durationMs: r.duration_ms, replayOf: r.replay_of, ruleId: r.rule_id, routeId: r.route_id, forwardedTo: r.forwarded_to, pinned: !!r.pinned,
+      durationMs: r.duration_ms, replayOf: r.replay_of, ruleId: r.rule_id, routeId: r.route_id, forwardedTo: r.forwarded_to, pinned: !!r.pinned, annotation: r.annotation || '',
     };
   }
   getRequest(id) { return this.hydrateRequest(this.db.prepare('SELECT * FROM requests WHERE id=?').get(id)); }
@@ -1158,6 +1161,20 @@ export class Store {
       headers: safeParse(r.response_headers, {}), body: r.response_body, durationMs: r.duration_ms, at: r.at,
     }));
   }
+  setAnnotation(id, text) { this.db.prepare('UPDATE requests SET annotation=? WHERE id=?').run(text || null, id); return this.getRequest(id); }
+  // Everything that mentions a text, newest first. Bodies are searched in the
+  // latest requests only, so that the answer stays quick on a large history.
+  searchAll({ q, workspaceId, limit = 30, depth = 20_000 }) {
+    const like = `%${String(q).trim().replace(/[\\%_]/g, '\\$&')}%`;
+    const endpoints = this.db.prepare(`SELECT DISTINCT e.id, e.name, e.slug, e.type, e.protocol, e.workspace_id AS workspaceId, e.path FROM endpoints e LEFT JOIN mock_routes r ON r.endpoint_id=e.id
+      WHERE (? IS NULL OR e.workspace_id=?) AND (e.name LIKE ? ESCAPE '\\' OR e.slug LIKE ? ESCAPE '\\' OR e.path LIKE ? ESCAPE '\\' OR r.path LIKE ? ESCAPE '\\' OR r.name LIKE ? ESCAPE '\\') ORDER BY e.name LIMIT 20`).all(workspaceId || null, workspaceId || null, like, like, like, like, like).map((row) => ({ ...row }));
+    const rows = this.db.prepare(`SELECT * FROM (SELECT r.id, r.seq, r.endpoint_id AS endpointId, e.name AS endpointName, r.method, r.path, r.status, r.outcome, r.event_label AS event, r.received_at AS receivedAt, r.annotation, r.body, r.headers FROM requests r JOIN endpoints e ON e.id=r.endpoint_id
+      WHERE (? IS NULL OR e.workspace_id=?) ORDER BY r.received_at DESC LIMIT ?) WHERE event LIKE ? ESCAPE '\\' OR path LIKE ? ESCAPE '\\' OR annotation LIKE ? ESCAPE '\\' OR body LIKE ? ESCAPE '\\' OR headers LIKE ? ESCAPE '\\' LIMIT ?`).all(workspaceId || null, workspaceId || null, depth, like, like, like, like, like, limit);
+    const needle = String(q).trim().toLowerCase();
+    return { endpoints, requests: rows.map(({ body, headers, ...row }) => { const at = body ? body.toLowerCase().indexOf(needle) : -1; return { ...row, excerpt: at < 0 ? null : body.slice(Math.max(0, at - 40), at + needle.length + 60) }; }), depth };
+  }
+  getSavedFilters() { return safeParse(getAppState(this.db, 'saved_filters'), []) || []; }
+  setSavedFilters(filters) { setAppState(this.db, 'saved_filters', JSON.stringify(filters)); return this.getSavedFilters(); }
   setPinned(id, pinned) { this.db.prepare('UPDATE requests SET pinned=? WHERE id=?').run(pinned ? 1 : 0, id); return this.getRequest(id); }
   deleteRequest(id) {
     return this.tx(() => {
@@ -1282,10 +1299,10 @@ export class Store {
     const cur = this.getFunnel() || {};
     const merged = { ...cur, ...patch, updated_at: Date.now() };
     this.db.prepare(
-      'UPDATE funnel_state SET active=?, since=?, base_url=?, region=?, machine=?, ingest_port=?, updated_at=?, last_error=? WHERE id=1'
+      'UPDATE funnel_state SET active=?, since=?, base_url=?, region=?, machine=?, ingest_port=?, updated_at=?, last_error=?, provider=? WHERE id=1'
     ).run(
       merged.active ? 1 : 0, merged.since || null, merged.base_url || null, merged.region || null,
-      merged.machine || null, merged.ingest_port || null, merged.updated_at, merged.last_error || null,
+      merged.machine || null, merged.ingest_port || null, merged.updated_at, merged.last_error || null, merged.provider || null,
     );
     return this.getFunnel();
   }

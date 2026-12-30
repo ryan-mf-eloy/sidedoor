@@ -7,7 +7,17 @@ All notable changes are listed here. The format follows
 ## [Unreleased]
 
 ### Added
-- AI agents over MCP: 32 tools, ready-made prompts, one-command setup for 13
+- Mock servers with many routes and path parameters, stored values, sequences
+  per key, combined conditions, connection faults and event streams.
+- Mocks from OpenAPI, Swagger, Postman, HAR and curl, or recorded from the real
+  API; ready-made Pix, chat completion and unreliable servers.
+- `sidedoor.yaml`: export, compare and apply, also with `start --config` in CI.
+- Provider events with valid signatures, and simulated deliveries with
+  duplicates, retries, disorder and forged signatures.
+- `import { startSidedoor } from 'sidedoor'` for tests.
+- JSON Schema checks, notes on requests, search across endpoints, Cloudflare
+  Tunnel and ngrok, templates in realtime scripts.
+- AI agents over MCP: 38 tools, ready-made prompts, one-command setup for 13
   clients, permission presets, approvals on screen, masking of credentials, an
   activity record and a switch that pauses every agent.
 - `POST /endpoints/:id/requests/verify` and `/wait` for tests.

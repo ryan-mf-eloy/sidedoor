@@ -34,9 +34,9 @@ async function applyEndpoint(call, store, ep, workspaceId) {
   const [main, ...others] = ep.routes || [];
   const settings = {
     name: ep.name || ep.slug, ...(ep.project ? { projectName: ep.project } : {}), auth, hmac, rate, retention: ep.retention || null,
-    ...(ep.type === 'inspector' && !ep.protocol ? { forwardTarget: ep.forwardTarget || null, forwardOptions: ep.forwardOptions || {}, rules: ep.rules || [], ruleMatch: ep.ruleMatch || 'all', answer: ep.answer || null } : {}),
+    ...(ep.type === 'inspector' && !ep.protocol ? { forwardTarget: ep.forwardTarget || null, forwardOptions: ep.forwardOptions || {}, rules: ep.rules || [], ruleMatch: ep.ruleMatch || 'all', answer: ep.answer || null, validation: ep.validation || null } : {}),
     ...(ep.realtime ? { realtime: ep.realtime } : {}), ...(ep.sdl ? { sdl: ep.sdl } : {}),
-    ...(main ? { method: (main.methods || ['GET'])[0], allowedMethods: (main.methods || []).length > 1 ? main.methods : null, path: main.path, pathMode: main.pathMode || 'exact', mode: main.mode || 'single', selection: main.selection || {} } : {}),
+    ...(main ? { method: (main.methods || ['GET'])[0], allowedMethods: (main.methods || []).length > 1 ? main.methods : null, path: main.path, pathMode: main.pathMode || 'exact', mode: main.mode || 'single', selection: main.selection || {}, validation: main.validation || null, record: ep.record || null } : {}),
   };
   const id = old ? old.id : (await call('POST', '/endpoints', { body: { type: ep.type, name: settings.name, slug: ep.slug, workspaceId, ...(ep.protocol ? { protocol: ep.protocol, ...(ep.sdl ? { sdl: ep.sdl } : {}) } : {}), ...(main ? { path: main.path, method: settings.method } : {}) } })).id;
   try {

@@ -237,6 +237,7 @@ function describe(tool, args) {
 export const NOT_FOR_AGENTS = {
   'GET /endpoints/:id/secrets': 'secrets stay with the person',
   'POST /prefs/sidebar': 'only affects the screen',
+  'GET /saved-filters': 'only affects the screen', 'PUT /saved-filters': 'only affects the screen',
   'GET /openapi.json': 'for developers',
   'POST /config/apply': 'a file can set credentials and destinations, so a person applies it', 'POST /config/diff': 'goes with applying a file',
   'PATCH /storage/retention': 'decides what the person keeps',

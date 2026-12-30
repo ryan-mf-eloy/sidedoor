@@ -3,11 +3,12 @@
 import { randomInt } from 'node:crypto';
 import { resolveScenarioRule } from '../lib/match.js';
 import { allowedMethods, matchPath, responseContext } from '../lib/mockPath.js';
-import { evaluate, isJsonType, render } from '../lib/template.js';
+import { evaluate, isJsonType, render, renderValue } from '../lib/template.js';
 import { buildEventContext } from '../lib/eventTemplate.js';
 import { clampStatus } from './status.js';
 import { captureBase, createRecorder } from './capture.js';
-import { checkAccess } from './policy.js';
+import { checkAccess, checkSchema } from './policy.js';
+import { passToReal } from './record.js';
 
 const JSON_H = { 'Content-Type': 'application/json' };
 const MAX_DELAY = 60_000;
@@ -61,16 +62,20 @@ function pickScenario(store, ep, route, mctx) {
   return { scenario: route.scenarios.find((s) => s.active) || route.scenarios[0] };
 }
 
-// Declarative memory: set, add or remove values when a scenario answers.
+const plain = (value) => (value && typeof value === 'object' && !Array.isArray(value) ? value : {});
+// Declarative memory: set, add, merge or remove values when a scenario answers.
 export function applyActions(store, endpointId, actions, context, warnings = []) {
   for (const action of actions || []) {
     let value;
-    try { value = typeof action.value === 'string' && action.value.includes('{{') ? render(action.value, context) : action.value; }
+    let key;
+    try { value = renderValue(action.value, context); key = render(action.key, context).slice(0, 300); }
     catch (error) { warnings.push(error.message); continue; }
-    if (action.op === 'delete') { delete context.state[action.key]; store.setState(endpointId, action.key, undefined); continue; }
-    if (action.op === 'add') value = (Number(context.state[action.key]) || 0) + (value === undefined ? 1 : Number(value) || 0);
-    context.state[action.key] = value === undefined ? null : value;
-    store.setState(endpointId, action.key, context.state[action.key]);
+    const before = Object.hasOwn(context.state, key) ? context.state[key] : undefined;
+    if (action.op === 'delete') { delete context.state[key]; store.setState(endpointId, key, undefined); continue; }
+    if (action.op === 'add') value = (Number(before) || 0) + (value === undefined ? 1 : Number(value) || 0);
+    if (action.op === 'merge') value = { ...plain(before), ...plain(value) };
+    context.state[key] = value === undefined ? null : value;
+    store.setState(endpointId, key, context.state[key]);
   }
 }
 
@@ -116,6 +121,11 @@ export async function handleMock(ctx, ep, rc, respond) {
   const refuse = (status, body, extra) => { const text = JSON.stringify(body); record(status, { ...JSON_H, ...extra.headers }, text, { ...extra.record, responseBody: text, responseHeaders: JSON_H }); };
 
   const found = findRoute(ep, rc.method, rc.subpath || '/');
+  if (ep.record && (ep.record.mode === 'record' || (ep.record.mode === 'fallback' && !(found && found.route)))) {
+    const { signature, refusal } = checkAccess(ctx, ep, rc);
+    if (refusal) return void refuse(refusal.status, refusal.body, { headers: refusal.headers, record: refusal.extra });
+    return passToReal(ctx, ep, rc, record, { signature });
+  }
   if (!found) return void refuse(404, { error: 'not_found', message: 'No route of this mock has that path', routes: routesOf(ep).slice(0, 20).map((r) => `${r.methods.join('|') || '*'} ${r.path}`) }, { record: { outcome: 'unmatched', eventLabel: 'Path not found' } });
   if (found.allow) { const allow = found.allow.join(', '); return void refuse(405, { error: 'method_not_allowed', expected: allow }, { headers: { Allow: allow }, record: { outcome: 'unmatched', eventLabel: 'Method not allowed' } }); }
   const { route, params } = found;
@@ -123,8 +133,12 @@ export async function handleMock(ctx, ep, rc, respond) {
   const { signature, refusal } = checkAccess(ctx, ep, rc);
   if (refusal) return void refuse(refusal.status, refusal.body, { headers: refusal.headers, record: { eventLabel: refusal.kind === 'rate' ? 'Rate limited' : 'Unauthorized', ...refusal.extra } });
 
+  const checked = checkSchema(route.id ? route.validation : ep.validation, rc);
+  if (checked && checked.reject) return void refuse(422, { error: 'does not match the schema', problems: checked.problems }, { record: { outcome: 'invalid', signature, note: checked.note, routeId: route.id, eventLabel: 'Schema mismatch' } });
+
   const mctx = { method: rc.method, path: rc.path, subpath: rc.subpath, headers: rc.headers, query: rc.query, bodyObj: rc.bodyObj, rawBody: rc.rawBody, params, state: store.getState(ep.id) };
   if (store.takeFailure(ep.id)) return void refuse(500, { error: 'simulated failure' }, { record: { outcome: 'mock', signature, eventLabel: 'Simulated failure', routeId: route.id } });
+  mctx.render = (template) => render(template, responseContext(mctx));
   const { scenario, ruleId } = pickScenario(store, ep, route, mctx);
   if (!scenario) return void refuse(200, {}, { record: { outcome: 'mock', eventLabel: 'No scenario', routeId: route.id } });
 
@@ -142,19 +156,20 @@ export async function handleMock(ctx, ep, rc, respond) {
   applyActions(store, ep.id, behavior.actions, context, warnings);
   const status = clampStatus(scenario.status, 200);
   const headers = {};
-  for (const [name, value] of Object.entries(scenario.headers || {})) headers[name] = render(String(value), context, { warnings }).replace(/[\r\n]+/g, ' ');
+  for (const [name, value] of Object.entries(scenario.headers || {})) headers[name] = (behavior.raw ? String(value) : render(String(value), context, { warnings })).replace(/[\r\n]+/g, ' ');
   if (!Object.keys(headers).some((name) => name.toLowerCase() === 'content-type')) headers['Content-Type'] = scenario.contentType || 'application/json';
   const type = headers[Object.keys(headers).find((name) => name.toLowerCase() === 'content-type')];
-  const body = render(scenario.body == null ? '' : String(scenario.body), context, { json: isJsonType(type), warnings });
-  const saved = { outcome: 'mock', ...common, responseHeaders: headers, responseBody: body, note: warnings.length ? `template: ${[...new Set(warnings)].slice(0, 3).join('; ')}` : null };
+  const text = scenario.body == null ? '' : String(scenario.body);
+  const body = behavior.raw ? text : render(text, context, { json: isJsonType(type), warnings });
+  const saved = { outcome: 'mock', ...common, responseHeaders: headers, responseBody: body, note: [checked && checked.note, warnings.length && `template: ${[...new Set(warnings)].slice(0, 3).join('; ')}`].filter(Boolean).join(' · ') || null };
 
   // These answer on the socket themselves, so the record only stores.
   const answered = createAnsweredRecorder(record);
   let captured;
   if (behavior.stream) {
     const sse = !/ndjson/i.test(type);
-    const text = await stream(behavior.stream, rc, status, { ...headers, 'Content-Type': sse ? 'text/event-stream; charset=utf-8' : type }, context, sse);
-    captured = answered(status, headers, text, { ...saved, responseBody: text });
+    const sent = await stream(behavior.stream, rc, status, { ...headers, 'Content-Type': sse ? 'text/event-stream; charset=utf-8' : type }, context, sse);
+    captured = answered(status, headers, sent, { ...saved, responseBody: sent });
   } else if (behavior.fault) {
     await misbehave(behavior.fault, rc, status, headers, body);
     captured = answered(status, headers, body, { ...saved, note: `fault: ${behavior.fault}` });

@@ -5,7 +5,7 @@ import { getPath } from './json.js';
 import { regexTest } from './safeRegex.js';
 
 export const RULE_FIELDS = ['header', 'body', 'query', 'method', 'path', 'params', 'state'];
-export const RULE_OPS = ['equals', '≠', 'ne', 'not_equal', 'contains', 'exists', 'regex', '>', '<'];
+export const RULE_OPS = ['equals', '≠', 'ne', 'not_equal', 'contains', 'exists', 'regex', 'not_exists', 'not_regex', '>', '<'];
 
 // Extract a value from the request context for a given field/key.
 // ctx: { method, path, headers, query, bodyObj }
@@ -15,7 +15,10 @@ export function extractField(field, key, ctx) {
     case 'query': return ctx.query ? ctx.query[key] : undefined;
     case 'body': return getPath(ctx.bodyObj, key);
     case 'params': return ctx.params ? ctx.params[key] : undefined;
-    case 'state': return getPath(ctx.state, key);
+    case 'state': {
+      const name = ctx.render && key.includes('{{') ? ctx.render(key) : key;
+      return ctx.state && Object.hasOwn(ctx.state, name) ? ctx.state[name] : getPath(ctx.state, name);
+    }
     case 'method': return ctx.method;
     case 'path': return ctx.path;
     default: return undefined;
@@ -24,8 +27,8 @@ export function extractField(field, key, ctx) {
 
 export function compareOp(op, actual, expected) {
   // A repeated query or form field matches when any of its values does.
-  if (Array.isArray(actual) && op !== 'exists' && actual.every((v) => v == null || typeof v !== 'object')) {
-    const negated = op === '≠' || op === 'ne' || op === 'not_equal';
+  if (Array.isArray(actual) && !op.endsWith('exists') && actual.every((v) => v == null || typeof v !== 'object')) {
+    const negated = op === '≠' || op === 'ne' || op === 'not_equal' || op === 'not_regex';
     return negated ? actual.every((v) => compareOp(op, v, expected)) : actual.some((v) => compareOp(op, v, expected));
   }
   const a = actual;
@@ -37,6 +40,8 @@ export function compareOp(op, actual, expected) {
     case 'not_equal': return String(a) !== String(e);
     case 'contains': return a != null && String(a).includes(String(e));
     case 'exists': return a != null && a !== '';
+    case 'not_exists': return a == null || a === '';
+    case 'not_regex': return !regexTest(e, a == null ? '' : a);
     case 'regex':
       return regexTest(e, a == null ? '' : a);
     case '>': return Number(a) > Number(e);

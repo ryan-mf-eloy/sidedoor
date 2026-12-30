@@ -46,15 +46,16 @@ const exportRule = (rule, scenarios) => compact({ when: rule.when, key: rule.key
 export function exportConfig(store, workspaceId) {
   const endpoints = store.listEndpoints({ workspaceId }).reverse().map((ep) => {
     const { auth, hmac, rate, realtime, rules, ruleMatch } = ep.config;
-    const route = (r) => compact({ name: r.name, methods: r.methods, path: r.path, pathMode: r.pathMode === 'exact' ? undefined : r.pathMode, mode: r.mode === 'single' ? undefined : r.mode, selection: r.selection, enabled: r.enabled ? undefined : false, scenarios: r.scenarios.map((s) => exportScenario(s, ep.slug)), rules: r.matchRules.map((m) => exportRule(m, r.scenarios)) });
+    const route = (r) => compact({ name: r.name, methods: r.methods, path: r.path, pathMode: r.pathMode === 'exact' ? undefined : r.pathMode, mode: r.mode === 'single' ? undefined : r.mode, selection: r.selection, validation: r.validation, enabled: r.enabled ? undefined : false, scenarios: r.scenarios.map((s) => exportScenario(s, ep.slug)), rules: r.matchRules.map((m) => exportRule(m, r.scenarios)) });
     const out = {
       slug: ep.slug, name: ep.name, type: ep.type, protocol: ep.protocol === 'http' ? undefined : ep.protocol, project: ep.project ? ep.project.name : undefined,
       auth: auth.enabled ? hideSecrets(changed(auth, defaultAuth()), 'auth', ep.slug) : undefined, signature: hmac.enabled ? hideSecrets(changed(hmac, defaultHmac()), 'signature', ep.slug) : undefined,
       rate: rate.enabled ? changed(rate, defaultRate()) : undefined, retention: ep.retention || undefined,
     };
-    if (ep.type === 'inspector' && ep.protocol === 'http') Object.assign(out, { forwardTarget: ep.forward_target || undefined, forwardOptions: changed(ep.forwardOptions, defaultForwardOptions()), rules, ruleMatch: rules.length ? ruleMatch : undefined, answer: ep.answer ? { ...ep.answer, verifyToken: ep.answer.verifyToken ? variableFor(ep.slug, 'verify_token') : undefined } : undefined });
+    if (ep.type === 'inspector' && ep.protocol === 'http') Object.assign(out, { validation: ep.validation || undefined, forwardTarget: ep.forward_target || undefined, forwardOptions: changed(ep.forwardOptions, defaultForwardOptions()), rules, ruleMatch: rules.length ? ruleMatch : undefined, answer: ep.answer ? { ...ep.answer, verifyToken: ep.answer.verifyToken ? variableFor(ep.slug, 'verify_token') : undefined } : undefined });
     if (ep.type === 'mock' && ep.protocol === 'http') {
-      out.routes = [route({ methods: ep.allowed_methods ? JSON.parse(ep.allowed_methods) : [ep.method], path: ep.path, pathMode: ep.path_mode, mode: ep.mode, selection: ep.selection, enabled: true, scenarios: ep.scenarios, matchRules: ep.matchRules }), ...ep.routes.map(route)];
+      out.record = ep.record || undefined;
+      out.routes = [route({ methods: ep.allowed_methods ? JSON.parse(ep.allowed_methods) : [ep.method], path: ep.path, pathMode: ep.path_mode, mode: ep.mode, selection: ep.selection, validation: ep.validation, enabled: true, scenarios: ep.scenarios, matchRules: ep.matchRules }), ...ep.routes.map(route)];
     }
     if (ep.protocol !== 'http') out.realtime = changed(realtime, defaultRealtimeConfig());
     if (ep.protocol === 'graphql') {

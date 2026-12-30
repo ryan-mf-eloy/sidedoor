@@ -2,6 +2,14 @@
 import { verifyAuth, failStatus } from '../lib/auth.js';
 import { verify as verifyHmac } from '../lib/hmac.js';
 import { clampStatus } from './status.js';
+import { problemsWith } from '../lib/jsonSchema.js';
+
+// → null when there is no schema or the body fits it.
+export function checkSchema(validation, rc) {
+  if (!validation || !validation.schema) return null;
+  const problems = problemsWith(validation.schema, rc.bodyObj === undefined ? null : rc.bodyObj);
+  return problems.length ? { reject: !!validation.reject, problems, note: `schema: ${problems.slice(0, 3).join('; ')}`.slice(0, 500) } : null;
+}
 
 // → { signature, refusal: null | { status, headers, error, extra } }
 export function checkAccess(ctx, ep, rc) {

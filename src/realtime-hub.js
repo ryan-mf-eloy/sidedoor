@@ -1,6 +1,7 @@
 // Multiplexes the realtime ingest protocols without changing the legacy HTTP
 // request handler. Every accepted connection receives a durable transcript;
 // sockets themselves remain intentionally process-local and are never resumed.
+import { renderValue } from './lib/template.js';
 import { Server as SocketIOServer } from 'socket.io';
 import WebSocket, { WebSocketServer } from 'ws';
 import { useServer } from 'graphql-ws/use/ws';
@@ -502,6 +503,11 @@ export class RealtimeHub {
     return match.payload == null || payloadMatches(match.payload, input.payload);
   }
 
+  // Scripts may answer with parts of what the client sent.
+  fill(payload, context) {
+    try { return renderValue(payload, context); } catch { return payload; }
+  }
+
   async applyScriptInput(live, input) {
     if (live.endpoint.type !== 'mock' || !live.script) return true;
     const step = live.script.steps[live.stepIndex];
@@ -513,12 +519,14 @@ export class RealtimeHub {
       return false;
     }
     live.stepIndex++;
-    await this.executeActions(live, step.actions || []);
+    await this.executeActions(live, step.actions || [], input);
     return true;
   }
 
-  async executeActions(live, actions) {
-    for (const action of actions || []) {
+  async executeActions(live, actions, input = {}) {
+    const context = { message: input.payload, request: { headers: live.req && live.req.headers || {} } };
+    for (const original of actions || []) {
+      const action = original.payload === undefined ? original : { ...original, payload: this.fill(original.payload, context) };
       if (live.closed) return;
       if (!live.skipDelays) await sleep(action.delayMs);
       if (live.closed) return;

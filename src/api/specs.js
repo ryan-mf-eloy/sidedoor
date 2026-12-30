@@ -39,15 +39,18 @@ const forwardRule = obj({
 }, ['op', 'action']);
 const forwardOptions = obj({ path: bool(), query: bool(), timeoutMs: int(100, 120_000) });
 export const retentionSchema = obj({ maxAgeDays: int(0, 36_500), maxRequests: int(0, 10_000_000), maxMegabytes: int(0, 1_000_000) });
-const stateAction = obj({ op: oneOf(['set', 'add', 'delete']), key: str({ minLength: 1, maxLength: 100 }), value: anything() }, ['op', 'key']);
+const stateAction = obj({ op: oneOf(['set', 'add', 'merge', 'delete']), key: str({ minLength: 1, maxLength: 100 }), value: anything() }, ['op', 'key']);
 // How a scenario acts beyond its fixed answer.
 const behaviorSchema = obj({
+  raw: bool(),
   delayMax: int(0, MAX_DELAY_MS), times: int(1, 1000), weight: { type: 'number', minimum: 0, maximum: 1000 },
   fault: nullable(oneOf(['close', 'reset', 'truncate', 'hang', 'slow', 'invalid-json'])), actions: list(stateAction, { maxItems: 50 }),
   stream: nullable(list(obj({ delayMs: int(0, MAX_DELAY_MS), event: str(), id: str(), data: anything() }), { maxItems: 1000 })),
 });
 const selectionSchema = obj({ onEnd: oneOf(['repeat', 'stay', 'default']), key: str({ description: 'Keeps a separate position per value, for example params.id' }), random: bool() });
 const answerSchema = obj({ status: status(), headers: headerMap(), contentType: str(), body: text(), delay: int(0, MAX_DELAY_MS), handshake: nullable(oneOf(['meta', 'slack'])), verifyToken: str() });
+const validationSchema = obj({ schema: jsonObject(), reject: bool() }, ['schema']);
+const recordSchema = obj({ target: str({ maxLength: 8192 }), mode: oneOf(['off', 'record', 'fallback']) }, ['target']);
 export const scenarioFields = {
   name: name(), status: status(), delay: int(0, MAX_DELAY_MS), headers: headerMap(), body: { anyOf: [text(), jsonObject(), { type: 'array' }], message: 'Must be text or JSON' },
   contentType: str(), active: bool(), routeId: str(), behavior: nullable(behaviorSchema),
@@ -56,7 +59,7 @@ export const matchRuleFields = { when: oneOf(RULE_FIELDS), key: str(), op: oneOf
 
 const endpointCommon = {
   name: name(), slug: str(), method: oneOf(HTTP_METHODS), path: path(), pathMode: oneOf(['exact', 'prefix']),
-  allowedMethods: nullable(list(oneOf(HTTP_METHODS), { maxItems: 10 })), mode: oneOf(['single', 'sequence']), selection: selectionSchema, answer: nullable(answerSchema), failNext: int(0, 1000),
+  allowedMethods: nullable(list(oneOf(HTTP_METHODS), { maxItems: 10 })), mode: oneOf(['single', 'sequence']), selection: selectionSchema, answer: nullable(answerSchema), record: nullable(recordSchema), validation: nullable(validationSchema), failNext: int(0, 1000),
   projectId: nullable(str()), projectName: str({ maxLength: 120 }), protocol: oneOf(PROTOCOLS), realtime: jsonObject(), sdl: text({ maxLength: 500_000 }),
   forwardTarget: nullable(str({ maxLength: 8192 })), forwardOptions, retention: nullable(retentionSchema),
   hmac: hmacSchema, rate: rateSchema, rules: list(forwardRule, { maxItems: 100 }), ruleMatch: oneOf(['all', 'any']),
@@ -71,7 +74,7 @@ const createEndpoint = obj({
 }, ['type', 'name']);
 const updateEndpoint = obj({ ...endpointCommon, auth: authSchema });
 
-export const routeFields = { name: str({ maxLength: 120 }), methods: list(oneOf(HTTP_METHODS), { maxItems: 8 }), path: path(), pathMode: oneOf(['exact', 'prefix']), mode: oneOf(['single', 'sequence']), selection: selectionSchema, enabled: bool() };
+export const routeFields = { name: str({ maxLength: 120 }), methods: list(oneOf(HTTP_METHODS), { maxItems: 8 }), path: path(), pathMode: oneOf(['exact', 'prefix']), mode: oneOf(['single', 'sequence']), selection: selectionSchema, enabled: bool(), validation: nullable(validationSchema) };
 
 const workspace = { name: name(), icon: str({ pattern: '^[a-zA-Z][a-zA-Z0-9-]{0,31}$', message: 'Unknown icon' }), color: str({ pattern: '^#[0-9a-fA-F]{6}$', message: 'Use a #rrggbb color' }) };
 // These bodies are checked in depth by their own normalizers (lib/eventConfig.js
@@ -156,6 +159,15 @@ export const ROUTES = {
   'GET /config': read('Endpoints of a workspace as a configuration file'),
   'POST /config/diff': { summary: 'What applying a configuration file would change', body: obj({ text: text({ maxLength: 20_000_000 }), workspaceId: str(), prune: bool(), variables: headerMap() }, ['text']) },
   'POST /config/apply': write('workspace', 'updated', 'Apply a configuration file', obj({ text: text({ maxLength: 20_000_000 }), workspaceId: str(), prune: bool(), variables: headerMap() }, ['text'])),
+  'GET /packs': read('Ready-made servers'),
+  'POST /packs/:id': write('workspace', 'updated', 'Add a ready-made server', obj({ workspaceId: str() })),
+  'GET /search': read('Endpoints and requests that mention a text'),
+  'GET /saved-filters': read('Saved searches'),
+  'PUT /saved-filters': write('saved-filter', 'updated', 'Replace the saved searches', obj({ filters: list(obj({ name: name(), endpointId: str(), query: jsonObject() }, ['name', 'query']), { maxItems: 100 }) }, ['filters'])),
+  'POST /events/simulate': { summary: 'Deliver an event repeatedly, out of order, with retries and bad signatures', body: obj({
+    provider: str(), type: str(), endpointId: str(), target: str({ maxLength: 8192 }), body: text(), headers: headerMap(), secret: secret(),
+    copies: int(1, 200), duplicates: int(0, 10), shuffle: bool(), concurrency: int(1, 20), retries: int(0, 10), retryDelayMs: int(0, 30_000), badSignatures: int(0, 20),
+  }) },
   'GET /events/catalog': read('Sample events by provider'),
   'POST /events/send': write('event', 'created', 'Send a provider event to an endpoint or address', obj({
     provider: str(), type: str(), endpointId: str(), target: str({ maxLength: 8192 }), body: text(), headers: headerMap(), query: jsonObject(), secret: secret(), sign: bool(), method: oneOf(HTTP_METHODS), path: str({ maxLength: 2000 }), authenticate: bool(),
@@ -188,7 +200,7 @@ export const ROUTES = {
   'GET /requests/diff': read('Compare two requests'),
   'GET /requests/overview': read('Traffic over time'),
   'GET /requests/:id': read('One captured request', { owner: 'request' }),
-  'PATCH /requests/:id': write('request', 'updated', 'Pin a request so that it is never cleaned up', obj({ pinned: bool() }, ['pinned']), { owner: 'request' }),
+  'PATCH /requests/:id': write('request', 'updated', 'Pin a request so that it is never cleaned up, or write a note on it', obj({ pinned: bool(), annotation: text({ maxLength: 10_000 }) }), { owner: 'request' }),
   'DELETE /requests/:id': write('request', 'deleted', 'Delete one request', none, { owner: 'request' }),
   'GET /requests/:id/body': read('The original bytes of a request body', { owner: 'request' }),
   'GET /requests/:id/replays': read('Earlier replays of a request', { owner: 'request' }),
@@ -214,7 +226,7 @@ export const ROUTES = {
 
   'GET /funnel': read('Public exposure state'),
   'POST /funnel/refresh': { summary: 'Read the exposure state again', body: none },
-  'POST /funnel/enable': write('funnel', 'updated', 'Expose the ingest port to the internet'),
+  'POST /funnel/enable': write('funnel', 'updated', 'Expose the ingest port to the internet', obj({ provider: oneOf(['tailscale', 'cloudflare', 'ngrok']) })),
   'POST /funnel/disable': write('funnel', 'updated', 'Stop exposing the ingest port'),
   'GET /funnel/history': read('Exposure history'),
 };

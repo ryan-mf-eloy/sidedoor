@@ -25,13 +25,17 @@ import { ownerOf } from './owner.js';
 import { callRoute } from './call.js';
 import { applyConfig } from './applyConfig.js';
 import { sendProviderEvent } from './sendEvent.js';
+import { simulateDeliveries } from './simulate.js';
+import { PACKS, packText } from '../packs/index.js';
+import { TUNNELS } from '../lib/tunnel.js';
+import { targetProblem } from '../lib/target.js';
+import { schemaProblem } from '../lib/jsonSchema.js';
 import { ImportError, planImport } from '../lib/importers.js';
 import { diffConfig, exportConfig, readConfig, toYaml } from '../lib/configFile.js';
 import { EVENT_CATALOG, eventText } from '../lib/eventCatalog.js';
 import { addAgentRoutes } from './agentRoutes.js';
 import { verifyRequests, waitForRequest } from '../lib/verify.js';
 import { SOCKET_IO_PATH } from '../realtime-hub.js';
-import { targetProblem } from '../lib/target.js';
 import { sendRequest } from '../lib/proxy.js';
 import { dropMasked, maskAsyncEvent, maskConfig } from '../lib/secrets.js';
 import { regexProblem } from '../lib/safeRegex.js';
@@ -75,7 +79,7 @@ function presentEndpoint(ctx, ep) {
     createdAt: ep.created_at, lastActivity: ep.last_activity, requestCount: ep.request_count,
     scenarios: ep.scenarios ? ep.scenarios.map((sc) => ({ ...sc, events: sc.events.map(maskAsyncEvent) })) : undefined, matchRules: ep.matchRules || undefined,
     routes: ep.routes ? ep.routes.map((route) => ({ ...route, scenarios: route.scenarios.map((sc) => ({ ...sc, events: sc.events.map(maskAsyncEvent) })) })) : undefined,
-    selection: ep.type === 'mock' ? ep.selection : undefined, answer: ep.answer, failNext: ep.fail_next,
+    selection: ep.type === 'mock' ? ep.selection : undefined, answer: ep.answer, record: ep.record, validation: ep.validation, failNext: ep.fail_next,
     urls: epUrls(ctx, ep),
   };
 }
@@ -179,6 +183,17 @@ function assertRules(rules) {
   }
 }
 
+function assertSchema(validation) {
+  const problem = validation && schemaProblem(validation.schema);
+  if (problem) throw new ApiError(400, `The JSON Schema is not valid: ${problem}`, { validation: problem });
+}
+function assertRecord(ctx, type, record) {
+  if (!record) return;
+  if (type !== 'mock') throw new ApiError(400, 'Only mocks can record a real API', { record: 'Not a mock' });
+  const problem = targetProblem(record.target, { adminPort: ctx.adminPort });
+  if (problem) throw new ApiError(400, problem, { record: problem });
+}
+
 // A second route may not answer for the same method and path as another.
 function assertRoute(ctx, endpoint, route, exceptId) {
   const shape = (path) => String(path).replace(/:[\w-]+|\{[^}]+\}/g, ':').replace(/\/+$/, '') || '/';
@@ -224,7 +239,7 @@ function scenarioInput(body) {
 }
 
 function applyCreateOptions(store, id, body) {
-  const extra = Object.fromEntries(['forwardOptions', 'retention', 'selection', 'answer', 'failNext'].filter((key) => body[key] != null).map((key) => [key, body[key]]));
+  const extra = Object.fromEntries(['forwardOptions', 'retention', 'selection', 'answer', 'failNext', 'record', 'validation'].filter((key) => body[key] != null).map((key) => [key, body[key]]));
   if (Object.keys(extra).length) store.updateEndpoint(id, extra);
 }
 
@@ -484,6 +499,8 @@ export function createApiRouter() {
     if (!cur) throw new ApiError(404, 'Endpoint not found');
     const patch = { ...body };
     assertUnmasked(patch);
+    assertRecord(ctx, cur.type, body.record);
+    assertSchema(body.validation);
     assertRules(body.rules);
     if (body.type) throw new ApiError(400, 'The type cannot be changed', { type: 'Create a new endpoint instead' });
     // Choosing a provider means its algorithm and header, unless given too.
@@ -659,6 +676,7 @@ export function createApiRouter() {
   r.post('/endpoints/:id/routes', ({ ctx, params, body }) => {
     const ep = mockOf(ctx, params.id);
     if (!body.methods.length) throw new ApiError(400, 'Choose at least one method', { methods: 'Required' });
+    assertSchema(body.validation);
     if (ep.routes.length >= 500) throw new ApiError(400, 'A mock server can have at most 500 routes');
     assertRoute(ctx, ep, body);
     const scenarios = (body.scenarios || [{ name: 'Default', status: 200, body: '{}' }]).map(scenarioInput);
@@ -673,6 +691,7 @@ export function createApiRouter() {
   r.patch('/routes/:id', ({ ctx, params, body }) => {
     const route = ctx.store.getRoute(params.id);
     if (!route) throw new ApiError(404, 'Route not found');
+    assertSchema(body.validation);
     assertRoute(ctx, ctx.store.getEndpoint(route.endpointId), { ...route, ...body }, route.id);
     ctx.store.updateRoute(params.id, body);
     return routeView(ctx, params.id);
@@ -731,6 +750,25 @@ export function createApiRouter() {
     return applyConfig(within(rc), ctx.store, doc, { workspaceId: workspaceOf(ctx, body.workspaceId), prune: body.prune, env: { ...process.env, ...body.variables } });
   });
   r.get('/events/catalog', () => EVENT_CATALOG.map(({ events, ...provider }) => ({ ...provider, events: events.map(({ body, ...event }) => ({ ...event, body: eventText(body) })) })));
+  r.get('/packs', () => PACKS.map(({ file, ...pack }) => pack));
+  r.post('/packs/:id', async (rc) => {
+    const { ctx, params, body } = rc;
+    const pack = packText(params.id);
+    if (!pack) throw new ApiError(404, 'Pack not found');
+    const doc = readConfig(pack);
+    const taken = doc.endpoints.filter((ep) => ctx.store.getEndpointBySlug(ep.slug)).map((ep) => ep.slug);
+    if (taken.length) throw new ApiError(409, `Already in use: ${taken.join(', ')}. Delete or rename it first.`);
+    const done = await applyConfig(within(rc), ctx.store, doc, { workspaceId: workspaceOf(ctx, body.workspaceId), env: { SIDEDOOR_INGEST: `http://localhost:${ctx.ingestPort}` } });
+    if (done.problems.length) throw new Error(`Pack ${params.id}: ${JSON.stringify(done.problems)}`);
+    return { created: doc.endpoints.map((ep) => presentEndpoint(ctx, ctx.store.getEndpointBySlug(ep.slug))).map(({ id, name, slug, urls }) => ({ id, name, slug, urls })) };
+  });
+  r.get('/search', ({ ctx, query }) => {
+    if (!query.q || query.q.trim().length < 2) throw new ApiError(400, 'Type at least two characters', { q: 'Too short' });
+    return ctx.store.searchAll({ q: query.q.slice(0, 200), workspaceId: query.workspace, limit: Math.min(100, Math.max(1, Number(query.limit) || 30)) });
+  });
+  r.get('/saved-filters', ({ ctx }) => ctx.store.getSavedFilters());
+  r.put('/saved-filters', ({ ctx, body }) => ctx.store.setSavedFilters(body.filters));
+  r.post('/events/simulate', ({ ctx, body }) => simulateDeliveries(ctx, body));
   r.post('/events/send', ({ ctx, body }) => sendProviderEvent(ctx, body));
 
   // ---------- scenarios ----------
@@ -916,9 +954,10 @@ export function createApiRouter() {
     return { ok: true };
   });
   r.patch('/requests/:id', ({ ctx, params, body }) => {
-    const request = ctx.store.setPinned(params.id, body.pinned);
-    if (!request) throw new ApiError(404, 'Request not found');
-    return request;
+    if (!ctx.store.getRequest(params.id)) throw new ApiError(404, 'Request not found');
+    if (body.annotation !== undefined) ctx.store.setAnnotation(params.id, body.annotation.trim());
+    if (body.pinned !== undefined) ctx.store.setPinned(params.id, body.pinned);
+    return ctx.store.getRequest(params.id);
   });
   r.get('/requests/:id/body', ({ ctx, params, res }) => {
     const bytes = ctx.store.requestBytes(params.id);
@@ -995,7 +1034,7 @@ export function createApiRouter() {
   // ---------- funnel ----------
   r.get('/funnel', async ({ ctx }) => funnelPayload(ctx, await ctx.tailscale.summary()));
   r.post('/funnel/refresh', async ({ ctx }) => funnelPayload(ctx, await ctx.tailscale.refresh()));
-  r.post('/funnel/enable', async ({ ctx }) => funnelPayload(ctx, await ctx.tailscale.enable()));
+  r.post('/funnel/enable', async ({ ctx, body }) => funnelPayload(ctx, await ctx.tailscale.enable(body.provider)));
   r.post('/funnel/disable', async ({ ctx }) => funnelPayload(ctx, await ctx.tailscale.disable()));
   r.get('/funnel/history', ({ ctx }) => ctx.store.listFunnelHistory(20));
 
@@ -1011,5 +1050,5 @@ function funnelPayload(ctx, state) {
     signed: !!e.config.hmac.enabled, url: epUrls(ctx, e).public || epUrls(ctx, e).local,
     requestCount: e.request_count,
   }));
-  return { state: state || store.getFunnel(), history: store.listFunnelHistory(20), exposed, baseUrls: baseUrls(ctx) };
+  return { providers: ['tailscale', ...Object.keys(TUNNELS)], state: state || store.getFunnel(), history: store.listFunnelHistory(20), exposed, baseUrls: baseUrls(ctx) };
 }

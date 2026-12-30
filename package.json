@@ -12,6 +12,10 @@
   "engines": {
     "node": ">=24.2.0"
   },
+  "exports": {
+    ".": { "types": "./src/sdk.d.ts", "default": "./src/sdk.js" },
+    "./package.json": "./package.json"
+  },
   "bin": {
     "sidedoor": "bin/sidedoor.js"
   },
@@ -26,6 +30,8 @@
   },
   "dependencies": {
     "@modelcontextprotocol/server": "2.6.0",
+    "ajv": "^8.21.0",
+    "ajv-formats": "^3.0.1",
     "graphql": "^16.14.2",
     "graphql-ws": "^6.2.0",
     "socket.io": "^4.8.3",

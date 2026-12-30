@@ -7,7 +7,7 @@ import { isJsonType, render } from '../lib/template.js';
 import { sendRequest } from '../lib/proxy.js';
 import { clampStatus } from './status.js';
 import { captureBase, createRecorder, eventLabelFor } from './capture.js';
-import { checkAccess } from './policy.js';
+import { checkAccess, checkSchema } from './policy.js';
 
 const JSON_H = { 'Content-Type': 'application/json' };
 const json = (value) => JSON.stringify(value);
@@ -24,9 +24,16 @@ export async function handleWebhook(ctx, ep, rc, respond) {
     return;
   }
 
+  const checked = checkSchema(ep.validation, rc);
+  if (checked && checked.reject) {
+    const body = json({ error: 'does not match the schema', problems: checked.problems });
+    record(422, JSON_H, body, { outcome: 'invalid', signature, note: checked.note, responseBody: body });
+    return;
+  }
+
   const rule = evaluateForwarding(cfg.rules, cfg.ruleMatch, { method: rc.method, path: rc.path, headers: rc.headers, query: rc.query, bodyObj: rc.bodyObj });
   const action = rule ? rule.action : (ep.forward_target ? 'forward' : 'accept');
-  const note = rule ? `rule:${rule.action}` : signatureNote;
+  const note = rule ? `rule:${rule.action}` : signatureNote || (checked && checked.note) || null;
   const common = { signature, note, ruleId: rule && rule.id || null };
   const answer = (status, body, extra) => record(status, JSON_H, body, { ...common, responseBody: body, responseHeaders: JSON_H, ...extra });
 

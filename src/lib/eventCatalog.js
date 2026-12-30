@@ -28,5 +28,4 @@ export function findEvent(provider, type) {
   const entry = EVENT_CATALOG.find((p) => p.id === provider);
   return entry ? { provider: entry, event: type ? entry.events.find((e) => e.type === type) : entry.events[0] } : null;
 }
-// "{{… | number}}" alone in quotes becomes a bare number in the final JSON.
-export const eventText = (body) => JSON.stringify(body, null, 2).replace(/"(\{\{[^{}]*\| number\}\})"/g, '$1');
+export const eventText = (body) => JSON.stringify(body, null, 2);

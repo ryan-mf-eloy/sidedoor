@@ -235,6 +235,35 @@ test('an agent limited to one workspace cannot see or touch another', async (t) 
   assert.equal((await call('manage_workspace', { kind: 'workspace', name: 'x' })).code, 'forbidden');
 });
 
+test('a target that is one of our own endpoints counts as wherever that endpoint sends', async (t) => {
+  const app = await boot(t);
+  const passing = await make(app, { type: 'inspector', name: 'P', slug: 'p', forwardTarget: 'https://partner.example/' });
+  const recording = await make(app, { type: 'mock', name: 'R', slug: 'r', path: '/', record: { target: 'https://real.example', mode: 'record' } });
+  const routed = await make(app, { type: 'mock', name: 'Q', slug: 'q', path: '/' });
+  const route = (await api(app, 'POST', `/endpoints/${routed.id}/routes`, { methods: ['GET'], path: '/x' })).json;
+  await api(app, 'POST', `/scenarios/${route.scenarios[0].id}/events`, { name: 'cb', request: { url: 'https://callback.example/x' } });
+  const { call } = await connect(t, app, (await agent(app)).token);
+  for (const args of [
+    ['simulate_deliveries', { endpointId: passing.id }], ['simulate_deliveries', { target: `${app.ingestUrl}/p` }], ['simulate_deliveries', { target: `http://localhost:${new URL(app.ingestUrl).port}/r/` }],
+    ['send_test_event', { endpointId: recording.id }], ['send_test_event', { endpointId: routed.id }], ['simulate_deliveries', { target: 'https://elsewhere.example' }],
+  ]) assert.equal((await call(...args)).code, 'approval_pending', JSON.stringify(args));
+});
+
+test('agents use packs, imports and searches', async (t) => {
+  const app = await boot(t);
+  const { call } = await connect(t, app, (await agent(app)).token);
+  assert.equal((await call('install_pack')).packs.length, 3);
+  await call('install_pack', { pack: 'pix' });
+  const { endpoints } = await call('list_endpoints', { type: 'mock' });
+  const report = await call('simulate_deliveries', { target: `${app.ingestUrl}/pix-webhook`, provider: 'efi', copies: 3, duplicates: 1 });
+  assert.deepEqual([report.delivered, report.sends], [3, 6]);
+  assert.equal((await call('search_everything', { text: 'infoPagador' })).requests.length, 6);
+  const made = await call('create_mock_from_spec', { document: '{"openapi":"3.0.0","info":{"title":"T"},"paths":{"/a":{"get":{"responses":{"200":{"description":"ok"}}}}}}' });
+  assert.equal(made.imported, 1);
+  assert.equal((await call('manage_mock_state', { endpointId: endpoints[0].id, action: 'reset' })).ok, true);
+  assert.equal((await call('export_config')).endpoints.length, 3);
+});
+
 test('stopping agents takes effect at once and survives in storage', async (t) => {
   const app = await boot(t);
   const { call } = await connect(t, app, (await agent(app)).token);

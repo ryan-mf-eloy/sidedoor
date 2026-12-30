@@ -45,6 +45,8 @@ const FUNCTIONS = {
   randomInt: ([min = 0, max = 1_000_000]) => { if (!(Number(max) >= Number(min))) throw new TemplateError('randomInt needs a minimum and a maximum'); return randomInt(Math.ceil(Number(min)), Math.floor(Number(max)) + 1); },
   oneOf: (options) => { if (!options.length) throw new TemplateError('oneOf needs at least one value'); return options[randomInt(options.length)]; },
   now: ([offset]) => moment('iso', offset),
+  // A remembered value whose name is put together from parts.
+  stateOf: (parts, context) => { const key = parts.map(asText).join(''); return own(context.state, key) ? context.state[key] : undefined; },
   'now.unix': ([offset]) => moment('unix', offset),
   'now.ms': ([offset]) => moment('ms', offset),
   'now.date': ([offset]) => moment('date', offset),
@@ -63,6 +65,9 @@ const FILTERS = {
   hash: (value, [algorithm = 'sha256']) => { if (!['sha1', 'sha256', 'sha512', 'md5'].includes(algorithm)) throw new TemplateError(`Unknown hash "${algorithm}"`); return createHash(algorithm).update(asText(value)).digest('hex'); },
   number: (value) => { const n = Number(value); if (!Number.isFinite(n)) throw new TemplateError(`"${value}" is not a number`); return n; },
   string: asText,
+  // Marks a value that replaces the quotes around it: "{{request.body.items | raw}}".
+  raw: (value) => value,
+  get: (value, [path = '']) => lookup(value, String(path).split('.')),
   slice: (value, [from = 0, to]) => asText(value).slice(Number(from), to === undefined ? undefined : Number(to)),
   length: (value) => (value == null ? 0 : value.length ?? Object.keys(value).length),
 };
@@ -111,7 +116,7 @@ export function evaluate(expression, context) {
   if (!head) throw new TemplateError('Empty template expression');
   let value;
   if ('literal' in head) value = head.literal;
-  else if (Object.hasOwn(FUNCTIONS, head.word)) value = FUNCTIONS[head.word](args.map((a) => argument(a, context)));
+  else if (Object.hasOwn(FUNCTIONS, head.word)) value = FUNCTIONS[head.word](args.map((a) => argument(a, context)), context);
   else {
     if (args.length) throw new TemplateError(`Unknown function "${head.word}"`);
     value = argument(head, context);
@@ -120,6 +125,20 @@ export function evaluate(expression, context) {
     if (!filter || !Object.hasOwn(FILTERS, filter.word || '')) throw new TemplateError(`Unknown filter "${filter ? filter.word || filter.literal : ''}"`);
     value = FILTERS[filter.word](value, options.map((o) => argument(o, context)));
   }
+  return value;
+}
+
+// The value of a text that is nothing but one expression, or its rendering.
+const parsedBody = (expression, context) => { const m = /^\s*(request|response)\.body\s*$/.exec(expression); const part = m && context[m[1]]; return part && part.bodyJson !== undefined ? { json: part.bodyJson, text: part.body } : null; };
+export function renderValue(value, context) {
+  if (typeof value === 'string') {
+    const whole = /^\{\{([^{}]+)\}\}$/.exec(value);
+    if (!whole) return render(value, context);
+    const body = parsedBody(whole[1], context);
+    return body ? body.json : evaluate(whole[1], context);
+  }
+  if (Array.isArray(value)) return value.map((item) => renderValue(item, context));
+  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, renderValue(item, context) ?? null]));
   return value;
 }
 
@@ -141,8 +160,9 @@ function* stringState(source) {
 // strict: a missing value is an error (callbacks); otherwise it renders empty and
 // is reported in `warnings` (responses).
 export function render(template, context, { json = false, strict = false, warnings = [] } = {}) {
-  const source = template == null ? '' : String(template);
+  let source = template == null ? '' : String(template);
   if (!source.includes('{{')) return source;
+  if (json) source = source.replace(/"\{\{([^{}]*\|\s*(?:number|raw)\s*)\}\}"/g, (_all, inner) => `{{${inner.replace(/\\"/g, '"')}}}`);
   const state = json ? stringState(source) : null;
   if (state) state.next();
   const out = source.replace(TOKEN, (whole, expression, offset) => {
@@ -161,6 +181,7 @@ export function render(template, context, { json = false, strict = false, warnin
       warnings.push(`{{${expression.trim()}}} has no value in this request`);
     }
     if (!json) return asText(value);
+    if (!quoted) { const body = parsedBody(expression, context); if (body) return body.text; }
     if (quoted) return JSON.stringify(asText(value)).slice(1, -1);
     return value === undefined ? 'null' : JSON.stringify(value);
   });

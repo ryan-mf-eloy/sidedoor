@@ -51,12 +51,30 @@ const isLocal = (url) => { try { return isLoopbackHost(new URL(url).hostname); }
 
 const scenariosOf = (ep) => [ep, ...(ep.routes || [])].flatMap((route) => route.scenarios || []);
 
-// Where a request to this endpoint may end up besides Sidedoor itself.
-function destinationsOf(ep) {
+// The endpoint of ours an address leads to, whichever name of this computer it uses.
+function ownEndpoint(url, api) {
+  let parsed;
+  try { parsed = new URL(url.replace(/\{\{[^{}]*\}\}/g, 'x')); } catch { return null; }
+  if (!isLoopbackHost(parsed.hostname) || (Number(parsed.port) || 80) !== Number(api.ctx.ingestPort)) return null;
+  return api.ctx.store.getEndpointBySlug(decodeURIComponent(parsed.pathname.split('/')[1] || ''));
+}
+
+// Where a request to this endpoint may end up besides Sidedoor itself, followed
+// through other endpoints of ours that pass it on.
+function destinationsOf(ep, api, seen = new Set()) {
+  if (seen.has(ep.id)) return [];
+  seen.add(ep.id);
   const out = [];
-  if (ep.forwardTarget) out.push(ep.forwardTarget);
+  const forward = ep.forwardTarget || ep.forward_target;
+  if (forward) out.push(forward);
+  if (ep.record && ep.record.mode !== 'off') out.push(ep.record.target);
   for (const scenario of scenariosOf(ep)) for (const event of scenario.events || []) if (event.enabled) out.push(event.request.url);
-  return out.filter((url) => !isLocal(url)).map((url) => originOf(url) || url.slice(0, 200));
+  return [...new Set(out.flatMap((url) => reaches(url, api, seen)))];
+}
+function reaches(url, api, seen) {
+  if (!isLocal(url)) return [originOf(url) || url.slice(0, 200)];
+  const next = ownEndpoint(url, api);
+  return next ? destinationsOf(api.ctx.store.getEndpoint(next.id), api, seen) : [];
 }
 const exposed = async (api) => !!(await api.call('GET', '/funnel')).state.active;
 const count = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
@@ -125,6 +143,16 @@ export const TOOLS = [
       const page = await api.call('GET', `/endpoints/${ep}/requests/page`, { query: { ...filter, limit } });
       if (filter.search) api.read(page.items);
       return { total: page.total, nextBefore: page.nextCursor, requests: page.items.map((r) => summaryView(r, !!filter.search)) };
+    },
+  },
+  {
+    name: 'search_everything', scopes: ['read', 'read:payload'], annotations: READ, title: 'Search everywhere',
+    description: 'Endpoints, routes and captured requests of a workspace that mention a text, for example an order number.',
+    routes: ['GET /search'], input: obj({ text: str({ minLength: 2, maxLength: 200 }), workspaceId: str(), limit: int(1, 50) }, ['text']),
+    async run({ text: q, workspaceId, limit = 20 }, api) {
+      const found = await api.call('GET', '/search', { query: { q, limit, workspace: api.workspace(workspaceId) } });
+      api.read(found.requests.map((r) => ({ id: r.id })));
+      return { endpoints: found.endpoints, requests: found.requests.map(({ path, event, excerpt, annotation, ...r }) => ({ ...r, untrusted: { path, event, excerpt } })) };
     },
   },
   {
@@ -294,7 +322,7 @@ export const TOOLS = [
       endpointId, name: str({ maxLength: 120 }), slug: str(), projectId: nullable(str()), method: oneOf(HTTP_METHODS), allowedMethods: nullable(list(oneOf(HTTP_METHODS), { maxItems: 10 })), path: str({ maxLength: 2000 }), pathMode: oneOf(['exact', 'prefix']),
       mode: oneOf(['single', 'sequence']), protocol: oneOf(['http', 'websocket', 'socketio', 'graphql']), rate: rateSchema, forwardTarget: nullable(str({ maxLength: 8192 })), rules: { type: 'array', maxItems: 100 }, ruleMatch: oneOf(['all', 'any']), realtime: { type: 'object' },
     }, ['endpointId']),
-    needs: ({ forwardTarget }) => (forwardTarget && !isLocal(forwardTarget) ? ['external'] : []),
+    needsFor: ({ forwardTarget }, api) => (forwardTarget && reaches(forwardTarget, api).length ? ['external'] : []),
     async guard({ endpointId: ep, ...patch }, api) {
       const current = await api.call('GET', `/endpoints/${ep}`);
       if (patch.forwardTarget && !api.agent.destinations.includes(originOf(patch.forwardTarget))) {
@@ -381,6 +409,13 @@ export const TOOLS = [
     },
   },
   {
+    name: 'install_pack', scopes: ['build'], annotations: WRITE, title: 'Add a ready-made server',
+    description: 'Packs are complete fake services: pix (Brazilian instant payments, from charge to webhook and refund), llm (OpenAI-compatible chat, with streaming) and flaky (one route per kind of failure). Without pack, lists them.',
+    routes: ['GET /packs', 'POST /packs/:id'], input: obj({ pack: str({ pattern: '^[a-z0-9-]+$' }), workspaceId: str() }),
+    guard: ({ pack }, api) => (pack ? whilePublic(api, `Add the ${pack} pack`, `Create the endpoints of the ${pack} pack`) : null),
+    run: ({ pack, workspaceId }, api) => (pack ? api.call('POST', `/packs/${pack}`, { body: { workspaceId: api.workspace(workspaceId) } }) : api.call('GET', '/packs').then((packs) => ({ packs }))),
+  },
+  {
     name: 'manage_mock_state', scopes: ['run'], annotations: WRITE, title: 'Memory of a mock',
     description: 'Reads, replaces or resets what a mock remembers between calls ({{state.name}} and the position in sequences). failNext makes the next calls answer 500. Reset before a test to start from a known point.',
     routes: ['GET /endpoints/:id/state', 'PUT /endpoints/:id/state', 'POST /endpoints/:id/reset', 'PATCH /endpoints/:id'],
@@ -405,10 +440,10 @@ export const TOOLS = [
     description: 'Requests a mock sends after answering, as a provider would. Give scenarioId to add one, or id to change one. URL, headers and payload accept templates such as {{request.body.id}} and {{randomUuid}}.',
     routes: ['POST /scenarios/:id/events', 'PATCH /scenario-events/:id', 'POST /scenario-events/:id/move'],
     input: obj({ endpointId, scenarioId: str(), id: str(), name: str(), enabled: bool(), url: str({ maxLength: 8192 }), method: oneOf(HTTP_METHODS), headers: scenarioFields.headers, contentType: str(), payload: text(), delayMs: int(0, 3_600_000), repeatCount: int(1, 100), repeatIntervalMs: int(0, 3_600_000), retryCount: int(0, 10), move: oneOf(['up', 'down']) }, ['endpointId']),
-    needs: ({ url }) => (url && !isLocal(url) ? ['external'] : []),
+    needsFor: ({ url }, api) => (url && reaches(url, api).length ? ['external'] : []),
     guard({ url, name }, api) {
-      const origin = url && originOf(url.replace(/\{\{.*$/s, ''));
-      return url && !isLocal(url) && !api.agent.destinations.includes(origin) ? { title: `Send callbacks to ${origin}`, summary: `The callback ${name || ''} will send data to ${url}`.replace(/ {2,}/g, ' '), effects: ['Sent each time the mock is called'], destination: origin, always: true } : null;
+      const [origin] = url ? reaches(url, api) : [];
+      return origin && !api.agent.destinations.includes(origin) ? { title: `Send callbacks to ${origin}`, summary: `The callback ${name || ''} will send data to ${url}`.replace(/ {2,}/g, ' '), effects: ['Sent each time the mock is called'], destination: origin, always: true } : null;
     },
     async run({ endpointId: ep, scenarioId, id: event, name, enabled, move, ...rest }, api) {
       const pick = (keys) => Object.fromEntries(keys.filter((k) => rest[k] !== undefined).map((k) => [k, rest[k]]));
@@ -465,14 +500,26 @@ export const TOOLS = [
     description: 'Sends a request to one of your endpoints as a provider would, adding its authentication and a valid signature unless told not to. Give provider and type for a realistic event (list them with listEvents), or your own body. Returns the answer and the id of the captured request.',
     routes: ['GET /events/catalog', 'POST /events/send'],
     input: obj({ endpointId, listEvents: bool(), provider: str(), type: str(), method: oneOf(HTTP_METHODS), path: str({ description: 'Added after the slug, for example /v1/charges', maxLength: 2000 }), query: { type: 'object' }, headers: scenarioFields.headers, body: scenarioFields.body, sign: bool(), authenticate: bool() }, ['endpointId']),
-    async needsFor({ endpointId: ep, listEvents }, api) { return !listEvents && destinationsOf(await api.call('GET', `/endpoints/${ep}`)).length ? ['external'] : []; },
+    async needsFor({ endpointId: ep, listEvents }, api) { return !listEvents && destinationsOf(await api.call('GET', `/endpoints/${ep}`), api).length ? ['external'] : []; },
     async guard({ endpointId: ep, listEvents }, api) {
       if (listEvents) return null;
       const target = await api.call('GET', `/endpoints/${ep}`);
-      const out = destinationsOf(target);
+      const out = destinationsOf(target, api);
       return out.length ? { title: `Send a test through ${target.name}`, summary: `The test request is passed on to ${out.join(', ')}`, effects: ['Leaves this machine'], destination: out.join(', ') } : null;
     },
     async run(args, api) { return sendTest(args, api); },
+  },
+  {
+    name: 'simulate_deliveries', scopes: ['run'], annotations: WRITE, title: 'Deliver like a real provider',
+    description: 'Sends events to one of your endpoints, or to a server on this computer, with duplicates, out of order, in parallel, with retries after errors and with bad signatures. Use it to check that a webhook handler is idempotent and rejects forgeries: badSignaturesAccepted must be 0.',
+    routes: ['POST /events/simulate'],
+    input: obj({ endpointId: str(), target: str({ maxLength: 8192, description: 'Address of the handler under test, instead of endpointId' }), provider: str(), type: str(), body: text(), copies: int(1, 100), duplicates: int(0, 10), shuffle: bool(), concurrency: int(1, 20), retries: int(0, 10), retryDelayMs: int(0, 30_000), badSignatures: int(0, 20) }),
+    async needsFor(args, api) { return (await simulationTargets(args, api)).length ? ['external'] : []; },
+    async guard(args, api) {
+      const out = await simulationTargets(args, api);
+      return out.length ? { title: `Send up to ${(args.copies || 1) * ((args.duplicates || 0) + 1)} events to ${out.join(', ')}`, summary: `Simulated deliveries reach ${out.join(', ')}`, effects: ['Leaves this machine'], destination: out.join(', '), always: !!args.target } : null;
+    },
+    async run(args, api) { const { attempts, ...report } = await api.call('POST', '/events/simulate', { body: args }); return { ...report, attempts: attempts.slice(0, 100) }; },
   },
   {
     name: 'run_realtime_test', scopes: ['run'], annotations: WRITE, title: 'Rehearse a conversation',
@@ -489,12 +536,12 @@ export const TOOLS = [
     description: 'Sends the callbacks of a scenario with sample request and response data. Real requests go to the configured URLs. Follow them with list_deliveries.',
     routes: ['POST /scenarios/:id/event-runs/test'],
     input: obj({ endpointId, scenarioId: id('scenario'), request: { type: 'object' }, response: { type: 'object' } }, ['endpointId', 'scenarioId']),
-    async needsFor({ endpointId: ep }, api) { return destinationsOf(await api.call('GET', `/endpoints/${ep}`)).length ? ['external'] : []; },
+    async needsFor({ endpointId: ep }, api) { return destinationsOf(await api.call('GET', `/endpoints/${ep}`), api).length ? ['external'] : []; },
     async guard({ endpointId: ep, scenarioId }, api) {
       const target = await api.call('GET', `/endpoints/${ep}`);
       const urls = (scenariosOf(target).find((s) => s.id === scenarioId) || { events: [] }).events.filter((e) => e.enabled).map((e) => e.request.url);
-      const out = urls.filter((u) => !isLocal(u));
-      return out.length ? { title: `Send ${count(urls.length, 'callback')} of ${target.name}`, summary: `Sends to ${out.join(', ')}`, effects: ['Leaves this machine'], destination: out.map(originOf).join(', '), state: urls } : null;
+      const out = [...new Set(urls.flatMap((u) => reaches(u, api)))];
+      return out.length ? { title: `Send ${count(urls.length, 'callback')} of ${target.name}`, summary: `Sends to ${out.join(', ')}`, effects: ['Leaves this machine'], destination: out.join(', '), state: urls } : null;
     },
     run({ endpointId: ep, scenarioId, ...body }, api) { api.assertChild('scenario', scenarioId, ep); return api.call('POST', `/scenarios/${scenarioId}/event-runs/test`, { body }); },
   },
@@ -578,8 +625,8 @@ export const TOOLS = [
   },
   {
     name: 'set_public_exposure', scopes: [], shownWith: ['exposure'], annotations: OUTSIDE, title: 'Public access',
-    description: 'Turns public access through Tailscale Funnel on or off. Turning it on always needs a person, who sees what becomes public.',
-    routes: ['POST /funnel/enable', 'POST /funnel/disable'], input: obj({ enabled: bool() }, ['enabled']),
+    description: 'Turns public access on or off, through Tailscale Funnel or another tunnel (provider). Turning it on always needs a person, who sees what becomes public.',
+    routes: ['POST /funnel/enable', 'POST /funnel/disable'], input: obj({ enabled: bool(), provider: oneOf(['tailscale', 'cloudflare', 'ngrok']) }, ['enabled']),
     needs: ({ enabled }) => (enabled ? ['exposure'] : []), // turning it off is always fine
     async guard({ enabled }, api) {
       if (!enabled) return null;
@@ -587,9 +634,15 @@ export const TOOLS = [
       const open = (await api.endpoints()).filter((e) => !e.config.auth.enabled && !e.config.hmac.enabled);
       return { title: `Publish ${count(eps.length, 'endpoint')} on the internet`, summary: `Anyone with the address can reach ${eps.map((e) => e.name).slice(0, 10).join(', ')}`, effects: [`${count(open.length, 'endpoint')} without any protection`], always: true, state: eps.map((e) => `${e.id}:${e.signed}`) };
     },
-    async run({ enabled }, api) { const f = await api.call('POST', enabled ? '/funnel/enable' : '/funnel/disable'); return { active: !!f.state.active, baseUrl: f.baseUrls.publicBase, error: f.state.last_error }; },
+    async run({ enabled, provider }, api) { const f = await api.call('POST', enabled ? '/funnel/enable' : '/funnel/disable', { body: enabled && provider ? { provider } : {} }); return { active: !!f.state.active, baseUrl: f.baseUrls.publicBase, error: f.state.last_error }; },
   },
 ];
+
+async function simulationTargets({ endpointId: ep, target }, api) {
+  if (target) return reaches(target, api);
+  if (!ep) throw new ApiError(400, 'Give an endpointId or a target', { endpointId: 'Required' });
+  return destinationsOf(await api.call('GET', `/endpoints/${ep}`), api);
+}
 
 const slugFrom = (name) => name.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'endpoint';
 
@@ -597,11 +650,8 @@ async function replayDestination({ requestId, target }, api) {
   const request = await api.call('GET', `/requests/${requestId}`);
   const ep = await api.call('GET', `/endpoints/${request.endpointId}`);
   const to = target || ep.forwardTarget || ep.urls.local;
-  const own = originOf(to) === originOf(ep.urls.local);
-  // A replay to an endpoint of ours goes wherever that endpoint passes it on.
-  const slug = own ? new URL(to).pathname.split('/')[1] : '';
-  const next = own ? (await api.endpoints()).find((e) => e.slug === slug) : null;
-  const outside = own ? (next ? destinationsOf(next) : []) : isLocal(to) ? [] : [originOf(to)];
+  const own = !!ownEndpoint(to, api);
+  const outside = reaches(to, api);
   const unknown = !own && to !== ep.forwardTarget && !api.agent.destinations.includes(originOf(to));
   return { request, target: to, outside, unknown };
 }

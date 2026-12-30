@@ -17,6 +17,7 @@ import { EventDispatcher } from './event-dispatcher.js';
 import { RealtimeHub } from './realtime-hub.js';
 import { RateLimiter } from './lib/ratelimit.js';
 import { Tailscale } from './lib/tailscale.js';
+import { Exposure } from './lib/tunnel.js';
 import { Agents } from './mcp/agents.js';
 import { McpEndpoint } from './mcp/server.js';
 import { forgetRuntime, writeRuntime } from './mcp/runtime.js';
@@ -110,7 +111,9 @@ export function createApp(overrides = {}) {
   const events = new Events();
   const rateLimiter = new RateLimiter();
   const ctx = { config, db, store, events, rateLimiter, instanceId: randomUUID() };
-  ctx.tailscale = overrides.tailscale || new Tailscale({ store, config, events });
+  // Same interface as the Tailscale class, plus other tunnels.
+  ctx.tailscale = new Exposure({ store, config, events, tailscale: overrides.tailscale || new Tailscale({ store, config, events }), binaries: overrides.tunnelBinaries });
+  ctx.tailscale.ingest = () => ctx.ingestPort;
   ctx.dispatcher = overrides.dispatcher || new EventDispatcher({ store, events, ctx, fetchImpl: overrides.eventFetch || globalThis.fetch });
   ctx.realtime = overrides.realtime || new RealtimeHub(ctx);
 
@@ -177,6 +180,7 @@ export function createApp(overrides = {}) {
     stopRetention();
     if (overrides.announce) forgetRuntime(ctx);
     await ctx.mcp.close();
+    await ctx.tailscale.close();
     // Starts first: closing Socket.IO also waits for every open connection.
     const deadline = setTimeout(() => { for (const socket of sockets) socket.destroy(); }, SHUTDOWN_GRACE_MS);
     if (ctx.dispatcher && ctx.dispatcher.stop) await ctx.dispatcher.stop();
