@@ -225,6 +225,8 @@ to the services it depends on, and compares all of it with what you expect.
   shared steps and a clean-up that always runs.
 - **Runs anywhere:** by hand, on a schedule, or in CI, with JUnit, HTML and JSON reports.
 
+<a href="https://github.com/ryan-mf-eloy/sidegate/blob/main/docs/tests.md#at-the-same-time"><img src="https://raw.githubusercontent.com/ryan-mf-eloy/sidegate/main/docs/screenshots/test-together.webp" alt="Two people buy at the same time, and only one of them may get the last item"></a>
+
 <table>
   <tr>
     <td width="50%" valign="top"><a href="https://github.com/ryan-mf-eloy/sidegate/blob/main/docs/tests.md"><img src="https://raw.githubusercontent.com/ryan-mf-eloy/sidegate/main/docs/screenshots/tests.webp" alt="The tests of a workspace by suite, with the last results of each"></a><br><b>All tests at a glance,</b> with their latest results.</td>
