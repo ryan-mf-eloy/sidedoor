@@ -6,11 +6,11 @@
   "type": "module",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/ryan-mf-eloy/sidedoor.git"
+    "url": "git+https://github.com/ryan-mf-eloy/sidegate.git"
   },
-  "homepage": "https://github.com/ryan-mf-eloy/sidedoor#readme",
+  "homepage": "https://github.com/ryan-mf-eloy/sidegate#readme",
   "bugs": {
-    "url": "https://github.com/ryan-mf-eloy/sidedoor/issues"
+    "url": "https://github.com/ryan-mf-eloy/sidegate/issues"
   },
   "author": "Ryan Eloy (https://github.com/ryan-mf-eloy)",
   "keywords": [
