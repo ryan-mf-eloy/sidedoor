@@ -14,8 +14,14 @@ const appData = () => process.env.SIDEGATE_CLIENT_HOME || process.env.APPDATA ||
 const BIN = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'bin', 'sidegate.js');
 
 // The program itself rather than npx: some clients give up on a server that
-// takes seconds to start, and npx may fetch a different version.
-export const launch = (client) => ({ command: process.execPath, args: [BIN, 'mcp', '--client', client] });
+// takes seconds to start, and npx may fetch a different version. Run through npx,
+// though, the program is in a cache that may be emptied, so npx has to find it again.
+export function launch(client, { bin = BIN, platform = process.platform } = {}) {
+  const args = ['mcp', '--client', client];
+  if (!/[\\/]_npx[\\/]/.test(bin)) return { command: process.execPath, args: [bin, ...args] };
+  const npx = ['npx', '-y', 'sidegate', ...args];
+  return platform === 'win32' ? { command: 'cmd', args: ['/c', ...npx] } : { command: npx[0], args: npx.slice(1) };
+}
 const server = (client, extra = {}) => ({ ...launch(client), ...extra });
 
 const claudeDesktopFile = () => (process.platform === 'darwin' ? home('Library', 'Application Support', 'Claude', 'claude_desktop_config.json')

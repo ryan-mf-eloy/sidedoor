@@ -1,7 +1,7 @@
 // Captured requests: the live feed, one request in detail, replay and compare.
 import { h, memo } from '../core/vdom.js';
 import * as api from '../core/api.js';
-import { bytes, clock, day, duration, language, number, plural, relative, stamp, t } from '../core/i18n.js';
+import { bytes, clock, day, duration, number, plural, relative, stamp, t } from '../core/i18n.js';
 import { isDirty, removeWithUndo, visible, closeDialog, copyText, edit, form, mutate, openDialog, set, state, submit, throttle, toast, update } from '../core/store.js';
 import { go, href, refreshLists, loadFeed, openRequest, openSession, replaceQuery, showPreview } from '../core/data.js';
 import { button, code, confirm, copyButton, copyIcon, dialogView, empty, field, icon, input, linkButton, loading, menu, method, moreMenu, note, outcome, OUTCOME_LIST, saveBar, select, status, textarea } from '../components/base.js';
@@ -186,9 +186,9 @@ function feedRow(entry, position, total) {
   const common = { id: `r-${entry.id}`, class: 'feed-row', role: 'option', 'aria-selected': String(selected), 'aria-posinset': position, 'aria-setsize': total };
   if (entry.session) {
     const { session } = entry;
-    return memo(entry.id, [session, session.messageCount, selected, position, total, language], () => h('div', { ...common, onclick: () => select_(entry) }, h('span', {}), h('span', { class: 'time mono muted' }, clock(entry.receivedAt)), h('span', { class: 'mono strong t-purple' }, 'WS'), h('span', { class: 'ellipsis' }, t('Subscriptions'), ' · ', plural(session.messageCount, '{n} message', '{n} messages')), h('span', {}), h('span', { class: 'outcome' }, sessionBadge(session)), h('span', { class: 'size' })));
+    return memo(entry.id, [session, session.messageCount, selected, position, total], () => h('div', { ...common, onclick: () => select_(entry) }, h('span', {}), h('span', { class: 'time mono muted' }, clock(entry.receivedAt)), h('span', { class: 'mono strong t-purple' }, 'WS'), h('span', { class: 'ellipsis' }, t('Subscriptions'), ' · ', plural(session.messageCount, '{n} message', '{n} messages')), h('span', {}), h('span', { class: 'outcome' }, sessionBadge(session)), h('span', { class: 'size' })));
   }
-  return memo(entry.id, [entry, selected, chosen, position, total, language], () => h('div', { ...common, 'aria-checked': String(chosen), onclick: (event) => (event.shiftKey || event.ctrlKey || event.metaKey ? mark(entry.id, { range: event.shiftKey }) : select_(entry)), ondblclick: () => go('request', { id: entry.endpointId, request: entry.id }) },
+  return memo(entry.id, [entry, selected, chosen, position, total], () => h('div', { ...common, 'aria-checked': String(chosen), onclick: (event) => (event.shiftKey || event.ctrlKey || event.metaKey ? mark(entry.id, { range: event.shiftKey }) : select_(entry)), ondblclick: () => go('request', { id: entry.endpointId, request: entry.id }) },
     h('span', { class: 'tick', title: t('Select'), onclick: (event) => { event.stopPropagation(); mark(entry.id, { range: event.shiftKey }); } }, chosen && icon('check', { w: 11 })),
     h('span', { class: 'time mono muted' }, clock(entry.receivedAt)), method(entry.method),
     h('span', { class: 'ellipsis' }, entry.pinned && [icon('pin', { w: 12 }), ' '], entry.annotation && [icon('edit', { w: 12 }), ' '], entry.event || entry.path),

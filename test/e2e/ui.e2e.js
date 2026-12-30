@@ -1081,10 +1081,10 @@ test('dialogs can be read and named as well, in both themes and on a phone', opt
   }));
 });
 
-test('nothing overflows from 390 to 1280 pixels, in Portuguese', options, async (t) => {
+test('nothing overflows from 390 to 1280 pixels', options, async (t) => {
   const screens = await everyScreen();
   await Promise.all([[390, 844], [768, 1024], [1280, 800]].map(async ([width, height]) => {
-    const page = await open(t, '', { width, height, locale: 'pt-BR' });
+    const page = await open(t, '', { width, height });
     for (const hash of screens) {
       await visit(page, hash);
       const wide = await page.evaluate(() => {
@@ -1096,11 +1096,11 @@ test('nothing overflows from 390 to 1280 pixels, in Portuguese', options, async 
   }));
   const phone = await open(t, screens[12], { width: 390, height: 844, locale: 'pt-BR' });
   await row(phone, 'a.b').first().click();
-  await phone.getByRole('button', { name: 'Voltar à lista' }).click();
+  await phone.getByRole('button', { name: 'Back to the list' }).click();
   await row(phone, 'a.b').first().waitFor();
-  await phone.getByRole('navigation', { name: 'Principal' }).last().getByRole('button', { name: 'Mais' }).click();
-  await phone.getByRole('dialog').getByRole('link', { name: 'Configurações' }).click();
-  await phone.getByRole('heading', { name: 'Configurações' }).waitFor();
-  await phone.getByRole('button', { name: 'English' }).click();
-  await phone.getByRole('heading', { name: 'Settings' }).waitFor();
+  await phone.getByRole('navigation', { name: 'Main' }).last().getByRole('button', { name: 'More', exact: true }).click();
+  await phone.getByRole('dialog').getByRole('link', { name: 'Settings' }).click();
+  // Also in a browser set to another language.
+  await phone.getByRole('heading', { name: 'Settings', exact: true }).waitFor();
+  assert.equal(await phone.evaluate(() => document.documentElement.lang), 'en');
 });

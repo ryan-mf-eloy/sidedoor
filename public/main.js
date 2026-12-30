@@ -4,7 +4,7 @@ import { beforeAction, h, render } from './core/vdom.js';
 import * as api from './core/api.js';
 import { connect } from './core/live.js';
 import { parseHash } from './core/router.js';
-import { language, number, plural, t } from './core/i18n.js';
+import { number, plural, t } from './core/i18n.js';
 import { anyDirty, closeDialog, copyText, describe, flushDeletes, forgetForms, isDirty, onUpdate, openDialog, set, settle, state, update } from './core/store.js';
 import { enter, go, href, loadAgents, loadApprovals, loadEndpoints, loadState, onLive, reloadEverything } from './core/data.js';
 import { button, closeMenu, confirm, dialogView, empty, icon, input, linkButton, loading, menu, note, protocolName, toasts } from './components/base.js';
@@ -13,7 +13,6 @@ import { endpointScreen } from './features/endpoint.js';
 import { compareScreen, requestScreen } from './features/traffic.js';
 import { accessScreen, agentsScreen, settingsScreen } from './features/system.js';
 
-document.documentElement.lang = language;
 const root = document.getElementById('app');
 
 // ---------------- frame ----------------

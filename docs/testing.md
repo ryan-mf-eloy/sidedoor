@@ -2,6 +2,10 @@
 
 ## In a JavaScript test
 
+```bash
+npm install --save-dev sidegate
+```
+
 ```js
 import { startSidegate } from 'sidegate';
 

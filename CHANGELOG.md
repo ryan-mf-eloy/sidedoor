@@ -4,13 +4,15 @@ All notable changes are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [1.0.0] - 2026-12-30
+
+The first version on npm.
 
 ### Added
 - Documentation for every part, with a reference of commands, settings and the
   configuration file. Its links and examples are tested.
-- A new interface: light and dark themes, Portuguese and English, keyboard and
-  phone support, notes, selection, saved searches and a command palette.
+- A new interface: light and dark themes, keyboard and phone support, notes,
+  selection, saved searches and a command palette.
 - Mock servers with many routes and path parameters, stored values, sequences
   per key, combined conditions, connection faults and event streams.
 - Mocks from OpenAPI, Swagger, Postman, HAR and curl, or recorded from the real
@@ -48,7 +50,6 @@ All notable changes are listed here. The format follows
   address; new rules work as soon as they are saved.
 - Deleting a request can be undone. Dropped connections are no longer recorded as
   successful, and network errors say what to do.
-- The Pix pack has Portuguese names.
 - Approvals show what would happen apart from what the agent sent, and offer a
   15-minute permission only where one applies.
 - Requests are stored before they are answered.

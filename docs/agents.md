@@ -8,10 +8,10 @@ each agent may do, and the most sensitive actions always wait for you.
 
 ## Install
 
-Install Sidegate from the repository first, so that the command stays available:
+Install Sidegate first, so that the command stays available:
 
 ```bash
-npm install --global git+https://github.com/ryan-mf-eloy/sidedoor.git
+npm install --global sidegate
 ```
 
 Then add it to your agent. With `--dry-run` you only see the change.

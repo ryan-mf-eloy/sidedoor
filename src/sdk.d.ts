@@ -1,3 +1,4 @@
+/// <reference lib="esnext.disposable" />
 export type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE' | 'HEAD' | 'OPTIONS' | 'QUERY';
 export interface Condition { field: 'header' | 'body' | 'query' | 'method' | 'path'; key?: string; op?: string; value?: string }
 export interface Criteria { method?: Method; path?: string; status?: number; outcome?: string; signature?: 'valid' | 'invalid' | 'skipped'; where?: Condition[] }

@@ -40,7 +40,7 @@ export function crc16(text) {
   return crc.toString(16).toUpperCase().padStart(4, '0');
 }
 const field = (id, value) => `${id}${String(value.length).padStart(2, '0')}${value}`;
-export function pixCode({ txid = alphanumeric(26), location = `pix.example.com/v2/${txid}`, name = 'LOJA EXEMPLO', city = 'SAO PAULO' } = {}) {
+export function pixCode({ txid = alphanumeric(26), location = `pix.example.com/v2/${txid}`, name = 'EXAMPLE SHOP', city = 'SAO PAULO' } = {}) {
   const body = field('00', '01') + field('01', '12') + field('26', field('00', 'br.gov.bcb.pix') + field('25', location))
     + field('52', '0000') + field('53', '986') + field('58', 'BR') + field('59', name.slice(0, 25)) + field('60', city.slice(0, 15)) + field('62', field('05', '***')) + '6304';
   return body + crc16(body);
@@ -54,10 +54,10 @@ const GENERATORS = {
   cpfFormatted: () => cpf().replace(/(\d{3})(\d{3})(\d{3})(\d{2})/, '$1.$2.$3-$4'),
   cnpjFormatted: () => cnpj().replace(/(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})/, '$1.$2.$3/$4-$5'),
   cep: () => digits(8).join(''), city: () => pick(CITIES)[0], state: () => pick(CITIES)[1], street: () => `Rua ${pick(LAST)}, ${randomInt(1, 2000)}`,
-  company: () => `${pick(LAST)} ${pick(['Comércio', 'Serviços', 'Tecnologia'])} Ltda`,
+  company: () => `${pick(LAST)} ${pick(['Trading', 'Services', 'Technology'])} Ltd`,
   txid: () => alphanumeric(32), endToEndId, pixCode: () => pixCode(),
   hex: () => randomBytes(12).toString('hex'), url: () => `https://example.com/${alphanumeric(8)}`,
-  amount: () => (randomInt(100, 100_000) / 100).toFixed(2), boolean: () => randomInt(2) === 1, word: () => pick(['azul', 'praia', 'vento', 'livro', 'campo', 'ponte']),
+  amount: () => (randomInt(100, 100_000) / 100).toFixed(2), boolean: () => randomInt(2) === 1, word: () => pick(['blue', 'beach', 'wind', 'book', 'field', 'bridge']),
 };
 export const FAKE_NAMES = Object.keys(GENERATORS);
 export function fake(name) { return Object.hasOwn(GENERATORS, name) ? GENERATORS[name]() : undefined; }

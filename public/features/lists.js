@@ -29,8 +29,8 @@ async function loadSample() {
     const pix = created.find((item) => item.slug === 'pix');
     const call = (method, path, body) => api.post('/events/send', { endpointId: pix.id, method, path, body: body ? JSON.stringify(body) : '{}' });
     const txid = Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join('');
-    await call('PUT', `/v2/cob/${txid}`, { calendario: { expiracao: 3600 }, valor: { original: '129.90' }, chave: 'loja@example.com' });
-    await call('POST', `/simular/pagar/${txid}`);
+    await call('PUT', `/v2/cob/${txid}`, { calendario: { expiracao: 3600 }, valor: { original: '129.90' }, chave: 'shop@example.com' });
+    await call('POST', `/simulate/pay/${txid}`);
     await call('GET', `/v2/cob/${txid}`);
     return created;
   }, { busy: 'sample', done: t('Sample data added. Everything in it can be deleted.') });

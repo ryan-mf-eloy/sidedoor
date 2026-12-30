@@ -10,6 +10,7 @@
 | [Public access](public-access.md) | Let a real provider reach your computer |
 | [Reference](reference.md) | Commands, settings, the configuration file, the API, data and upgrades |
 
-Design decisions are kept as [ADRs](adr). Changes are listed in the
+Design decisions are kept as [ADRs](adr), and how to [release](releasing.md) is written
+down. Changes are listed in the
 [changelog](../CHANGELOG.md). To watch people use Sidegate for the first time there
-is a [test script in Portuguese](usability-test.pt-BR.md).
+is a [test script](usability-test.md).

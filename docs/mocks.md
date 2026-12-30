@@ -57,7 +57,7 @@ does not know goes out. Bodies of a POST are not told apart.
 
 | Server | What it does |
 | --- | --- |
-| `pix` | The Pix API of the Central Bank: create a charge, let the customer pay with `POST /simular/pagar/{txid}`, receive the webhook, read it back, refund it. Texts are in Portuguese |
+| `pix` | The Pix API of the Central Bank: create a charge, let the customer pay with `POST /simulate/pay/{txid}`, receive the webhook, read it back, refund it. Fields keep the Portuguese names of the official API |
 | `llm` | An OpenAI-compatible chat API that answers whole or as a stream, with rate limit and overload errors on request |
 | `flaky` | One route per way to fail: slow, cut off, reset, invalid JSON, `429` and then `200` |
 

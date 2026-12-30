@@ -1,7 +1,7 @@
 // Autocomplete for template variables in plain inputs and code editors. It works
 // on real DOM nodes because it follows the caret of whatever field it is given.
 import { activeTemplateAt, contextualTemplateSuggestions, insertTemplateSuggestion } from '../template-assist.js';
-import { language, t } from '../core/i18n.js';
+import { locale, t } from '../core/i18n.js';
 
 // ---- DOM builder ----
 function h(tag, props, ...children) {
@@ -227,7 +227,7 @@ function templateDynamicHint(suggestions) {
     .map((suggestion) => suggestion && suggestion.dynamicKind)
     .filter(Boolean))];
   if (!kinds.length) return '';
-  const names = new Intl.ListFormat(language, { type: 'disjunction' }).format(kinds);
+  const names = new Intl.ListFormat(locale, { type: 'disjunction' }).format(kinds);
   return t('Type after the final dot to use any {names} that is not listed.', { names });
 }
 

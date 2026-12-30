@@ -5,8 +5,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { buildHash, parseHash } from '../public/core/router.js';
 import { parseFrame } from '../public/core/live.js';
 import * as drafts from '../public/core/drafts.js';
-import { setLanguage, t } from '../public/core/i18n.js';
-import ptBR from '../public/core/locale-pt-BR.js';
+import { plural, t } from '../public/core/i18n.js';
 import { discard, edit, form, isDirty, keepMine, state, submit } from '../public/core/store.js';
 import { asCode, diagnose, pipeline } from '../public/features/traffic.js';
 import { PRESETS } from '../public/features/endpoint.js';
@@ -16,10 +15,8 @@ import { HMAC_PRESETS } from '../src/lib/hmac.js';
 
 import { parseTree, pathOf } from '../public/core/json-tree.js';
 import { layout, visibleLines } from '../public/core/window.js';
-import { templateSuggestions } from '../src/lib/templateCatalog.js';
 
 globalThis.requestAnimationFrame ||= (run) => setTimeout(run, 0);
-setLanguage('en');
 
 test('addresses survive building and parsing, and old ones still work', () => {
   for (const [name, params, query] of [
@@ -109,14 +106,6 @@ test('copying as code keeps the body and leaves secrets out', () => {
   }
 });
 
-test('words in Portuguese agree with their number', (t_) => {
-  setLanguage('pt-BR');
-  t_.after(() => setLanguage('en'));
-  assert.equal(t('Delete Hook and 1 captured request'), 'Excluir Hook e 1 requisição capturada');
-  assert.equal(t('Delete Hook and 3 captured requests'), 'Excluir Hook e 3 requisições capturadas');
-  assert.equal(t('Applied: {created} new, {updated} changed', { created: 1, updated: 2 }), 'Aplicado: 1 novo, 2 alterados');
-});
-
 test('names become the same address as on the server', () => {
   assert.equal(slugify('Pagar.me Produção'), 'pagar-me-producao');
 });
@@ -134,25 +123,19 @@ test('provider presets match the ones the server verifies with', () => {
   for (const [id, { algo, header, encoding }] of Object.entries(HMAC_PRESETS)) assert.deepEqual(PRESETS[id], [algo, header, encoding], id);
 });
 
-test('every text of the interface has a Portuguese translation', () => {
-  const root = new URL('../public/', import.meta.url);
-  const files = ['main.js', 'sd-json-editor.js', ...['core', 'components', 'features'].flatMap((dir) => readdirSync(new URL(dir, root)).map((name) => `${dir}/${name}`))].filter((name) => !name.includes('locale-'));
-  const text = String.raw`'((?:[^'\\]|\\.)*)'`;
-  const used = new Set();
-  for (const file of files) {
-    const source = readFileSync(new URL(file, root), 'utf8');
-    const add = (pattern, from = source) => { for (const [, ...found] of from.matchAll(new RegExp(pattern, 'g'))) for (const key of found) used.add(key.replace(/\\(.)/g, '$1')); };
-    add(String.raw`\bt\(${text}`);
-    add(String.raw`\bt\([^()']*\? ${text} : ${text}`);
-    add(String.raw`plural\([^']*?${text}, ${text}`);
-    for (const [table] of source.matchAll(/^const (?:REASONS|OUTCOMES|STATES|SESSION|AGENT_STATES|DECISIONS|SECRET_HINT|FAULTS) = \{[\s\S]*?\};/gm)) add(String.raw`: \[?${text}`, table);
-  }
-  assert.ok(used.size > 600);
-  assert.deepEqual([...used].filter((key) => !Object.hasOwn(ptBR, key)), []);
-  for (const [key, value] of Object.entries(ptBR)) assert.deepEqual((value.match(/\{\w+\}/g) || []).sort(), (key.match(/\{\w+\}/g) || []).sort(), key);
-  setLanguage('pt-BR');
-  assert.equal(t('Use a number from 0 to 60000'), 'Use um número de 0 a 60000');
-  setLanguage('en');
+test('the program speaks one language', () => {
+  const root = new URL('../', import.meta.url);
+  const files = ['public', 'src', 'bin', 'docs'].flatMap((dir) => readdirSync(new URL(dir, root), { recursive: true }).map((name) => `${dir}/${String(name).replaceAll('\\', '/')}`)).filter((name) => /\.(js|ts|html|css|yaml|sql|md)$/.test(name));
+  // Names of people, places and companies, and what tests accents.
+  const allowed = new Set(['Fábio', 'João', 'São', 'Efí', 'ção', 'Produção']);
+  const found = [];
+  for (const file of ['README.md', ...files]) for (const [word] of readFileSync(new URL(file, root), 'utf8').matchAll(/[A-Za-z]*[À-ÖØ-öø-ÿ][A-Za-zÀ-ÖØ-öø-ÿ]*/g)) if (!allowed.has(word)) found.push(`${file}: ${word}`);
+  assert.deepEqual(found, []);
+});
+
+test('texts take values, and numbers agree with their words', () => {
+  assert.equal(t('Delete {name}? {missing}', { name: 'Hook' }), 'Delete Hook? {missing}');
+  assert.deepEqual([plural(1, '{n} request', '{n} requests'), plural(1200, '{n} request', '{n} requests')], ['1 request', '1,200 requests']);
 });
 
 test('a JSON tree keeps tokens as written and refuses what is not JSON', () => {
@@ -182,11 +165,3 @@ test('only the rows on screen are drawn, whatever the length of the list', () =>
   assert.deepEqual(visibleLines(layout([], { row: 36, header: 30 }), 0, 900), { shown: [], before: 0, after: 0 });
 });
 
-test('template variables and approvals are explained in Portuguese too', () => {
-  for (const context of ['event', 'mockResponse']) for (const item of templateSuggestions(context)) for (const text of [item.label, item.description, item.group, item.dynamicLabel, item.dynamicKind]) if (text) assert.ok(Object.hasOwn(ptBR, text), text);
-  setLanguage('pt-BR');
-  assert.equal(t('Turn off authentication and signature checks on Loja'), 'Desligar a autenticação e a verificação de assinaturas em Loja');
-  assert.equal(t('Delete Orders and 12 captured requests'), 'Excluir Orders e 12 requisições capturadas');
-  assert.equal(t('something nobody translated'), 'something nobody translated');
-  setLanguage('en');
-});
