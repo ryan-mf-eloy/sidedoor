@@ -1,5 +1,5 @@
 // Path/method matching helpers for mock endpoints.
-import { randomUUID } from 'node:crypto';
+import { render } from './template.js';
 
 export function allowedMethods(ep) {
   if (ep.allowed_methods) {
@@ -19,46 +19,43 @@ export function methodMatches(ep, method) {
   return methods.includes(String(method || '').toUpperCase());
 }
 
+const decode = (segment) => { try { return decodeURIComponent(segment); } catch { return segment; } };
+const split = (path) => String(path || '/').split('/').filter(Boolean).map(decode);
+
+// Matches a configured path such as /orders/:id, /orders/{id} or /files/*.
+// → { params, score } or null. Literal segments beat parameters, which beat
+// wildcards and prefixes, so the order routes were created in does not matter.
+export function matchPath(pattern, mode, actual) {
+  const want = split(pattern);
+  const have = split(actual);
+  const params = {};
+  let score = 0;
+  for (let i = 0; i < want.length; i++) {
+    if (want[i] === '*') { params['*'] = have.slice(i).join('/'); return { params, score: score * 10 + 1 }; }
+    if (i >= have.length) return null;
+    const name = /^(?::([\w-]+)|\{([\w-]+)\})$/.exec(want[i]);
+    if (name) { params[name[1] || name[2]] = have[i]; score = score * 10 + 2; }
+    else if (want[i] === have[i]) score = score * 10 + 3;
+    else return null;
+  }
+  if (have.length > want.length) return mode === 'prefix' ? { params, score: score * 10 + 1 } : null;
+  return { params, score: score * 10 + 4 };
+}
+
 export function pathMatches(ep, subpath) {
-  const configured = ep.path || '';
-  const normalized = subpath || '/';
-  if (normalized === '/') {
-    const mode = ep.path_mode || ep.pathMode || 'exact';
-    if (mode === 'exact') return true;
-    return !configured || configured === '/';
-  }
-  if (!configured) return true;
-  const mode = ep.path_mode || ep.pathMode || 'exact';
-  if (mode === 'prefix') {
-    const segmentPrefix = configured.endsWith('/') ? configured : `${configured}/`;
-    return normalized === configured || normalized.startsWith(segmentPrefix);
-  }
-  return normalized === configured;
+  return !!matchPath(ep.path, ep.path_mode || ep.pathMode || 'exact', subpath);
 }
 
-export function pathPaymentId(subpath) {
-  const match = /^\/1\/sales\/([^/?]+)/.exec(String(subpath || ''));
-  return match ? match[1] : '';
+// Response templates. `mctx` is the request being answered.
+export function responseContext(mctx) {
+  return {
+    params: mctx.params || {}, state: mctx.state || {}, counter: mctx.counter,
+    request: {
+      method: mctx.method, path: mctx.path, subpath: mctx.subpath || mctx.path, headers: mctx.headers || {}, query: mctx.query || {},
+      body: mctx.rawBody ?? (mctx.bodyObj === undefined ? '' : JSON.stringify(mctx.bodyObj)), bodyJson: mctx.bodyObj,
+    },
+  };
 }
-
-function readBodyPath(bodyObj, dottedPath) {
-  if (!bodyObj || typeof bodyObj !== 'object' || !dottedPath) return '';
-  return dottedPath.split('.').reduce((acc, key) => {
-    if (acc == null || typeof acc !== 'object') return '';
-    return acc[key];
-  }, bodyObj);
-}
-
-export function renderScenarioBody(template, mctx) {
-  const raw = template == null ? '' : String(template);
-  if (!raw.includes('{{')) return raw;
-  const paymentId = pathPaymentId(mctx.subpath || mctx.path || '');
-  return raw
-    .replace(/\{\{randomUuid\}\}/g, () => randomUUID())
-    .replace(/\{\{pendingPaymentId\}\}/g, () => `pending-${randomUUID()}`)
-    .replace(/\{\{paidPaymentId\}\}/g, () => `paid-${randomUUID()}`)
-    .replace(/\{\{refundedPaymentId\}\}/g, () => `refunded-${randomUUID()}`)
-    .replace(/\{\{deniedPaymentId\}\}/g, () => `denied-${randomUUID()}`)
-    .replace(/\{\{\$pathPaymentId\}\}/g, paymentId)
-    .replace(/\{\{\$body\.([^}]+)\}\}/g, (_all, path) => String(readBodyPath(mctx.bodyObj, path) || ''));
+export function renderScenarioBody(template, mctx, options = {}) {
+  return render(template, responseContext(mctx), options);
 }

@@ -22,6 +22,12 @@ import {
 } from '../lib/realtime.js';
 import { compileGraphqlSchema, DEFAULT_GRAPHQL_SDL, GraphqlConfigError, validateGraphqlSdl } from '../lib/graphql.js';
 import { ownerOf } from './owner.js';
+import { callRoute } from './call.js';
+import { applyConfig } from './applyConfig.js';
+import { sendProviderEvent } from './sendEvent.js';
+import { ImportError, planImport } from '../lib/importers.js';
+import { diffConfig, exportConfig, readConfig, toYaml } from '../lib/configFile.js';
+import { EVENT_CATALOG, eventText } from '../lib/eventCatalog.js';
 import { addAgentRoutes } from './agentRoutes.js';
 import { verifyRequests, waitForRequest } from '../lib/verify.js';
 import { SOCKET_IO_PATH } from '../realtime-hub.js';
@@ -68,6 +74,8 @@ function presentEndpoint(ctx, ep) {
     config: maskConfig(ep.config), signed: !!ep.config.hmac.enabled, provider: ep.config.hmac.provider,
     createdAt: ep.created_at, lastActivity: ep.last_activity, requestCount: ep.request_count,
     scenarios: ep.scenarios ? ep.scenarios.map((sc) => ({ ...sc, events: sc.events.map(maskAsyncEvent) })) : undefined, matchRules: ep.matchRules || undefined,
+    routes: ep.routes ? ep.routes.map((route) => ({ ...route, scenarios: route.scenarios.map((sc) => ({ ...sc, events: sc.events.map(maskAsyncEvent) })) })) : undefined,
+    selection: ep.type === 'mock' ? ep.selection : undefined, answer: ep.answer, failNext: ep.fail_next,
     urls: epUrls(ctx, ep),
   };
 }
@@ -171,10 +179,23 @@ function assertRules(rules) {
   }
 }
 
+// A second route may not answer for the same method and path as another.
+function assertRoute(ctx, endpoint, route, exceptId) {
+  const shape = (path) => String(path).replace(/:[\w-]+|\{[^}]+\}/g, ':').replace(/\/+$/, '') || '/';
+  const others = [{ id: null, methods: endpoint.allowed_methods ? JSON.parse(endpoint.allowed_methods) : [endpoint.method], path: endpoint.path, name: 'the first route' }, ...endpoint.routes].filter((o) => o.id !== exceptId);
+  const clash = others.find((o) => shape(o.path) === shape(route.path) && o.methods.some((m) => route.methods.includes(m)));
+  if (clash) throw new ApiError(409, `${route.methods.join(', ')} ${route.path} is already answered by ${clash.name || clash.path}`, { path: 'Already in use' });
+}
+
+function assertRouteOf(ctx, endpointId, routeId) {
+  if (routeId && ownerOf(ctx.store, 'route', routeId).endpointId !== endpointId) throw new ApiError(400, 'Unknown route', { routeId: 'Not a route of this mock' });
+}
+
 function assertMatchRule(ctx, endpointId, rule) {
+  assertRouteOf(ctx, endpointId, rule.routeId);
   if (rule.then != null) {
     const scenario = ctx.store.getScenario(rule.then);
-    if (!scenario || scenario.endpointId !== endpointId) throw new ApiError(400, 'Unknown scenario', { then: 'Not a scenario of this mock' });
+    if (!scenario || scenario.endpointId !== endpointId || (rule.routeId || null) !== scenario.routeId) throw new ApiError(400, 'Unknown scenario', { then: 'Not a scenario of this mock' });
   }
   const when = rule.when || 'header';
   if (!['method', 'path'].includes(when) && !String(rule.key || '').trim()) throw new ApiError(400, 'A key is required', { key: 'Required' });
@@ -203,8 +224,8 @@ function scenarioInput(body) {
 }
 
 function applyCreateOptions(store, id, body) {
-  const { forwardOptions, retention } = body;
-  if (forwardOptions || retention) store.updateEndpoint(id, { ...(forwardOptions ? { forwardOptions } : {}), ...(retention ? { retention } : {}) });
+  const extra = Object.fromEntries(['forwardOptions', 'retention', 'selection', 'answer', 'failNext'].filter((key) => body[key] != null).map((key) => [key, body[key]]));
+  if (Object.keys(extra).length) store.updateEndpoint(id, extra);
 }
 
 function presetHmac(provider, base) {
@@ -628,10 +649,95 @@ export function createApiRouter() {
     return fixture;
   });
 
+  // ---------- routes of a mock server ----------
+  const mockOf = (ctx, id) => {
+    const ep = ctx.store.getEndpoint(id);
+    if (!ep || ep.type !== 'mock' || ep.protocol !== 'http') throw new ApiError(400, 'Not an HTTP mock');
+    return ep;
+  };
+  const routeView = (ctx, id) => { const { endpointId } = ownerOf(ctx.store, 'route', id); return endpointId ? presentEndpoint(ctx, ctx.store.getEndpoint(endpointId)).routes.find((route) => route.id === id) : null; };
+  r.post('/endpoints/:id/routes', ({ ctx, params, body }) => {
+    const ep = mockOf(ctx, params.id);
+    if (!body.methods.length) throw new ApiError(400, 'Choose at least one method', { methods: 'Required' });
+    if (ep.routes.length >= 500) throw new ApiError(400, 'A mock server can have at most 500 routes');
+    assertRoute(ctx, ep, body);
+    const scenarios = (body.scenarios || [{ name: 'Default', status: 200, body: '{}' }]).map(scenarioInput);
+    if (scenarios.length && !scenarios.some((s) => s.active)) scenarios[0].active = true;
+    const id = ctx.store.tx(() => {
+      const route = ctx.store.addRoute(params.id, body);
+      for (const scenario of scenarios) ctx.store.addScenario(params.id, { ...scenario, routeId: route.id });
+      return route.id;
+    });
+    return routeView(ctx, id);
+  });
+  r.patch('/routes/:id', ({ ctx, params, body }) => {
+    const route = ctx.store.getRoute(params.id);
+    if (!route) throw new ApiError(404, 'Route not found');
+    assertRoute(ctx, ctx.store.getEndpoint(route.endpointId), { ...route, ...body }, route.id);
+    ctx.store.updateRoute(params.id, body);
+    return routeView(ctx, params.id);
+  });
+  r.delete('/routes/:id', ({ ctx, params }) => {
+    if (!ctx.store.deleteRoute(params.id)) throw new ApiError(404, 'Route not found');
+    return { ok: true };
+  });
+  r.get('/endpoints/:id/state', ({ ctx, params }) => { mockOf(ctx, params.id); return { values: ctx.store.getState(params.id) }; });
+  r.put('/endpoints/:id/state', ({ ctx, params, body }) => {
+    mockOf(ctx, params.id);
+    ctx.store.tx(() => {
+      for (const key of Object.keys(ctx.store.getState(params.id))) ctx.store.setState(params.id, key, undefined);
+      for (const [key, value] of Object.entries(body.values)) ctx.store.setState(params.id, key, value);
+    });
+    return { values: ctx.store.getState(params.id) };
+  });
+  r.post('/endpoints/:id/reset', ({ ctx, params, body }) => {
+    if (!ctx.store.getRawEndpoint(params.id)) throw new ApiError(404, 'Endpoint not found');
+    ctx.store.resetMock(params.id);
+    if (body.history) ctx.store.clearRequests(params.id);
+    return { ok: true };
+  });
+
+  // ---------- import, configuration files and events ----------
+  const readable = (work) => { try { return work(); } catch (error) { if (error instanceof ImportError) throw new ApiError(400, error.message, { text: error.message }); throw error; } };
+  const workspaceOf = (ctx, id) => { const chosen = id || ctx.store.getActiveWorkspace(); if (!ctx.store.getWorkspace(chosen)) throw new ApiError(400, 'Unknown workspace', { workspaceId: 'Not found' }); return chosen; };
+  const within = (rc) => (method, path, options) => callRoute(rc.ctx, method, path, { ...options, actor: rc.actor });
+  r.post('/import/preview', ({ body }) => readable(() => planImport(body.text, body)));
+  r.post('/import', async (rc) => {
+    const { ctx, body } = rc;
+    const plan = readable(() => planImport(body.text, body));
+    const wanted = body.routes && new Set(body.routes);
+    const routes = plan.routes.filter((route) => !wanted || route.methods.some((m) => wanted.has(`${m} ${route.path}`)));
+    if (!routes.length) throw new ApiError(400, 'No route was selected', { routes: 'Nothing matches' });
+    const [first, ...rest] = routes;
+    const call = within(rc);
+    const created = await call('POST', '/endpoints', { body: { type: 'mock', name: plan.name, slug: body.slug || uniqueSlug(ctx.store, plan.slug), workspaceId: workspaceOf(ctx, body.workspaceId), ...(body.projectName ? { projectName: body.projectName } : {}), method: first.methods[0], path: first.path, scenarios: first.scenarios } });
+    const skipped = [];
+    for (const route of rest) {
+      try { await call('POST', `/endpoints/${created.id}/routes`, { body: route }); }
+      catch (error) { if (!(error instanceof ApiError)) throw error; skipped.push({ route: `${route.methods[0]} ${route.path}`, reason: error.message }); }
+    }
+    return { ...presentEndpoint(ctx, ctx.store.getEndpoint(created.id)), imported: routes.length - skipped.length, skipped, warnings: plan.warnings };
+  });
+  r.get('/config', ({ ctx, query, res }) => {
+    const doc = exportConfig(ctx.store, workspaceOf(ctx, query.workspace));
+    if (query.format === 'json') return doc;
+    res.writeHead(200, { 'Content-Type': 'application/yaml; charset=utf-8', 'Content-Disposition': 'attachment; filename="sidedoor.yaml"' });
+    res.end(toYaml(doc));
+  });
+  r.post('/config/diff', ({ ctx, body }) => readable(() => diffConfig(ctx.store, workspaceOf(ctx, body.workspaceId), readConfig(body.text), { prune: body.prune, env: { ...process.env, ...body.variables } })));
+  r.post('/config/apply', async (rc) => {
+    const { ctx, body } = rc;
+    const doc = readable(() => readConfig(body.text));
+    return applyConfig(within(rc), ctx.store, doc, { workspaceId: workspaceOf(ctx, body.workspaceId), prune: body.prune, env: { ...process.env, ...body.variables } });
+  });
+  r.get('/events/catalog', () => EVENT_CATALOG.map(({ events, ...provider }) => ({ ...provider, events: events.map(({ body, ...event }) => ({ ...event, body: eventText(body) })) })));
+  r.post('/events/send', ({ ctx, body }) => sendProviderEvent(ctx, body));
+
   // ---------- scenarios ----------
   r.post('/endpoints/:id/scenarios', ({ ctx, params, body }) => {
     const ep = ctx.store.getRawEndpoint(params.id);
     if (!ep || ep.type !== 'mock') throw new ApiError(400, 'Not a mock endpoint');
+    assertRouteOf(ctx, params.id, body.routeId);
     return ctx.store.addScenario(params.id, scenarioInput(body));
   });
   r.patch('/scenarios/:id', ({ ctx, params, body }) => {
@@ -644,7 +750,7 @@ export function createApiRouter() {
     if (!scenario) throw new ApiError(404, 'Scenario not found');
     ctx.store.deleteScenario(params.id);
     // A mock with scenarios always has one that answers.
-    const [next] = ctx.store.listScenarios(scenario.endpointId);
+    const next = ctx.store.listScenarios(scenario.endpointId).find((other) => other.routeId === scenario.routeId);
     if (scenario.active && next) ctx.store.activateScenario(scenario.endpointId, next.id);
     return { ok: true };
   });

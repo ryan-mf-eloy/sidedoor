@@ -4,7 +4,7 @@ import { getHeader } from './hmac.js';
 import { getPath } from './json.js';
 import { regexTest } from './safeRegex.js';
 
-export const RULE_FIELDS = ['header', 'body', 'query', 'method', 'path'];
+export const RULE_FIELDS = ['header', 'body', 'query', 'method', 'path', 'params', 'state'];
 export const RULE_OPS = ['equals', '≠', 'ne', 'not_equal', 'contains', 'exists', 'regex', '>', '<'];
 
 // Extract a value from the request context for a given field/key.
@@ -14,6 +14,8 @@ export function extractField(field, key, ctx) {
     case 'header': return getHeader(ctx.headers, key);
     case 'query': return ctx.query ? ctx.query[key] : undefined;
     case 'body': return getPath(ctx.bodyObj, key);
+    case 'params': return ctx.params ? ctx.params[key] : undefined;
+    case 'state': return getPath(ctx.state, key);
     case 'method': return ctx.method;
     case 'path': return ctx.path;
     default: return undefined;
@@ -55,7 +57,11 @@ export function matchRule(rule, ctx) {
 export function resolveScenarioRule(rules, ctx) {
   for (const r of rules || []) {
     if (r.enabled === false) continue;
-    if (r.then && matchRule(r, ctx)) return { scenarioId: r.then, ruleId: r.id };
+    // Further conditions join the first one: all must hold, or any, as chosen.
+    const extra = r.conditions && r.conditions.items || [];
+    const holds = !extra.length ? matchRule(r, ctx)
+      : r.conditions.match === 'any' ? [r, ...extra].some((c) => matchRule(c, ctx)) : [r, ...extra].every((c) => matchRule(c, ctx));
+    if (r.then && holds) return { scenarioId: r.then, ruleId: r.id };
   }
   return null;
 }

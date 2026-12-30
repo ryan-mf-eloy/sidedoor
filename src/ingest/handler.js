@@ -91,6 +91,7 @@ export function createIngestHandler(ctx) {
     const proto = proxied && req.headers['x-forwarded-proto'] || 'http';
     const funnel = ctx.store.getFunnel();
     const rc = {
+      res,
       method: req.method,
       path: url.pathname,
       subpath: '/' + segments.slice(1).join('/'),

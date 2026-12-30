@@ -4,6 +4,7 @@ const byColumn = {
   scenario: 'SELECT endpoint_id AS id FROM scenarios WHERE id=?',
   'scenario-event': 'SELECT s.endpoint_id AS id FROM scenario_events e JOIN scenarios s ON s.id=e.scenario_id WHERE e.id=?',
   'match-rule': 'SELECT endpoint_id AS id FROM match_rules WHERE id=?',
+  route: 'SELECT endpoint_id AS id FROM mock_routes WHERE id=?',
   script: 'SELECT endpoint_id AS id FROM realtime_scripts WHERE id=?',
   step: 'SELECT s.endpoint_id AS id FROM realtime_script_steps t JOIN realtime_scripts s ON s.id=t.script_id WHERE t.id=?',
   fixture: 'SELECT endpoint_id AS id FROM graphql_fixtures WHERE id=?',

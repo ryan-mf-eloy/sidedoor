@@ -67,6 +67,42 @@ const MIGRATIONS = {
       CREATE INDEX IF NOT EXISTS idx_agent_audit_at ON agent_audit(at);
     `);
   },
+  // A mock server can answer on many routes. The first one lives on the endpoint
+  // itself, as it always has; the others are rows here.
+  8: (db) => {
+    db.exec(`CREATE TABLE IF NOT EXISTS mock_routes (
+      id TEXT PRIMARY KEY, endpoint_id TEXT NOT NULL REFERENCES endpoints(id) ON DELETE CASCADE, name TEXT,
+      methods TEXT NOT NULL, path TEXT NOT NULL, path_mode TEXT NOT NULL DEFAULT 'exact', mode TEXT NOT NULL DEFAULT 'single',
+      selection TEXT, enabled INTEGER NOT NULL DEFAULT 1, position INTEGER NOT NULL DEFAULT 0
+    )`);
+    db.exec('CREATE INDEX IF NOT EXISTS idx_mock_routes ON mock_routes(endpoint_id, position)');
+    db.exec(`CREATE TABLE IF NOT EXISTS mock_state (
+      endpoint_id TEXT NOT NULL REFERENCES endpoints(id) ON DELETE CASCADE, scope TEXT NOT NULL, key TEXT NOT NULL, value TEXT, updated_at INTEGER NOT NULL,
+      PRIMARY KEY (endpoint_id, scope, key)
+    )`);
+    addColumns(db, 'scenarios', { route_id: 'TEXT REFERENCES mock_routes(id) ON DELETE CASCADE', behavior: 'TEXT' });
+    addColumns(db, 'match_rules', { route_id: 'TEXT REFERENCES mock_routes(id) ON DELETE CASCADE', conditions: 'TEXT' });
+    // Rules can look at more than the fields the first constraint listed. The
+    // API checks the value, so the table no longer does.
+    const { sql } = db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='match_rules'").get();
+    if (/when_field[^,]*CHECK/i.test(sql)) {
+      const open = sql.replace(/(when_field\s+TEXT NOT NULL)\s+CHECK\s*\(\s*when_field\s+IN\s*\([^)]*\)\s*\)/i, '$1').replace(/CREATE TABLE\s+(IF NOT EXISTS\s+)?"?match_rules"?/i, 'CREATE TABLE match_rules_open');
+      const columns = db.prepare('PRAGMA table_info(match_rules)').all().map((c) => c.name).join(',');
+      db.exec(open);
+      db.exec(`INSERT INTO match_rules_open(${columns}) SELECT ${columns} FROM match_rules`);
+      db.exec('DROP TABLE match_rules');
+      db.exec('ALTER TABLE match_rules_open RENAME TO match_rules');
+      db.exec('CREATE INDEX IF NOT EXISTS idx_match_rules_ep ON match_rules(endpoint_id, position)');
+    }
+    addColumns(db, 'endpoints', { selection: 'TEXT', answer: 'TEXT', fail_next: 'INTEGER NOT NULL DEFAULT 0' });
+    addColumns(db, 'requests', { route_id: 'TEXT' });
+  },
+  9: (db) => {
+    addColumns(db, 'requests', { annotation: 'TEXT' });
+    addColumns(db, 'endpoints', { record: 'TEXT', validation: 'TEXT', applied: 'TEXT' });
+    addColumns(db, 'mock_routes', { validation: 'TEXT' });
+    addColumns(db, 'funnel_state', { provider: 'TEXT' });
+  },
 };
 const SCHEMA_VERSION = Math.max(...Object.keys(MIGRATIONS).map(Number));
 const KEPT_BACKUPS = 3;
@@ -120,9 +156,8 @@ export function openDb(dbPath) {
 
   // Rebuilding a referenced table with foreign keys on would cascade deletes.
   db.exec('PRAGMA foreign_keys = OFF');
-  migrateMatchRulesV2(db);
-  migrateEndpointPathMode(db);
-  migrateRealtimeV5(db);
+  // These look at the shape of old tables, so they must not see newer ones.
+  if (from < 6) { migrateMatchRulesV2(db); migrateEndpointPathMode(db); migrateRealtimeV5(db); }
   db.exec(SCHEMA);
   for (let version = Math.max(from, 5) + 1; version <= SCHEMA_VERSION; version++) {
     db.exec('BEGIN IMMEDIATE');

@@ -28,13 +28,13 @@ export function createRecorder(ctx, ep, base, respond) {
     return null;
   };
 
-  const record = (status, headers, body, extra = {}) => {
+  const record = (status, headers, body, { alreadySent = false, ...extra } = {}) => {
     const response = {};
     if (Buffer.isBuffer(body) && !isUtf8(body)) response.responseRaw = body;
     const fields = { status, responseStatus: status, durationMs: Date.now() - base.receivedAt, ...response, ...extra };
     const row = pending ? store(() => ctx.store.finishRequest(pending.id, fields)) : insert(fields);
     if (!row && !pending) return unavailable();
-    respond(status, headers, body);
+    if (!alreadySent) respond(status, headers, body);
     if (row) ctx.events.broadcast(pending ? 'request_updated' : 'request', { endpointId: ep.id, request: requestSummary(row) });
     return row || pending;
   };

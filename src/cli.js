@@ -10,6 +10,10 @@ Commands:
   start            Start Sidedoor (default)
   seed             Load demo data into an empty database
   backup           Copy the database next to itself
+  apply [file]     Create or update endpoints from sidedoor.yaml
+  export [file]    Write the endpoints as a configuration file
+  import <file>    Create a mock from OpenAPI, Postman, HAR or curl
+  send <provider> [event] --to <slug or address>   Send a provider event
   mcp              Connect an AI agent over stdin/stdout (started by the agent)
   mcp install --client <id>    Add Sidedoor to an agent, for example claude-code
   mcp uninstall --client <id>  Remove it again
@@ -22,9 +26,11 @@ Options:
   --port <n>         Admin UI and API port (4600)
   --ingest-port <n>  Webhook and mock port (4601)
   --db <path>        Database file, or :memory:
+  --config <file>    Apply this file when starting
   --open             Open the UI in the browser
   --client <id>      Agent, for mcp commands
   --dry-run          Show the change without making it
+  --prune            With apply: delete endpoints the file does not have
   --no-autostart     Do not start Sidedoor from mcp
   -v, --version      Show the version
   -h, --help         Show this help
@@ -49,6 +55,20 @@ function openBrowser(url) {
   spawn(command, args, { stdio: 'ignore', detached: true }).on('error', () => {}).unref();
 }
 
+// For CI: the app only counts as started once the whole file is in place.
+async function applyAtStart(app, file) {
+  const { appRequest, describeProblem, variablesIn } = await import('./commands.js');
+  try {
+    const text = readFileSync(file, 'utf8');
+    const done = await appRequest(`http://127.0.0.1:${app.ctx.adminPort}`, 'POST', '/config/apply', { text, variables: variablesIn(text) });
+    if (done.problems.length) throw new Error(done.problems.map(describeProblem).join('\n'));
+    print(`Applied ${file}`);
+  } catch (error) {
+    await app.close();
+    fail(`Could not apply ${file}: ${error.message}`);
+  }
+}
+
 export async function main(argv) {
   let parsed;
   try {
@@ -56,7 +76,7 @@ export async function main(argv) {
       args: argv, allowPositionals: true,
       options: {
         port: { type: 'string' }, 'ingest-port': { type: 'string' }, db: { type: 'string' }, open: { type: 'boolean' },
-        reset: { type: 'boolean' }, client: { type: 'string' }, name: { type: 'string' }, 'dry-run': { type: 'boolean' }, 'no-autostart': { type: 'boolean' }, version: { type: 'boolean', short: 'v' }, help: { type: 'boolean', short: 'h' },
+        reset: { type: 'boolean' }, client: { type: 'string' }, config: { type: 'string' }, prune: { type: 'boolean' }, to: { type: 'string' }, name: { type: 'string' }, 'dry-run': { type: 'boolean' }, 'no-autostart': { type: 'boolean' }, version: { type: 'boolean', short: 'v' }, help: { type: 'boolean', short: 'h' },
       },
     });
   } catch (error) { fail(`${error.message}\n\n${HELP}`); }
@@ -71,6 +91,7 @@ export async function main(argv) {
   if (command === 'start') {
     const { boot } = await import('./server.js');
     const app = await boot();
+    if (values.config) await applyAtStart(app, values.config);
     if (values.open) openBrowser(`http://localhost:${app.ctx.adminPort}`);
     return;
   }
@@ -83,6 +104,7 @@ export async function main(argv) {
     db.close();
     return print(file || 'An in-memory database cannot be backed up');
   }
+  if (['apply', 'export', 'import', 'send'].includes(command)) { const { run } = await import('./commands.js'); return run(command, positionals.slice(1), values, { print, fail }); }
   if (command === 'mcp') { const { mcpCommand } = await import('./mcp/cli.js'); return mcpCommand(positionals[1], values, { print, fail }); }
   fail(`Unknown command: ${command}\n\n${HELP}`);
 }

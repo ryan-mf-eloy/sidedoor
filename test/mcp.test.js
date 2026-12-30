@@ -244,7 +244,7 @@ test('stopping agents takes effect at once and survives in storage', async (t) =
   await api(app, 'POST', '/agents/stop', { stopped: false });
   assert.ok((await call('get_overview')).version);
   let limited = 0;
-  for (let i = 0; i < 125; i++) if ((await call('validate_graphql_schema', { sdl: 'type Query { a: Int }' })).code === 'rate_limited') limited++;
+  for (let i = 0; i < 245 && !limited; i++) if ((await call('validate_graphql_schema', { sdl: 'type Query { a: Int }' })).code === 'rate_limited') limited++;
   assert.ok(limited > 0);
 });
 

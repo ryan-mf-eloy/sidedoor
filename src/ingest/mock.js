@@ -1,104 +1,174 @@
-// Mock pipeline: enforce auth + rate limiting, resolve the scenario (matching
-// rule override → sequential rotation → active), apply the artificial delay,
-// and return the configured response while capturing the request.
+// HTTP mock pipeline: find the route, enforce access, choose a scenario, and
+// answer with it, including the ways real servers misbehave.
+import { randomInt } from 'node:crypto';
 import { resolveScenarioRule } from '../lib/match.js';
+import { allowedMethods, matchPath, responseContext } from '../lib/mockPath.js';
+import { evaluate, isJsonType, render } from '../lib/template.js';
+import { buildEventContext } from '../lib/eventTemplate.js';
 import { clampStatus } from './status.js';
 import { captureBase, createRecorder } from './capture.js';
 import { checkAccess } from './policy.js';
-import { allowedMethods, methodMatches, pathMatches, renderScenarioBody } from '../lib/mockPath.js';
-import { buildEventContext } from '../lib/eventTemplate.js';
 
 const JSON_H = { 'Content-Type': 'application/json' };
-const MAX_DELAY = 60000;
+const MAX_DELAY = 60_000;
+const HANG_MS = 120_000;
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-function sleep(ms) { return new Promise((r) => setTimeout(r, ms)); }
-
-function scenarioHeaders(sc) {
-  const h = { ...(sc.headers || {}) };
-  const hasCT = Object.keys(h).some((k) => k.toLowerCase() === 'content-type');
-  if (!hasCT) h['Content-Type'] = sc.contentType || 'application/json';
-  return h;
+function routesOf(ep) {
+  const main = { id: null, methods: allowedMethods(ep), path: ep.path || '/', pathMode: ep.path_mode || 'exact', mode: ep.mode, selection: ep.selection || {}, enabled: true, scenarios: ep.scenarios, matchRules: ep.matchRules };
+  return [main, ...(ep.routes || []).filter((route) => route.enabled)];
 }
 
-export function pickScenario(store, ep, mctx) {
-  const scenarios = ep.scenarios || store.listScenarios(ep.id);
-  if (!scenarios.length) return { scenario: null };
-  const hit = resolveScenarioRule(ep.matchRules || store.listMatchRules(ep.id), mctx);
-  if (hit) {
-    const sc = scenarios.find((s) => s.id === hit.scenarioId);
-    if (sc) return { scenario: sc, ruleId: hit.ruleId, source: 'rule' };
+// → { route, params } | { allow: [...] } when only the method differs | null
+export function findRoute(ep, method, subpath) {
+  const routes = routesOf(ep);
+  // The bare address of a mock with a single route answers for it.
+  if (routes.length === 1 && subpath === '/' && routes[0].pathMode === 'exact' && !/[:{*]/.test(routes[0].path)) {
+    return routes[0].methods.length && !routes[0].methods.includes(method) ? { allow: routes[0].methods } : { route: routes[0], params: {} };
   }
-  if (ep.mode === 'sequence') {
-    const idx = store.advanceSeqCursor(ep.id, scenarios.length);
-    return { scenario: scenarios[idx], source: 'sequence' };
+  const hits = routes.map((route) => ({ route, match: matchPath(route.path, route.pathMode, subpath) })).filter((hit) => hit.match).sort((a, b) => b.match.score - a.match.score);
+  const hit = hits.find(({ route }) => !route.methods.length || route.methods.includes(method));
+  if (hit) return { route: hit.route, params: hit.match.params };
+  return hits.length ? { allow: [...new Set(hits.flatMap(({ route }) => route.methods))] } : null;
+}
+
+function inSequence(store, ep, route, mctx) {
+  const { onEnd = 'repeat', key } = route.selection;
+  // Each scenario may count for several calls in a row.
+  const steps = route.scenarios.flatMap((s) => Array(Math.max(1, s.behavior.times || 1)).fill(s));
+  let who = '';
+  if (key) { try { who = String(evaluate(key, responseContext(mctx)) ?? ''); } catch { who = ''; } }
+  const step = store.nextStep(ep.id, `${route.id || 'main'}|${who}`.slice(0, 500));
+  if (step < steps.length) return steps[step];
+  if (onEnd === 'stay') return steps.at(-1);
+  if (onEnd === 'default') return route.scenarios.find((s) => s.active) || route.scenarios[0];
+  return steps[step % steps.length];
+}
+function atRandom(route) {
+  const weights = route.scenarios.map((s) => s.behavior.weight ?? 1);
+  const total = weights.reduce((a, b) => a + b, 0);
+  if (total <= 0) return route.scenarios[0];
+  let at = randomInt(Math.ceil(total * 1000)) / 1000;
+  return route.scenarios.find((_s, i) => (at -= weights[i]) < 0) || route.scenarios.at(-1);
+}
+function pickScenario(store, ep, route, mctx) {
+  if (!route.scenarios.length) return { scenario: null };
+  const hit = resolveScenarioRule(route.matchRules, mctx);
+  const ruled = hit && route.scenarios.find((s) => s.id === hit.scenarioId);
+  if (ruled) return { scenario: ruled, ruleId: hit.ruleId };
+  if (route.selection.random) return { scenario: atRandom(route) };
+  if (route.mode === 'sequence') return { scenario: inSequence(store, ep, route, mctx) };
+  return { scenario: route.scenarios.find((s) => s.active) || route.scenarios[0] };
+}
+
+// Declarative memory: set, add or remove values when a scenario answers.
+export function applyActions(store, endpointId, actions, context, warnings = []) {
+  for (const action of actions || []) {
+    let value;
+    try { value = typeof action.value === 'string' && action.value.includes('{{') ? render(action.value, context) : action.value; }
+    catch (error) { warnings.push(error.message); continue; }
+    if (action.op === 'delete') { delete context.state[action.key]; store.setState(endpointId, action.key, undefined); continue; }
+    if (action.op === 'add') value = (Number(context.state[action.key]) || 0) + (value === undefined ? 1 : Number(value) || 0);
+    context.state[action.key] = value === undefined ? null : value;
+    store.setState(endpointId, action.key, context.state[action.key]);
   }
-  return { scenario: scenarios.find((s) => s.active) || scenarios[0], source: 'active' };
+}
+
+// Ways to fail below the level of a status code.
+async function misbehave(fault, rc, status, headers, body) {
+  const { res } = rc;
+  const { socket } = res;
+  if (fault === 'hang') { await Promise.race([sleep(HANG_MS), new Promise((resolve) => res.once('close', resolve))]); socket.destroy(); }
+  else if (fault === 'close') socket.destroy();
+  else if (fault === 'reset') { if (socket.resetAndDestroy) socket.resetAndDestroy(); else socket.destroy(); }
+  else if (fault === 'truncate') {
+    const bytes = Buffer.from(body || 'truncated');
+    res.writeHead(status, { ...headers, 'Content-Length': bytes.length + 64 });
+    res.write(bytes.subarray(0, Math.ceil(bytes.length / 2)), () => socket.destroy());
+  } else if (fault === 'invalid-json') { res.writeHead(status, headers); res.end(`${String(body).slice(0, Math.max(1, Math.floor(String(body).length / 2)))}`); }
+  else if (fault === 'slow') {
+    const bytes = Buffer.from(body || '');
+    res.writeHead(status, headers);
+    for (let i = 0; i < bytes.length && !res.destroyed; i += Math.max(1, Math.ceil(bytes.length / 20))) { res.write(bytes.subarray(i, i + Math.max(1, Math.ceil(bytes.length / 20)))); await sleep(250); }
+    res.end();
+  }
+}
+
+async function stream(events, rc, status, headers, context, sse) {
+  const { res } = rc;
+  res.writeHead(status, { ...headers, 'Cache-Control': 'no-cache', 'X-Accel-Buffering': 'no' });
+  let sent = '';
+  for (const event of events) {
+    if (event.delayMs) await sleep(Math.min(event.delayMs, MAX_DELAY));
+    if (res.destroyed) break;
+    const data = render(typeof event.data === 'string' ? event.data : JSON.stringify(event.data ?? ''), context, { json: typeof event.data !== 'string' });
+    const frame = sse ? `${event.id ? `id: ${event.id}\n` : ''}${event.event ? `event: ${event.event}\n` : ''}${data.split('\n').map((line) => `data: ${line}`).join('\n')}\n\n` : `${data}\n`;
+    sent += frame;
+    res.write(frame);
+  }
+  res.end();
+  return sent;
 }
 
 export async function handleMock(ctx, ep, rc, respond) {
-  const store = ctx.store;
+  const { store } = ctx;
   const record = createRecorder(ctx, ep, captureBase(ep, rc), respond);
+  const refuse = (status, body, extra) => { const text = JSON.stringify(body); record(status, { ...JSON_H, ...extra.headers }, text, { ...extra.record, responseBody: text, responseHeaders: JSON_H }); };
 
-  // 0. Method + path must match this mock's configured shape (exact or prefix).
-  if (!methodMatches(ep, rc.method)) {
-    const allow = allowedMethods(ep).join(', ') || ep.method || '';
-    record(405, { ...JSON_H, Allow: allow }, JSON.stringify({ error: 'method_not_allowed', expected: allow }), { outcome: 'unmatched', eventLabel: 'Method not allowed' });
-    return;
-  }
-  if (ep.path && !pathMatches(ep, rc.subpath || '/')) {
-    record(404, JSON_H, JSON.stringify({ error: 'not_found', expected: ep.path, pathMode: ep.path_mode || 'exact' }), { outcome: 'unmatched', eventLabel: 'Path not found' });
-    return;
-  }
+  const found = findRoute(ep, rc.method, rc.subpath || '/');
+  if (!found) return void refuse(404, { error: 'not_found', message: 'No route of this mock has that path', routes: routesOf(ep).slice(0, 20).map((r) => `${r.methods.join('|') || '*'} ${r.path}`) }, { record: { outcome: 'unmatched', eventLabel: 'Path not found' } });
+  if (found.allow) { const allow = found.allow.join(', '); return void refuse(405, { error: 'method_not_allowed', expected: allow }, { headers: { Allow: allow }, record: { outcome: 'unmatched', eventLabel: 'Method not allowed' } }); }
+  const { route, params } = found;
 
-  // 1. Auth, signature and rate limit
   const { signature, refusal } = checkAccess(ctx, ep, rc);
-  if (refusal) {
-    const body = JSON.stringify(refusal.body);
-    record(refusal.status, { ...JSON_H, ...refusal.headers }, body, { eventLabel: refusal.kind === 'rate' ? 'Rate limited' : 'Unauthorized', ...refusal.extra, responseBody: body });
-    return;
+  if (refusal) return void refuse(refusal.status, refusal.body, { headers: refusal.headers, record: { eventLabel: refusal.kind === 'rate' ? 'Rate limited' : 'Unauthorized', ...refusal.extra } });
+
+  const mctx = { method: rc.method, path: rc.path, subpath: rc.subpath, headers: rc.headers, query: rc.query, bodyObj: rc.bodyObj, rawBody: rc.rawBody, params, state: store.getState(ep.id) };
+  if (store.takeFailure(ep.id)) return void refuse(500, { error: 'simulated failure' }, { record: { outcome: 'mock', signature, eventLabel: 'Simulated failure', routeId: route.id } });
+  const { scenario, ruleId } = pickScenario(store, ep, route, mctx);
+  if (!scenario) return void refuse(200, {}, { record: { outcome: 'mock', eventLabel: 'No scenario', routeId: route.id } });
+
+  const { behavior } = scenario;
+  const common = { signature, ruleId: ruleId || null, scenarioId: scenario.id, routeId: route.id, eventLabel: scenario.name };
+  const base = Math.max(0, Number(scenario.delay) || 0);
+  const delay = Math.min(MAX_DELAY, behavior.delayMax > base ? randomInt(base, behavior.delayMax + 1) : base);
+  if (delay > 0 || behavior.fault || behavior.stream) {
+    if (!record.begin(common)) return;
+    if (delay) await sleep(delay);
   }
 
-  // 2. Scenario resolution
-  const mctx = { method: rc.method, path: rc.path, subpath: rc.subpath, headers: rc.headers, query: rc.query, bodyObj: rc.bodyObj };
-  const { scenario, ruleId } = pickScenario(store, ep, mctx);
-  if (!scenario) {
-    record(200, JSON_H, JSON.stringify({}), { outcome: 'mock', eventLabel: 'No scenario', responseBody: '{}' });
-    return;
-  }
+  const warnings = [];
+  const context = responseContext(mctx);
+  applyActions(store, ep.id, behavior.actions, context, warnings);
+  const status = clampStatus(scenario.status, 200);
+  const headers = {};
+  for (const [name, value] of Object.entries(scenario.headers || {})) headers[name] = render(String(value), context, { warnings }).replace(/[\r\n]+/g, ' ');
+  if (!Object.keys(headers).some((name) => name.toLowerCase() === 'content-type')) headers['Content-Type'] = scenario.contentType || 'application/json';
+  const type = headers[Object.keys(headers).find((name) => name.toLowerCase() === 'content-type')];
+  const body = render(scenario.body == null ? '' : String(scenario.body), context, { json: isJsonType(type), warnings });
+  const saved = { outcome: 'mock', ...common, responseHeaders: headers, responseBody: body, note: warnings.length ? `template: ${[...new Set(warnings)].slice(0, 3).join('; ')}` : null };
 
-  // 3. Delay
-  const delay = Math.min(Math.max(0, Number(scenario.delay) || 0), MAX_DELAY);
-  if (delay > 0) {
-    if (!record.begin({ scenarioId: scenario.id, eventLabel: scenario.name })) return;
-    await sleep(delay);
-  }
-
-  // 4. Respond with the scenario
-  const st = clampStatus(scenario.status, 200);
-  const headers = scenarioHeaders(scenario);
-  const body = scenario.body == null ? '' : renderScenarioBody(String(scenario.body), mctx);
-  const captured = record(st, headers, body, {
-    responseHeaders: headers, responseBody: body,
-    outcome: 'mock', signature, ruleId: ruleId || null, scenarioId: scenario.id, eventLabel: scenario.name,
-  });
+  // These answer on the socket themselves, so the record only stores.
+  const answered = createAnsweredRecorder(record);
+  let captured;
+  if (behavior.stream) {
+    const sse = !/ndjson/i.test(type);
+    const text = await stream(behavior.stream, rc, status, { ...headers, 'Content-Type': sse ? 'text/event-stream; charset=utf-8' : type }, context, sse);
+    captured = answered(status, headers, text, { ...saved, responseBody: text });
+  } else if (behavior.fault) {
+    await misbehave(behavior.fault, rc, status, headers, body);
+    captured = answered(status, headers, body, { ...saved, note: `fault: ${behavior.fault}` });
+  } else captured = record(status, headers, body, saved);
   if (!captured) return;
-  // The response has been written and its valid call captured before event
-  // work begins. Scheduling only persists jobs and wakes the dispatcher; it
-  // never waits for an outbound connection on the mock request path.
+
+  // The answer is out. Scheduling only stores jobs and wakes the dispatcher.
   try {
-    const scenarioEvents = store.listScenarioEvents(scenario.id).filter((event) => event.enabled);
     const run = store.createEventRun({
-      endpointId: ep.id,
-      scenarioId: scenario.id,
-      requestId: captured.id,
-      source: 'ingest',
-      events: scenarioEvents,
+      endpointId: ep.id, scenarioId: scenario.id, requestId: captured.id, source: 'ingest', events: scenario.events.filter((event) => event.enabled),
       context: buildEventContext({
-        request: {
-          method: rc.method, path: rc.path, subpath: rc.subpath, headers: rc.headers,
-          query: rc.query, body: rc.rawBody, bodyJson: rc.bodyObj,
-        },
-        response: { status: st, headers, body },
+        params, state: context.state,
+        request: { method: rc.method, path: rc.path, subpath: rc.subpath, headers: rc.headers, query: rc.query, body: rc.rawBody, bodyJson: rc.bodyObj },
+        response: { status, headers, body },
       }),
     });
     if (run) {
@@ -106,10 +176,10 @@ export async function handleMock(ctx, ep, rc, respond) {
       if (ctx.dispatcher) ctx.dispatcher.wake();
     }
   } catch (error) {
-    // A queue persistence problem must not replace a response that was already
-    // delivered successfully. The error is intentionally not enriched with
-    // request data, which may contain credentials.
+    // Not enriched with request data, which may contain credentials.
     // eslint-disable-next-line no-console
     console.error('[sidedoor] event scheduling error:', error && error.message || error);
   }
 }
+
+const createAnsweredRecorder = (record) => (status, headers, body, extra) => record(status, headers, body, { ...extra, alreadySent: true });

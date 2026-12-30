@@ -2,6 +2,8 @@
 // (forward / drop / respond / transform / tag) or accept. Everything is stored.
 import { evaluateForwarding } from '../lib/match.js';
 import { hopCount } from '../lib/target.js';
+import { responseContext } from '../lib/mockPath.js';
+import { isJsonType, render } from '../lib/template.js';
 import { sendRequest } from '../lib/proxy.js';
 import { clampStatus } from './status.js';
 import { captureBase, createRecorder, eventLabelFor } from './capture.js';
@@ -30,7 +32,7 @@ export async function handleWebhook(ctx, ep, rc, respond) {
 
   if (action === 'drop') return void answer(200, json({ dropped: true }), { outcome: 'dropped' });
   if (action === 'respond') {
-    return void answer(clampStatus(rule.respondStatus, 200), rule.respondBody != null ? String(rule.respondBody) : '{}', { outcome: 'responded' });
+    return void answer(clampStatus(rule.respondStatus, 200), rule.respondBody != null ? render(String(rule.respondBody), responseContext(rc), { json: true }) : '{}', { outcome: 'responded' });
   }
   if (action === 'tag') return void answer(200, json({ received: true }), { note: `tag:${rule.value || rule.key || ''}` });
 
@@ -63,5 +65,25 @@ export async function handleWebhook(ctx, ep, rc, respond) {
     return;
   }
 
-  answer(200, json({ received: true }), {});
+  await customAnswer(ctx, ep, rc, record, common);
+}
+
+// What a webhook says when no rule applies: by default a plain confirmation.
+// Some providers first check that the address is yours.
+async function customAnswer(ctx, ep, rc, record, common) {
+  const settings = ep.answer || {};
+  const context = { ...responseContext(rc), state: {} };
+  const send = (status, headers, body, extra = {}) => record(status, headers, body, { ...common, responseBody: body, responseHeaders: headers, ...extra });
+  if (settings.handshake === 'meta' && rc.method === 'GET' && rc.query['hub.mode'] === 'subscribe') {
+    const right = !settings.verifyToken || rc.query['hub.verify_token'] === settings.verifyToken;
+    return void send(right ? 200 : 403, { 'Content-Type': 'text/plain' }, right ? String(rc.query['hub.challenge'] || '') : 'wrong verify token', { note: right ? 'handshake: meta' : 'handshake refused: wrong verify token' });
+  }
+  if (settings.handshake === 'slack' && rc.bodyObj && rc.bodyObj.type === 'url_verification') {
+    return void send(200, { 'Content-Type': 'text/plain' }, String(rc.bodyObj.challenge || ''), { note: 'handshake: slack' });
+  }
+  if (ctx.store.takeFailure(ep.id)) return void send(500, JSON_H, json({ error: 'simulated failure' }), { note: 'simulated failure' });
+  if (settings.delay) { if (!record.begin(common)) return; await new Promise((resolve) => { setTimeout(resolve, Math.min(settings.delay, 60_000)); }); }
+  const type = settings.contentType || 'application/json';
+  const headers = { 'Content-Type': type, ...settings.headers };
+  send(clampStatus(settings.status, 200), headers, settings.body == null ? json({ received: true }) : render(settings.body, context, { json: isJsonType(type) }));
 }

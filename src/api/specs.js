@@ -39,15 +39,24 @@ const forwardRule = obj({
 }, ['op', 'action']);
 const forwardOptions = obj({ path: bool(), query: bool(), timeoutMs: int(100, 120_000) });
 export const retentionSchema = obj({ maxAgeDays: int(0, 36_500), maxRequests: int(0, 10_000_000), maxMegabytes: int(0, 1_000_000) });
+const stateAction = obj({ op: oneOf(['set', 'add', 'delete']), key: str({ minLength: 1, maxLength: 100 }), value: anything() }, ['op', 'key']);
+// How a scenario acts beyond its fixed answer.
+const behaviorSchema = obj({
+  delayMax: int(0, MAX_DELAY_MS), times: int(1, 1000), weight: { type: 'number', minimum: 0, maximum: 1000 },
+  fault: nullable(oneOf(['close', 'reset', 'truncate', 'hang', 'slow', 'invalid-json'])), actions: list(stateAction, { maxItems: 50 }),
+  stream: nullable(list(obj({ delayMs: int(0, MAX_DELAY_MS), event: str(), id: str(), data: anything() }), { maxItems: 1000 })),
+});
+const selectionSchema = obj({ onEnd: oneOf(['repeat', 'stay', 'default']), key: str({ description: 'Keeps a separate position per value, for example params.id' }), random: bool() });
+const answerSchema = obj({ status: status(), headers: headerMap(), contentType: str(), body: text(), delay: int(0, MAX_DELAY_MS), handshake: nullable(oneOf(['meta', 'slack'])), verifyToken: str() });
 export const scenarioFields = {
   name: name(), status: status(), delay: int(0, MAX_DELAY_MS), headers: headerMap(), body: { anyOf: [text(), jsonObject(), { type: 'array' }], message: 'Must be text or JSON' },
-  contentType: str(), active: bool(),
+  contentType: str(), active: bool(), routeId: str(), behavior: nullable(behaviorSchema),
 };
-export const matchRuleFields = { when: oneOf(RULE_FIELDS), key: str(), op: oneOf(RULE_OPS), value: text({ maxLength: 10_000 }), then: str(), enabled: bool() };
+export const matchRuleFields = { when: oneOf(RULE_FIELDS), key: str(), op: oneOf(RULE_OPS), value: text({ maxLength: 10_000 }), then: str(), enabled: bool(), routeId: str(), conditions: nullable(obj({ match: oneOf(['all', 'any']), items: list(obj({ when: oneOf(RULE_FIELDS), key: str(), op: oneOf(RULE_OPS), value: text({ maxLength: 10_000 }) }, ['when', 'op']), { maxItems: 20 }) })) };
 
 const endpointCommon = {
   name: name(), slug: str(), method: oneOf(HTTP_METHODS), path: path(), pathMode: oneOf(['exact', 'prefix']),
-  allowedMethods: nullable(list(oneOf(HTTP_METHODS), { maxItems: 10 })), mode: oneOf(['single', 'sequence']),
+  allowedMethods: nullable(list(oneOf(HTTP_METHODS), { maxItems: 10 })), mode: oneOf(['single', 'sequence']), selection: selectionSchema, answer: nullable(answerSchema), failNext: int(0, 1000),
   projectId: nullable(str()), projectName: str({ maxLength: 120 }), protocol: oneOf(PROTOCOLS), realtime: jsonObject(), sdl: text({ maxLength: 500_000 }),
   forwardTarget: nullable(str({ maxLength: 8192 })), forwardOptions, retention: nullable(retentionSchema),
   hmac: hmacSchema, rate: rateSchema, rules: list(forwardRule, { maxItems: 100 }), ruleMatch: oneOf(['all', 'any']),
@@ -61,6 +70,8 @@ const createEndpoint = obj({
   scenarios: list(obj(scenarioFields, ['name']), { maxItems: 100 }),
 }, ['type', 'name']);
 const updateEndpoint = obj({ ...endpointCommon, auth: authSchema });
+
+export const routeFields = { name: str({ maxLength: 120 }), methods: list(oneOf(HTTP_METHODS), { maxItems: 8 }), path: path(), pathMode: oneOf(['exact', 'prefix']), mode: oneOf(['single', 'sequence']), selection: selectionSchema, enabled: bool() };
 
 const workspace = { name: name(), icon: str({ pattern: '^[a-zA-Z][a-zA-Z0-9-]{0,31}$', message: 'Unknown icon' }), color: str({ pattern: '^#[0-9a-fA-F]{6}$', message: 'Use a #rrggbb color' }) };
 // These bodies are checked in depth by their own normalizers (lib/eventConfig.js
@@ -133,6 +144,22 @@ export const ROUTES = {
   'PATCH /graphql-fixtures/:id': write('fixture', 'updated', 'Change a fixture', fixture, { owner: 'fixture' }),
   'DELETE /graphql-fixtures/:id': write('fixture', 'deleted', 'Delete a fixture', none, { owner: 'fixture' }),
   'POST /graphql-fixtures/:id/move': write('fixture', 'updated', 'Reorder a fixture', direction, { owner: 'fixture' }),
+
+  'POST /endpoints/:id/routes': write('route', 'created', 'Add a route to a mock server', obj({ ...routeFields, scenarios: list(obj(scenarioFields, ['name']), { maxItems: 100 }) }, ['methods', 'path']), { owner: 'endpoint' }),
+  'PATCH /routes/:id': write('route', 'updated', 'Change a route', obj(routeFields), { owner: 'route' }),
+  'DELETE /routes/:id': write('route', 'deleted', 'Delete a route with its scenarios', none, { owner: 'route' }),
+  'GET /endpoints/:id/state': read('Values a mock remembers', { owner: 'endpoint' }),
+  'PUT /endpoints/:id/state': write('state', 'updated', 'Replace the remembered values', obj({ values: jsonObject() }, ['values']), { owner: 'endpoint' }),
+  'POST /endpoints/:id/reset': write('state', 'updated', 'Forget values, positions in sequences and, if asked, history', obj({ history: bool() }), { owner: 'endpoint' }),
+  'POST /import/preview': { summary: 'Read an OpenAPI, Postman, HAR or curl document without creating anything', body: obj({ text: text({ maxLength: 20_000_000 }), name: name() }, ['text']) },
+  'POST /import': write('endpoint', 'created', 'Create a mock server from a document', obj({ text: text({ maxLength: 20_000_000 }), name: name(), slug: str(), workspaceId: str(), projectName: str({ maxLength: 120 }), routes: list(str(), { maxItems: 500, description: 'Only these, written as "GET /path"' }) }, ['text'])),
+  'GET /config': read('Endpoints of a workspace as a configuration file'),
+  'POST /config/diff': { summary: 'What applying a configuration file would change', body: obj({ text: text({ maxLength: 20_000_000 }), workspaceId: str(), prune: bool(), variables: headerMap() }, ['text']) },
+  'POST /config/apply': write('workspace', 'updated', 'Apply a configuration file', obj({ text: text({ maxLength: 20_000_000 }), workspaceId: str(), prune: bool(), variables: headerMap() }, ['text'])),
+  'GET /events/catalog': read('Sample events by provider'),
+  'POST /events/send': write('event', 'created', 'Send a provider event to an endpoint or address', obj({
+    provider: str(), type: str(), endpointId: str(), target: str({ maxLength: 8192 }), body: text(), headers: headerMap(), query: jsonObject(), secret: secret(), sign: bool(), method: oneOf(HTTP_METHODS), path: str({ maxLength: 2000 }), authenticate: bool(),
+  })),
 
   'POST /endpoints/:id/scenarios': write('scenario', 'created', 'Add a response scenario', obj(scenarioFields, ['name']), { owner: 'endpoint' }),
   'PATCH /scenarios/:id': write('scenario', 'updated', 'Change a scenario', obj(scenarioFields), { owner: 'scenario' }),

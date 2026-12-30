@@ -2,12 +2,10 @@
 // it uses (checked by test/mcp.test.js) and, when a person may have to confirm
 // it, what exactly would happen.
 import { bool, int, list, nullable, obj, oneOf, str, text, toJsonSchema } from '../lib/schema.js';
-import { HTTP_METHODS, authSchema, hmacSchema, rateSchema, matchRuleFields, scenarioFields } from '../api/specs.js';
+import { HTTP_METHODS, authSchema, hmacSchema, rateSchema, matchRuleFields, routeFields, scenarioFields } from '../api/specs.js';
 import { ApiError } from '../api/router.js';
 import { RULE_FIELDS, RULE_OPS } from '../lib/match.js';
-import { HMAC_PRESETS, buildOutboundHmacHeaders } from '../lib/hmac.js';
 import { isLoopbackHost } from '../lib/target.js';
-import { sendRequest } from '../lib/proxy.js';
 import { waitForRequest } from '../lib/verify.js';
 import { maskNamed } from './redact.js';
 
@@ -51,11 +49,13 @@ const requestView = (r, offset = 0) => ({
 const originOf = (url) => { try { return new URL(url).origin; } catch { return null; } };
 const isLocal = (url) => { try { return isLoopbackHost(new URL(url).hostname); } catch { return false; } };
 
+const scenariosOf = (ep) => [ep, ...(ep.routes || [])].flatMap((route) => route.scenarios || []);
+
 // Where a request to this endpoint may end up besides Sidedoor itself.
 function destinationsOf(ep) {
   const out = [];
   if (ep.forwardTarget) out.push(ep.forwardTarget);
-  for (const scenario of ep.scenarios || []) for (const event of scenario.events || []) if (event.enabled) out.push(event.request.url);
+  for (const scenario of scenariosOf(ep)) for (const event of scenario.events || []) if (event.enabled) out.push(event.request.url);
   return out.filter((url) => !isLocal(url)).map((url) => originOf(url) || url.slice(0, 200));
 }
 const exposed = async (api) => !!(await api.call('GET', '/funnel')).state.active;
@@ -101,12 +101,12 @@ export const TOOLS = [
   },
   {
     name: 'get_endpoint', scopes: ['read'], annotations: READ, title: 'Endpoint details',
-    description: 'Everything configured on one endpoint: scenarios, rules, callbacks, scripts, or GraphQL schema and fixtures. Credentials are never shown.',
+    description: 'Everything configured on one endpoint: routes, scenarios, rules, callbacks, scripts, or GraphQL schema and fixtures. Credentials are never shown.',
     routes: ['GET /endpoints/:id', 'GET /scenarios/:id/events', 'GET /endpoints/:id/realtime-scripts', 'GET /endpoints/:id/graphql/schema', 'GET /endpoints/:id/graphql/fixtures'],
     input: obj({ endpointId }, ['endpointId']),
     async run({ endpointId: ep }, api) {
       const full = await api.call('GET', `/endpoints/${ep}`);
-      const out = { ...endpointView(full), forwardOptions: full.forwardOptions, forwardingRules: full.config.rules, ruleMatch: full.config.ruleMatch, scenarios: full.scenarios, matchRules: full.matchRules };
+      const out = { ...endpointView(full), forwardOptions: full.forwardOptions, forwardingRules: full.config.rules, ruleMatch: full.config.ruleMatch, scenarios: full.scenarios, matchRules: full.matchRules, selection: full.selection, routes: full.routes, answer: full.answer && { ...full.answer, verifyToken: undefined } };
       if (full.protocol === 'graphql') {
         out.sdl = (await api.call('GET', `/endpoints/${ep}/graphql/schema`)).sdl;
         out.fixtures = await api.call('GET', `/endpoints/${ep}/graphql/fixtures`);
@@ -333,22 +333,26 @@ export const TOOLS = [
     },
   },
   {
-    name: 'configure_mock', scopes: ['build'], annotations: WRITE, title: 'Scenarios and rules of a mock',
-    description: 'Add or change response scenarios and the rules that choose between them. Give an id to change an existing item. Rules are tried in order; the first match wins.',
-    routes: ['POST /endpoints/:id/scenarios', 'PATCH /scenarios/:id', 'POST /scenarios/:id/activate', 'POST /endpoints/:id/match-rules', 'PATCH /match-rules/:id', 'POST /match-rules/:id/move'],
+    name: 'configure_mock', scopes: ['build'], annotations: WRITE, title: 'Routes, scenarios and rules of a mock',
+    description: 'One mock can answer on many routes: add them with addRoutes (methods, path such as /orders/{id}, scenarios). Also adds or changes response scenarios and the rules that choose between them; give routeId when the item belongs to a route other than the first, and an id to change an existing item. Rules are tried in order; the first match wins. A scenario may have behavior: fault (close, reset, truncate, hang, slow, invalid-json), stream (server-sent events), actions that remember values as {{state.name}}, times and weight.',
+    routes: ['POST /endpoints/:id/routes', 'PATCH /routes/:id', 'POST /endpoints/:id/scenarios', 'PATCH /scenarios/:id', 'POST /scenarios/:id/activate', 'POST /endpoints/:id/match-rules', 'PATCH /match-rules/:id', 'POST /match-rules/:id/move'],
     input: obj({
       endpointId, scenarios: list(obj({ id: str(), ...scenarioFields }), { maxItems: 50 }), rules: list(obj({ id: str(), ...matchRuleFields, thenScenarioName: str({ description: 'Instead of then: the name of a scenario' }), move: oneOf(['up', 'down']) }), { maxItems: 50 }), activateScenarioId: str(),
+      addRoutes: list(obj({ ...routeFields, scenarios: list(obj(scenarioFields, ['name']), { maxItems: 100 }) }, ['methods', 'path']), { maxItems: 100 }), changeRoutes: list(obj({ id: str(), ...routeFields }, ['id']), { maxItems: 100 }),
     }, ['endpointId']),
-    guard: (args, api) => whilePublic(api, 'Change what a public mock answers', `Change ${count((args.scenarios || []).length, 'scenario')} and ${count((args.rules || []).length, 'rule')}`),
-    async run({ endpointId: ep, scenarios = [], rules = [], activateScenarioId }, api) {
+    guard: (args, api) => whilePublic(api, 'Change what a public mock answers', `Change ${count((args.addRoutes || []).length + (args.changeRoutes || []).length, 'route')}, ${count((args.scenarios || []).length, 'scenario')} and ${count((args.rules || []).length, 'rule')}`),
+    async run({ endpointId: ep, scenarios = [], rules = [], addRoutes = [], changeRoutes = [], activateScenarioId }, api) {
+      for (const { id: route } of changeRoutes) api.assertChild('route', route, ep);
+      for (const route of addRoutes) await api.call('POST', `/endpoints/${ep}/routes`, { body: route });
+      for (const { id: route, ...fields } of changeRoutes) await api.call('PATCH', `/routes/${route}`, { body: fields });
       for (const { id: scenario, ...fields } of scenarios) {
         if (scenario) { api.assertChild('scenario', scenario, ep); await api.call('PATCH', `/scenarios/${scenario}`, { body: fields }); }
         else await api.call('POST', `/endpoints/${ep}/scenarios`, { body: fields });
       }
-      const known = (await api.call('GET', `/endpoints/${ep}`)).scenarios || [];
+      const known = scenariosOf(await api.call('GET', `/endpoints/${ep}`));
       for (const { id: rule, thenScenarioName, move, ...fields } of rules) {
         if (thenScenarioName) {
-          const found = known.find((s) => s.name === thenScenarioName);
+          const found = known.find((s) => s.name === thenScenarioName && (s.routeId || null) === (fields.routeId || null));
           if (!found) throw new ApiError(400, `No scenario is named ${thenScenarioName}`, { thenScenarioName: 'Unknown scenario' });
           fields.then = found.id;
         }
@@ -360,8 +364,41 @@ export const TOOLS = [
       }
       if (activateScenarioId) { api.assertChild('scenario', activateScenarioId, ep); await api.call('POST', `/scenarios/${activateScenarioId}/activate`); }
       const now = await api.call('GET', `/endpoints/${ep}`);
-      return { ...endpointView(now), scenarios: now.scenarios, matchRules: now.matchRules };
+      return { ...endpointView(now), scenarios: now.scenarios, matchRules: now.matchRules, routes: now.routes };
     },
+  },
+  {
+    name: 'create_mock_from_spec', scopes: ['build'], annotations: WRITE, title: 'Create a mock from a description',
+    description: 'Reads an OpenAPI or Swagger document (JSON or YAML), a Postman collection, a HAR file or a curl command and creates one mock with every route and example answer under one base URL. Use preview first for large documents. Pass the document itself, not a link.',
+    routes: ['POST /import/preview', 'POST /import'],
+    input: obj({ document: text({ maxLength: 5_000_000 }), name: str({ maxLength: 120 }), slug: str(), workspaceId: str(), projectName: str({ maxLength: 120 }), preview: bool(), routes: list(str(), { maxItems: 500, description: 'Only these, written as "GET /path"' }) }, ['document']),
+    guard: ({ preview, name }, api) => (preview ? null : whilePublic(api, 'Create a mock from a document', `Create ${name || 'a mock'} with every route of the document`)),
+    async run({ document, preview, workspaceId, name, ...rest }, api) {
+      const plan = await api.call('POST', '/import/preview', { body: { text: document, ...(name ? { name } : {}) } });
+      if (preview) return { kind: plan.kind, name: plan.name, warnings: plan.warnings, routes: plan.routes.map((r) => ({ route: `${r.methods.join('|')} ${r.path}`, name: r.name, answers: r.scenarios.map((s) => s.status) })) };
+      const made = await api.call('POST', '/import', { body: { text: document, ...(name ? { name } : {}), ...rest, workspaceId: api.workspace(workspaceId) } });
+      return { ...endpointView(made), imported: made.imported, skipped: made.skipped, warnings: made.warnings };
+    },
+  },
+  {
+    name: 'manage_mock_state', scopes: ['run'], annotations: WRITE, title: 'Memory of a mock',
+    description: 'Reads, replaces or resets what a mock remembers between calls ({{state.name}} and the position in sequences). failNext makes the next calls answer 500. Reset before a test to start from a known point.',
+    routes: ['GET /endpoints/:id/state', 'PUT /endpoints/:id/state', 'POST /endpoints/:id/reset', 'PATCH /endpoints/:id'],
+    input: obj({ endpointId, action: oneOf(['read', 'set', 'reset', 'fail_next']), values: { type: 'object' }, failNext: int(0, 1000) }, ['endpointId', 'action']),
+    needs: ({ action }) => (action === 'read' ? ['read:payload'] : []),
+    async run({ endpointId: ep, action, values = {}, failNext = 1 }, api) {
+      if (action === 'reset') return api.call('POST', `/endpoints/${ep}/reset`, { body: {} });
+      if (action === 'fail_next') { await api.call('PATCH', `/endpoints/${ep}`, { body: { failNext } }); return { failNext }; }
+      if (action === 'set') { await api.call('PUT', `/endpoints/${ep}/state`, { body: { values } }); return { ok: true }; }
+      api.taint();
+      return { untrusted: await api.call('GET', `/endpoints/${ep}/state`) };
+    },
+  },
+  {
+    name: 'export_config', scopes: ['read'], annotations: READ, title: 'Configuration as a file',
+    description: 'All webhooks and mocks of a workspace as a document to keep in Git. Credentials appear as ${VARIABLES}. Applying a file is done by a person: sidedoor apply sidedoor.yaml.',
+    routes: ['GET /config'], input: obj({ workspaceId: str() }),
+    run: ({ workspaceId }, api) => api.call('GET', '/config', { query: { workspace: api.workspace(workspaceId), format: 'json' } }),
   },
   {
     name: 'configure_async_events', scopes: ['build'], annotations: OUTSIDE, title: 'Callbacks of a mock',
@@ -425,11 +462,12 @@ export const TOOLS = [
   // ---- run ----
   {
     name: 'send_test_event', scopes: ['run'], annotations: WRITE, title: 'Send a test request',
-    description: 'Sends a request to one of your endpoints as a provider would, adding its authentication and a valid signature unless told not to. Returns the answer and the id of the captured request.',
-    routes: [],
-    input: obj({ endpointId, method: oneOf(HTTP_METHODS), path: str({ description: 'Added after the slug, for example /v1/charges', maxLength: 2000 }), query: { type: 'object' }, headers: scenarioFields.headers, body: scenarioFields.body, sign: bool(), authenticate: bool() }, ['endpointId']),
-    async needsFor({ endpointId: ep }, api) { return destinationsOf(await api.call('GET', `/endpoints/${ep}`)).length ? ['external'] : []; },
-    async guard({ endpointId: ep }, api) {
+    description: 'Sends a request to one of your endpoints as a provider would, adding its authentication and a valid signature unless told not to. Give provider and type for a realistic event (list them with listEvents), or your own body. Returns the answer and the id of the captured request.',
+    routes: ['GET /events/catalog', 'POST /events/send'],
+    input: obj({ endpointId, listEvents: bool(), provider: str(), type: str(), method: oneOf(HTTP_METHODS), path: str({ description: 'Added after the slug, for example /v1/charges', maxLength: 2000 }), query: { type: 'object' }, headers: scenarioFields.headers, body: scenarioFields.body, sign: bool(), authenticate: bool() }, ['endpointId']),
+    async needsFor({ endpointId: ep, listEvents }, api) { return !listEvents && destinationsOf(await api.call('GET', `/endpoints/${ep}`)).length ? ['external'] : []; },
+    async guard({ endpointId: ep, listEvents }, api) {
+      if (listEvents) return null;
       const target = await api.call('GET', `/endpoints/${ep}`);
       const out = destinationsOf(target);
       return out.length ? { title: `Send a test through ${target.name}`, summary: `The test request is passed on to ${out.join(', ')}`, effects: ['Leaves this machine'], destination: out.join(', ') } : null;
@@ -454,7 +492,7 @@ export const TOOLS = [
     async needsFor({ endpointId: ep }, api) { return destinationsOf(await api.call('GET', `/endpoints/${ep}`)).length ? ['external'] : []; },
     async guard({ endpointId: ep, scenarioId }, api) {
       const target = await api.call('GET', `/endpoints/${ep}`);
-      const urls = ((target.scenarios || []).find((s) => s.id === scenarioId) || { events: [] }).events.filter((e) => e.enabled).map((e) => e.request.url);
+      const urls = (scenariosOf(target).find((s) => s.id === scenarioId) || { events: [] }).events.filter((e) => e.enabled).map((e) => e.request.url);
       const out = urls.filter((u) => !isLocal(u));
       return out.length ? { title: `Send ${count(urls.length, 'callback')} of ${target.name}`, summary: `Sends to ${out.join(', ')}`, effects: ['Leaves this machine'], destination: out.map(originOf).join(', '), state: urls } : null;
     },
@@ -490,13 +528,13 @@ export const TOOLS = [
 
   // ---- remove ----
   {
-    name: 'remove_config_items', scopes: ['delete'], annotations: DESTROY, title: 'Remove scenarios, rules or scripts',
+    name: 'remove_config_items', scopes: ['delete'], annotations: DESTROY, title: 'Remove routes, scenarios, rules or scripts',
     description: 'Removes parts of an endpoint. Every id must belong to it.',
-    routes: ['DELETE /scenarios/:id', 'DELETE /scenario-events/:id', 'DELETE /match-rules/:id', 'DELETE /realtime-scripts/:id', 'DELETE /realtime-steps/:id', 'DELETE /graphql-fixtures/:id'],
-    input: obj({ endpointId, items: list(obj({ kind: oneOf(['scenario', 'scenario-event', 'match-rule', 'script', 'step', 'fixture']), id: str() }, ['kind', 'id']), { maxItems: 100 }) }, ['endpointId', 'items']),
+    routes: ['DELETE /routes/:id', 'DELETE /scenarios/:id', 'DELETE /scenario-events/:id', 'DELETE /match-rules/:id', 'DELETE /realtime-scripts/:id', 'DELETE /realtime-steps/:id', 'DELETE /graphql-fixtures/:id'],
+    input: obj({ endpointId, items: list(obj({ kind: oneOf(['route', 'scenario', 'scenario-event', 'match-rule', 'script', 'step', 'fixture']), id: str() }, ['kind', 'id']), { maxItems: 100 }) }, ['endpointId', 'items']),
     guard: ({ items }) => ({ title: `Remove ${count(items.length, 'item')}`, summary: items.map((i) => i.kind).join(', '), effects: ['Cannot be undone'], always: items.length > 20 }),
     async run({ endpointId: ep, items }, api) {
-      const path = { scenario: 'scenarios', 'scenario-event': 'scenario-events', 'match-rule': 'match-rules', script: 'realtime-scripts', step: 'realtime-steps', fixture: 'graphql-fixtures' };
+      const path = { route: 'routes', scenario: 'scenarios', 'scenario-event': 'scenario-events', 'match-rule': 'match-rules', script: 'realtime-scripts', step: 'realtime-steps', fixture: 'graphql-fixtures' };
       for (const item of items) api.assertChild(item.kind, item.id, ep);
       for (const item of items) await api.call('DELETE', `/${path[item.kind]}/${item.id}`);
       return { removed: items.length };
@@ -568,27 +606,16 @@ async function replayDestination({ requestId, target }, api) {
   return { request, target: to, outside, unknown };
 }
 
-async function sendTest({ endpointId, method, path = '', query, headers = {}, body, sign = true, authenticate = true }, api) {
-  const ep = api.ctx.store.getEndpoint(endpointId);
-  if (!ep) throw new ApiError(404, 'Endpoint not found');
+async function sendTest({ endpointId, listEvents, method, path, body, ...rest }, api) {
+  if (listEvents) return { providers: (await api.call('GET', '/events/catalog')).map((p) => ({ provider: p.id, name: p.name, types: p.events.map((e) => e.type) })) };
+  const ep = await api.call('GET', `/endpoints/${endpointId}`);
   if (!['http', 'graphql'].includes(ep.protocol)) throw new ApiError(400, 'Use run_realtime_test for this protocol');
-  const payload = body === undefined ? (ep.type === 'inspector' ? '{"type":"sidedoor.test"}' : '') : typeof body === 'string' ? body : JSON.stringify(body);
-  const verb = method || ep.method || 'POST';
-  const params = new URLSearchParams(Object.entries(query || {}).map(([k, v]) => [k, String(v)]));
-  const { auth, hmac } = ep.config;
-  const extra = { 'Content-Type': 'application/json', ...headers };
-  if (authenticate && auth.enabled) {
-    if (auth.method === 'bearer') extra[auth.header || 'Authorization'] = `Bearer ${auth.token}`;
-    if (auth.method === 'basic') extra.Authorization = `Basic ${Buffer.from(`${auth.user}:${auth.pass}`).toString('base64')}`;
-    if (auth.method === 'apikey') { if (auth.apiKeyLoc === 'query') params.set(auth.apiKeyName, auth.token); else extra[auth.apiKeyName] = auth.token; }
-  }
-  const base = `http://127.0.0.1:${api.ctx.ingestPort}/${ep.slug}${path || (ep.type === 'mock' && ep.protocol === 'http' ? ep.path || '' : '')}`;
-  const search = params.size ? `?${params}` : '';
-  if (sign && hmac.enabled && hmac.secret && HMAC_PRESETS[hmac.provider]) Object.assign(extra, buildOutboundHmacHeaders(hmac, { body: payload, url: base + search, query: Object.fromEntries(params) }));
-  const before = api.ctx.store.pageRequests({ endpointId, limit: 1 }).items[0];
-  const sent = await sendRequest({ target: base, method: verb, extraHeaders: extra, body: Buffer.from(payload), rawQuery: search, adminPort: api.ctx.adminPort, timeoutMs: 65_000 });
-  const captured = api.ctx.store.pageRequests({ endpointId, after: before ? before.seq : 0, limit: 1 }).items[0];
-  return { status: sent.ok ? sent.status : null, error: sent.error, durationMs: sent.durationMs, requestId: captured ? captured.id : null, outcome: captured && captured.outcome, signature: captured && captured.signature, untrusted: { headers: maskNamed(sent.headers), body: bodyPart(sent.text) } };
+  const mock = ep.type === 'mock' && ep.protocol === 'http';
+  const payload = body === undefined ? (rest.provider || !mock ? undefined : '') : typeof body === 'string' ? body : JSON.stringify(body);
+  const sent = await api.call('POST', '/events/send', { body: { ...rest, endpointId, method: method || (mock && !rest.provider ? ep.method : 'POST') || 'POST', path: path || (mock ? ep.path || '' : ''), ...(payload === undefined ? {} : { body: payload }) } });
+  api.taint();
+  const { headers, body: answer, target, sentBody, ...result } = sent;
+  return { ...result, untrusted: { headers: maskNamed(headers), body: bodyPart(answer) } };
 }
 
 export const inputSchemaOf = (tool) => toJsonSchema(tool.input);

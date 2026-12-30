@@ -4,6 +4,7 @@
 import { buildOutboundHmacHeaders } from './hmac.js';
 import { EventConfigError, isRetryableDelivery, redactEventUrl, redactHeaders, redactResponseBody, validateHeader, validateRenderedEventUrl } from './eventConfig.js';
 import { renderEventTemplate } from './eventTemplate.js';
+import { isJsonType } from './template.js';
 import { HOP_HEADER, hopCount, targetProblem } from './target.js';
 
 const RESPONSE_BODY_LIMIT = 40_000;
@@ -71,7 +72,7 @@ export function buildOutboundEventRequest(event, context, now = Date.now()) {
     const [safeName, safeValue] = validateHeader(name, renderEventTemplate(value, context));
     headers[safeName] = safeValue;
   }
-  const payload = renderEventTemplate(request.payload || '', context);
+  const payload = renderEventTemplate(request.payload || '', context, { json: isJsonType(headers[findHeader(headers, 'content-type')] || request.contentType) });
   if (request.contentType && !findHeader(headers, 'content-type')) headers['Content-Type'] = request.contentType;
   const method = String(request.method || 'POST').toUpperCase();
   const omitBody = method === 'GET' || method === 'HEAD';

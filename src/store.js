@@ -43,7 +43,7 @@ const SUMMARY_COLUMNS = `id, endpoint_id, seq, method, path, status, ip, size, r
   response_status, signature, outcome, note, duration_ms, replay_of, rule_id, forwarded_to, pinned, query_raw,
   substr(body, 1, 200) AS body_preview, body_raw IS NOT NULL AS has_raw`;
 function hydrateMatchRule(r) {
-  return { id: r.id, when: r.when_field, key: r.key, op: r.op, value: r.value, then: r.then_scenario_id, position: r.position, enabled: !!r.enabled };
+  return { id: r.id, when: r.when_field, key: r.key, op: r.op, value: r.value, then: r.then_scenario_id, position: r.position, enabled: !!r.enabled, routeId: r.route_id, conditions: r.conditions ? safeParse(r.conditions, null) : null };
 }
 function hydrateSummary(r) {
   return {
@@ -179,9 +179,11 @@ export class Store {
     const events = by('SELECT * FROM scenario_events ORDER BY position, rowid', 'scenario_id');
     const scenarios = by('SELECT * FROM scenarios ORDER BY position, rowid', 'endpoint_id');
     const rules = by('SELECT * FROM match_rules ORDER BY position, rowid', 'endpoint_id');
+    const routes = by('SELECT * FROM mock_routes ORDER BY position, rowid', 'endpoint_id');
     return rows.map((row) => this.hydrateEndpoint(row, {
       scenarios: (scenarios.get(row.id) || []).map((sc) => this.hydrateScenario(sc, (events.get(sc.id) || []).map((event) => this.hydrateScenarioEvent(event)))),
       matchRules: (rules.get(row.id) || []).map(hydrateMatchRule),
+      routes: (routes.get(row.id) || []).map((route) => this.hydrateRoute(route)),
     }));
   }
   getEndpoint(id) {
@@ -200,10 +202,20 @@ export class Store {
     ep.config = hydrateConfig(row);
     ep.forwardOptions = { ...defaultForwardOptions(), ...object(row.forward_options) };
     ep.retention = row.retention ? object(row.retention) : null;
+    ep.selection = object(row.selection);
+    ep.answer = row.answer ? object(row.answer) : null;
     ep.project = ep.project_id ? this.getProject(ep.project_id) : null;
     if (ep.type === 'mock') {
       ep.scenarios = loaded ? loaded.scenarios : this.listScenarios(ep.id);
       ep.matchRules = loaded ? loaded.matchRules : this.listMatchRules(ep.id);
+      ep.routes = loaded ? loaded.routes : this.listRoutes(ep.id);
+      // Items without a route belong to the first one.
+      for (const route of ep.routes) {
+        route.scenarios = ep.scenarios.filter((s) => s.routeId === route.id);
+        route.matchRules = ep.matchRules.filter((m) => m.routeId === route.id);
+      }
+      ep.scenarios = ep.scenarios.filter((s) => !s.routeId);
+      ep.matchRules = ep.matchRules.filter((m) => !m.routeId);
     }
     return ep;
   }
@@ -249,6 +261,9 @@ export class Store {
     if (patch.mode != null) set('mode', patch.mode);
     if ('forwardTarget' in patch) set('forward_target', patch.forwardTarget || null);
     if (patch.forwardOptions) set('forward_options', toColumn({ ...defaultForwardOptions(), ...object(ep.forward_options), ...patch.forwardOptions }));
+    if (patch.selection) set('selection', JSON.stringify({ ...object(ep.selection), ...patch.selection }));
+    if ('answer' in patch) set('answer', patch.answer == null ? null : JSON.stringify(patch.answer));
+    if (patch.failNext != null) set('fail_next', patch.failNext);
     if ('retention' in patch) set('retention', patch.retention == null ? null : toColumn(patch.retention));
     if (patch.auth) set('config_auth', toColumn({ ...cfg.auth, ...patch.auth }));
     if (patch.hmac) set('config_hmac', toColumn({ ...cfg.hmac, ...patch.hmac }));
@@ -273,19 +288,62 @@ export class Store {
   bumpActivity(id, ts) {
     this.db.prepare('UPDATE endpoints SET request_count=request_count+1, last_activity=? WHERE id=?').run(ts, id);
   }
-  advanceSeqCursor(id, len) {
-    const ep = this.getRawEndpoint(id);
-    if (!ep || !len) return 0;
-    const idx = ep.seq_cursor % len;
-    this.db.prepare('UPDATE endpoints SET seq_cursor=? WHERE id=?').run((ep.seq_cursor + 1) % len, id);
-    return idx;
+  setApplied(slug, value) { this.db.prepare('UPDATE endpoints SET applied=? WHERE slug=?').run(JSON.stringify(value), slug); }
+
+  // ---- mock routes ----
+  hydrateRoute(row) {
+    return { id: row.id, endpointId: row.endpoint_id, name: row.name || '', methods: safeParse(row.methods, []) || [], path: row.path, pathMode: row.path_mode, mode: row.mode, selection: object(row.selection), enabled: !!row.enabled, position: row.position };
   }
+  listRoutes(endpointId) { return this.db.prepare('SELECT * FROM mock_routes WHERE endpoint_id=? ORDER BY position, rowid').all(endpointId).map((row) => this.hydrateRoute(row)); }
+  getRoute(id) { const row = this.db.prepare('SELECT * FROM mock_routes WHERE id=?').get(id); return row ? this.hydrateRoute(row) : null; }
+  addRoute(endpointId, data) {
+    const id = newId('rt');
+    const position = this.db.prepare('SELECT COALESCE(MAX(position),-1)+1 AS p FROM mock_routes WHERE endpoint_id=?').get(endpointId).p;
+    this.db.prepare('INSERT INTO mock_routes(id,endpoint_id,name,methods,path,path_mode,mode,selection,enabled,position) VALUES(?,?,?,?,?,?,?,?,?,?)')
+      .run(id, endpointId, data.name || null, JSON.stringify(data.methods || ['GET']), data.path, data.pathMode || 'exact', data.mode || 'single', data.selection ? JSON.stringify(data.selection) : null, data.enabled === false ? 0 : 1, position);
+    return this.getRoute(id);
+  }
+  updateRoute(id, patch) {
+    const current = this.getRoute(id);
+    if (!current) return null;
+    const next = { ...current, ...patch };
+    this.db.prepare('UPDATE mock_routes SET name=?, methods=?, path=?, path_mode=?, mode=?, selection=?, enabled=? WHERE id=?')
+      .run(next.name || null, JSON.stringify(next.methods), next.path, next.pathMode, next.mode, JSON.stringify(next.selection || {}), next.enabled ? 1 : 0, id);
+    return this.getRoute(id);
+  }
+  deleteRoute(id) { return this.db.prepare('DELETE FROM mock_routes WHERE id=?').run(id).changes > 0; }
+
+  // ---- values a mock remembers between calls ----
+  getState(endpointId, scope = 'state') {
+    return Object.fromEntries(this.db.prepare('SELECT key, value FROM mock_state WHERE endpoint_id=? AND scope=?').all(endpointId, scope).map((row) => [row.key, safeParse(row.value, null)]));
+  }
+  setState(endpointId, key, value, scope = 'state') {
+    if (value === undefined) this.db.prepare('DELETE FROM mock_state WHERE endpoint_id=? AND scope=? AND key=?').run(endpointId, scope, key);
+    else this.db.prepare('INSERT INTO mock_state(endpoint_id,scope,key,value,updated_at) VALUES(?,?,?,?,?) ON CONFLICT(endpoint_id,scope,key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at').run(endpointId, scope, key, JSON.stringify(value), Date.now());
+  }
+  // Returns how often this position was reached before, and counts this time.
+  nextStep(endpointId, key) {
+    return this.tx(() => {
+      const row = this.db.prepare("SELECT value FROM mock_state WHERE endpoint_id=? AND scope='sequence' AND key=?").get(endpointId, key);
+      const step = row ? Number(row.value) : 0;
+      this.setState(endpointId, key, step + 1, 'sequence');
+      // One entry per caller key: keep the latest ones only.
+      this.db.prepare("DELETE FROM mock_state WHERE endpoint_id=? AND scope='sequence' AND key NOT IN (SELECT key FROM mock_state WHERE endpoint_id=? AND scope='sequence' ORDER BY updated_at DESC, rowid DESC LIMIT 5000)").run(endpointId, endpointId);
+      return step;
+    });
+  }
+  resetMock(endpointId) {
+    this.db.prepare('DELETE FROM mock_state WHERE endpoint_id=?').run(endpointId);
+    this.db.prepare('UPDATE endpoints SET seq_cursor=0, fail_next=0 WHERE id=?').run(endpointId);
+  }
+  takeFailure(endpointId) { return this.db.prepare('UPDATE endpoints SET fail_next=fail_next-1 WHERE id=? AND fail_next>0').run(endpointId).changes > 0; }
+
 
   // ---- scenarios ----
   hydrateScenario(r, events = this.listScenarioEvents(r.id)) {
     return {
       id: r.id, endpointId: r.endpoint_id, name: r.name, status: r.status, delay: r.delay_ms, active: !!r.is_active,
-      headers: object(r.headers), body: r.body, contentType: r.content_type, position: r.position, events,
+      headers: object(r.headers), body: r.body, contentType: r.content_type, position: r.position, routeId: r.route_id, behavior: object(r.behavior), events,
     };
   }
   listScenarios(endpointId) {
@@ -300,10 +358,10 @@ export class Store {
     const pos = this.db.prepare('SELECT COALESCE(MAX(position),-1)+1 AS p FROM scenarios WHERE endpoint_id=?').get(endpointId).p;
     const headers = data.headers || { 'Content-Type': data.contentType || 'application/json' };
     this.db.prepare(
-      'INSERT INTO scenarios(id,endpoint_id,name,status,delay_ms,is_active,headers,body,content_type,position) VALUES(?,?,?,?,?,?,?,?,?,?)'
+      'INSERT INTO scenarios(id,endpoint_id,name,status,delay_ms,is_active,headers,body,content_type,position,route_id,behavior) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)'
     ).run(id, endpointId, data.name || 'Scenario', Number(data.status) || 200, Number(data.delay) || 0,
       data.active ? 1 : 0, toColumn(headers), data.body == null ? '' : String(data.body),
-      data.contentType || 'application/json', pos);
+      data.contentType || 'application/json', pos, data.routeId || null, data.behavior ? JSON.stringify(data.behavior) : null);
     if (data.active) this.activateScenario(endpointId, id);
     return this.getScenario(id);
   }
@@ -318,6 +376,7 @@ export class Store {
     if (patch.headers != null) set('headers', toColumn(patch.headers));
     if (patch.body != null) set('body', String(patch.body));
     if (patch.contentType != null) set('content_type', patch.contentType);
+    if (patch.behavior !== undefined) set('behavior', patch.behavior ? JSON.stringify(patch.behavior) : null);
     if (fields.length) this.db.prepare(`UPDATE scenarios SET ${fields.join(', ')} WHERE id=?`).run(...args, id);
     if (patch.active === true) this.activateScenario(sc.endpointId, id);
     return this.getScenario(id);
@@ -330,7 +389,7 @@ export class Store {
   }
   activateScenario(endpointId, scId) {
     this.tx(() => {
-      this.db.prepare('UPDATE scenarios SET is_active=0 WHERE endpoint_id=?').run(endpointId);
+      this.db.prepare('UPDATE scenarios SET is_active=0 WHERE endpoint_id=? AND route_id IS (SELECT route_id FROM scenarios WHERE id=?)').run(endpointId, scId);
       this.db.prepare('UPDATE scenarios SET is_active=1 WHERE id=? AND endpoint_id=?').run(scId, endpointId);
     });
   }
@@ -711,8 +770,8 @@ export class Store {
     const id = data.id || newId('mr');
     const pos = this.db.prepare('SELECT COALESCE(MAX(position),-1)+1 AS p FROM match_rules WHERE endpoint_id=?').get(endpointId).p;
     const enabled = data.enabled === false ? 0 : 1;
-    this.db.prepare('INSERT INTO match_rules(id,endpoint_id,when_field,key,value,op,then_scenario_id,position,enabled) VALUES(?,?,?,?,?,?,?,?,?)')
-      .run(id, endpointId, data.when || 'header', data.key || '', data.value || '', data.op || 'equals', data.then || null, pos, enabled);
+    this.db.prepare('INSERT INTO match_rules(id,endpoint_id,when_field,key,value,op,then_scenario_id,position,enabled,route_id,conditions) VALUES(?,?,?,?,?,?,?,?,?,?,?)')
+      .run(id, endpointId, data.when || 'header', data.key || '', data.value || '', data.op || 'equals', data.then || null, pos, enabled, data.routeId || null, data.conditions ? JSON.stringify(data.conditions) : null);
     return this.listMatchRules(endpointId).find((r) => r.id === id);
   }
   updateMatchRule(id, patch) {
@@ -724,6 +783,7 @@ export class Store {
       if (patch[k] != null) { fields.push(`${col}=?`); args.push(patch[k]); }
     }
     if (patch.enabled != null) { fields.push('enabled=?'); args.push(patch.enabled ? 1 : 0); }
+    if (patch.conditions !== undefined) { fields.push('conditions=?'); args.push(patch.conditions ? JSON.stringify(patch.conditions) : null); }
     if (fields.length) this.db.prepare(`UPDATE match_rules SET ${fields.join(', ')} WHERE id=?`).run(...args, id);
     return this.listMatchRules(cur.endpoint_id).find((r) => r.id === id);
   }
@@ -996,8 +1056,8 @@ export class Store {
       `INSERT INTO requests
         (id,endpoint_id,seq,method,path,status,ip,size,received_at,event_label,scenario_id,content_type,
          headers,query,body,response_status,response_headers,response_body,signature,outcome,note,
-         body_raw,headers_raw,query_raw,response_raw,duration_ms,replay_of,rule_id,forwarded_to)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
+         body_raw,headers_raw,query_raw,response_raw,duration_ms,replay_of,rule_id,forwarded_to,route_id)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
     ).run(
       id, data.endpointId, seq, data.method, data.path, data.status, data.ip || null, data.size || 0, ts,
       data.eventLabel || null, data.scenarioId || null, data.contentType || null,
@@ -1006,7 +1066,7 @@ export class Store {
       data.responseBody == null ? null : String(data.responseBody),
       data.signature || null, data.outcome || 'captured', data.note || null,
       data.bodyRaw || null, data.rawHeaders ? JSON.stringify(data.rawHeaders) : null, data.rawQuery || null, data.responseRaw || null,
-      data.durationMs == null ? null : data.durationMs, data.replayOf || null, data.ruleId || null, data.forwardedTo || null,
+      data.durationMs == null ? null : data.durationMs, data.replayOf || null, data.ruleId || null, data.forwardedTo || null, data.routeId || null,
     );
     return this.getRequest(id);
   }
@@ -1016,7 +1076,7 @@ export class Store {
       status: data.status, response_status: data.responseStatus, response_headers: toColumn(data.responseHeaders || {}),
       response_body: data.responseBody == null ? null : String(data.responseBody), response_raw: data.responseRaw || null,
       outcome: data.outcome || 'captured', note: data.note || null, duration_ms: data.durationMs == null ? null : data.durationMs,
-      signature: data.signature || null, scenario_id: data.scenarioId || null, rule_id: data.ruleId || null, forwarded_to: data.forwardedTo || null,
+      signature: data.signature || null, scenario_id: data.scenarioId || null, rule_id: data.ruleId || null, forwarded_to: data.forwardedTo || null, route_id: data.routeId || null,
     };
     this.db.prepare(`UPDATE requests SET ${Object.keys(columns).map((c) => `${c}=?`).join(', ')} WHERE id=?`).run(...Object.values(columns), id);
     return this.getRequest(id);
@@ -1042,7 +1102,7 @@ export class Store {
       rawHeaders: safeParse(r.headers_raw, null), rawQuery: r.query_raw || '',
       // Present when the readable body is not what was sent (binary or compressed).
       bodyBase64: r.body_raw ? Buffer.from(r.body_raw).toString('base64') : null,
-      durationMs: r.duration_ms, replayOf: r.replay_of, ruleId: r.rule_id, forwardedTo: r.forwarded_to, pinned: !!r.pinned,
+      durationMs: r.duration_ms, replayOf: r.replay_of, ruleId: r.rule_id, routeId: r.route_id, forwardedTo: r.forwarded_to, pinned: !!r.pinned,
     };
   }
   getRequest(id) { return this.hydrateRequest(this.db.prepare('SELECT * FROM requests WHERE id=?').get(id)); }
@@ -1108,7 +1168,7 @@ export class Store {
   }
   clearRequests(endpointId) {
     this.db.prepare('DELETE FROM requests WHERE endpoint_id=?').run(endpointId);
-    this.db.prepare('UPDATE endpoints SET request_count=0, last_activity=NULL WHERE id=?').run(endpointId);
+    this.db.prepare('UPDATE endpoints SET request_count=0, last_activity=NULL, seq_cursor=0 WHERE id=?').run(endpointId);
   }
 
   // ---- activity / counts ----
