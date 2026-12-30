@@ -291,6 +291,11 @@ saves, such as the token of a sign-in, begins with that other test.
 An [AI agent](agents.md) can write, run and correct tests. A run that leaves your computer
 or uses a secret waits for you.
 
+What an agent saved keeps to what you agreed to then, also when you or the clock run it
+later. The test says so at the top, with **Allow everything** to lift that; saving a change
+of your own does the same. Addresses of an environment that you choose for a run are fine
+either way.
+
 From a JavaScript test, [the library](testing.md) runs the same steps:
 
 ```js

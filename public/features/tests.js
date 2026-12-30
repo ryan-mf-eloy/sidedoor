@@ -50,7 +50,7 @@ function testRow(test) {
   return h('li', { key: test.id, class: `list-row test-row ${test.enabled ? '' : 'off'}` },
     statusSign(last ? last.status : 'not_run'),
     h('div', { class: 'grow' }, h('a', { class: 'title break', href: href('test', { test: test.id, part: '' }) }, test.name),
-      h('div', { class: 'row wrap small muted', style: 'gap:2px 8px' }, plural(test.steps, '{n} step', '{n} steps'), test.rows > 0 && h('span', {}, plural(test.rows, '{n} row of data', '{n} rows of data')), test.tags.map((tag) => h('span', { key: tag }, `#${tag}`)), last && last.status === 'failed' && last.message && h('span', { class: 't-danger ellipsis', style: 'max-width:60ch' }, last.message))),
+      h('div', { class: 'row wrap small muted', style: 'gap:2px 8px' }, plural(test.steps, '{n} step', '{n} steps'), test.rows > 0 && h('span', {}, plural(test.rows, '{n} row of data', '{n} rows of data')), test.tags.map((tag) => h('span', { key: tag }, `#${tag}`)), test.limits && h('span', {}, t('by an agent')), last && last.status === 'failed' && last.message && h('span', { class: 't-danger ellipsis', style: 'max-width:60ch' }, last.message))),
     !test.enabled && badge(t('Off')), test.everyMinutes && badge(every(test.everyMinutes), 'info'),
     h('span', { class: 'wide-only' }, history(test.recent)),
     last && last.startedAt && h('a', { class: 'small muted nowrap wide-only when', href: href('test-run', { run: last.runId }, { result: last.id }) }, relative(last.startedAt)),
@@ -139,13 +139,29 @@ export function testRunScreen() {
 }
 const history_ = (result) => window.history.replaceState(null, '', href('test-run', state.route.params, { result }));
 
+// What an agent wrote does only what was agreed to, until a person says otherwise.
+export function agentNote(limits, isTest, path) {
+  if (!limits) return null;
+  const { places, secrets } = limits;
+  const allow = () => mutate(async () => {
+    const changed = await api.post(`${path}/allow`, {});
+    if (isTest && state.test && state.test.id === changed.id) state.test = changed;
+    await loadTests();
+    toast(t('Allowed'), { kind: 'success' });
+  });
+  const where = places.includes('*') ? null : places.length ? t('It may only send to this computer and to {places}', { places: places.join(', ') }) : t('It may only send to this computer');
+  const uses = !isTest ? null : secrets.length ? t('of your secrets it may only use {names}', { names: secrets.join(', ') }) : t('it may use none of your secrets');
+  const says = [where, uses].filter(Boolean).join(where && uses ? t(', and ') : '');
+  return h('div', { class: 'row wrap agent-note' }, h('div', { class: 'grow', style: 'flex-basis:280px' }, note('', h('strong', {}, isTest ? t('An agent wrote this test.') : t('An agent wrote this environment.')), says && ` ${says[0].toUpperCase()}${says.slice(1)}.`, ` ${t('Saving a change of yours allows everything.')}`)), button(t('Allow everything'), allow, { small: true }));
+}
+
 // ---------------- environments ----------------
 const environmentDraft = (env) => ({ name: env.name, variables: env.variables.map((item) => ({ key: newId(), name: item.name, value: typeof item.value === 'object' ? JSON.stringify(item.value) : String(item.value ?? ''), secret: !!item.secret })) });
 function environmentCard(env) {
   const key = `environment-${env.id}`;
   // Rows keep an identity of their own, so that the form is not taken for changed.
   const stored = state.busy[`${key}-source`];
-  const plain = JSON.stringify(env);
+  const plain = JSON.stringify({ ...env, limits: null });
   const source = stored && stored.plain === plain ? stored.draft : (state.busy[`${key}-source`] = { plain, draft: environmentDraft(env) }).draft;
   const entry = form(key, source);
   const { value, errors } = entry;
@@ -156,6 +172,7 @@ function environmentCard(env) {
     h('div', { class: 'row wrap', style: 'align-items:flex-end' }, h('div', { class: 'grow' }, field(t('Name'), input(value.name, (v) => edit(entry, (f) => { f.name = v; })), { id: `env-${env.id}`, error: errors.name })),
       active ? h('span', { style: 'padding-bottom:7px' }, badge(t('In use'), 'success')) : button(t('Use this one'), () => chooseEnvironment(env.id), { small: true }),
       button('', () => confirm({ title: t('Delete {name}?', { name: env.name }), text: t('Its variables and secrets are deleted. Tests that need them will fail.'), action: t('Delete environment'), danger: true, run: async () => { if (await mutate(() => api.del(`/test-environments/${env.id}`))) { delete state.forms[key]; await loadTests(); } } }), { small: true, kind: 'ghost', icon: 'trash', label: t('Delete {name}', { name: env.name }) })),
+    agentNote(env.limits, false, `/test-environments/${env.id}`),
     value.variables.length > 0 && h('div', { class: 'pairs' }, value.variables.map((item, i) => {
       const change = (name) => (v) => edit(entry, (f) => { f.variables[i][name] = v; });
       const shown = item.secret && !state.busy[`show-${item.key}`];

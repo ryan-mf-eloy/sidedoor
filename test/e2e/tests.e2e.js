@@ -306,6 +306,28 @@ test('data is edited as a table, and the environment has the last word', options
   assert.equal(await page.evaluate(() => document.activeElement.textContent), 'Run');
 });
 
+test('what an agent wrote says what it may do, and one click allows the rest', options, async (t) => {
+  const ws = await place('Agents');
+  const made = await ok('POST', '/tests', { workspaceId: ws, name: 'By an agent', steps: [{ request: `GET ${base}/health` }] });
+  const env = await ok('POST', '/test-environments', { workspaceId: ws, name: 'Theirs', variables: [{ name: 'a', value: '1' }] });
+  const { store } = app.ctx.tests;
+  store.update(made.id, store.get(made.id), { places: ['https://api.example.com'], secrets: [] });
+  store.updateEnvironment(env.id, store.environment(env.id), { places: [], secrets: [] });
+  const page = await open(t, `#/w/${ws}/tests`);
+  await page.getByText('by an agent', { exact: true }).waitFor();
+  await page.getByRole('link', { name: 'By an agent' }).click();
+  await page.getByText('It may only send to this computer and to https://api.example.com, and it may use none of your secrets.').waitFor();
+  await page.getByRole('button', { name: 'Allow everything' }).click();
+  await page.getByText('An agent wrote this test.').waitFor({ state: 'detached' });
+  assert.equal(store.get(made.id).limits, null);
+  await page.goto(`${app.adminUrl}/#/w/${ws}/test-environments`);
+  await page.getByText('An agent wrote this environment.').waitFor();
+  await page.getByLabel('Value of variable 1').fill('2');
+  await page.getByRole('button', { name: 'Save changes' }).click();
+  await page.getByText('An agent wrote this environment.').waitFor({ state: 'detached' });
+  assert.equal(store.environment(env.id).limits, null);
+});
+
 test('a long run shows where it is and can be stopped', options, async (t) => {
   const ws = await place('Long');
   const made = await ok('POST', '/tests', { workspaceId: ws, name: 'Long', steps: [{ name: 'Quick', wait: 1 }, { name: 'Long', wait: '30s' }, { name: 'Never', wait: 1 }] });

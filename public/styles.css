@@ -323,6 +323,7 @@ sd-json-editor { min-width: 0; isolation: isolate; }
 .step-list li { position: relative; } .drop-before::before, .drop-after::after { content: ''; position: absolute; inset: 0 0 auto; height: 2px; background: var(--accent); z-index: 1; } .drop-after::after { inset: auto 0 0; }
 .dock { position: sticky; bottom: 0; z-index: 3; } .dock:not(:empty) { background: var(--bg); box-shadow: 0 -1px 0 var(--border); } .dock .savebar { position: static; } .page.test-page { padding-bottom: 0; } .dock:empty { height: 60px; }
 .sheet .input { min-width: 90px; } table.sheet td, table.sheet th { padding: 3px 4px; border: 0; } .kv .key { color: inherit; text-align: left; } .kv .key:hover { text-decoration: underline; }
+.agent-note { gap: var(--sp-2) var(--sp-3); margin-bottom: var(--sp-4); } .card .agent-note { margin-bottom: 0; }
 .checks li { display: flex; gap: 9px; padding: 5px 0; font-size: var(--fs-sm); } .checks .sign { margin-top: 3px; } .checks .got { display: block; color: var(--danger); }
 .results > li + li { border-top: 1px solid var(--border); }
 .result-row { display: flex; align-items: center; gap: 9px; width: 100%; padding: 9px 13px; text-align: left; font-size: var(--fs-sm); } button.result-row:hover { background: var(--surface-2); }

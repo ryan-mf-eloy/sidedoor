@@ -11,7 +11,7 @@ import { NO_VALUE, STEP_TYPES, at, copyOf, findStep, freshStep, moveStep, pathsO
 import { badge, button, codeEditor, field, icon, input, loading, menu, METHODS, miniToggle, moreMenu, note, openMenu, saveBar, segmented, select, suggest, templateInput, templateSuggestions, textarea, toggle } from '../components/base.js';
 import { condition, routesOf } from './mock.js';
 import { fileInput } from './import.js';
-import { deleteTest, duplicateTest, environmentSelect, runRows, viewSource } from './tests.js';
+import { agentNote, deleteTest, duplicateTest, environmentSelect, runRows, viewSource } from './tests.js';
 import { statusBadge, statusSign, stepDetail } from './test-result.js';
 
 let catalog = null;
@@ -52,6 +52,7 @@ export function testScreen() {
       button(busy ? t('Stop') : isDirty(entry) ? t('Run without saving') : t('Run'), busy ? () => stopRun(view.run.id) : () => run(), { kind: busy ? '' : 'primary', icon: busy ? 'stop' : 'play', waiting: !busy && (!!state.busy[`run-${test.id}`] || !entry.value.steps.length), 'aria-keyshortcuts': 'Control+Enter' }),
       moreMenu(t('More for this test'), [{ label: t('Duplicate'), icon: 'copy', run: () => duplicateTest(test) }, { label: t('See as text'), icon: 'eye', run: () => viewSource(test) }, null, { label: t('Delete…'), icon: 'trash', danger: true, run: () => deleteTest(test) }])),
     h('nav', { class: 'tabs', 'aria-label': t('Parts of this test') }, PARTS().map(([id, label]) => h('a', { key: id, href: href('test', { test: test.id, part: id }), 'aria-current': id === part ? 'page' : undefined }, label))),
+    part !== 'runs' && agentNote(test.limits, true, `/tests/${test.id}`),
     part === 'runs' ? runsPart() : h('form', { class: 'stack', key: part || 'steps', onsubmit: (event) => { event.preventDefault(); save(); }, onkeydown: (event) => { if (event.key === 'Enter' && event.target.tagName === 'INPUT' && !event.defaultPrevented && !(event.ctrlKey || event.metaKey)) event.preventDefault(); } },
       part === '' && stepsPart(test, entry, view, run), part === 'data' && dataPart(entry), part === 'settings' && settingsPart(entry),
       h('div', { class: 'inset dock' }, saveBar(entry, save, { ...(entry.notRun ? { failure: t('Not run. {reason}') } : {}), describe: (path) => placeOf(entry.value, path) }))));

@@ -95,9 +95,11 @@ the preset:
   They are marked as untrusted, and an agent that has read some asks again before
   sending data out, touching secrets or deleting.
 - Running [tests](tests.md) counts as *Test* while they stay on this computer. One that goes
-  elsewhere needs *Send elsewhere*, one that uses a stored secret needs *Secrets*, and a run
-  is stopped when it turns to an address that was not part of what you saw. Only you can
-  put a test on a schedule.
+  elsewhere counts as *Send elsewhere*, and one that uses a stored secret as *Secrets*.
+  Saving such a test asks the same, and only you can put a test on a schedule.
+- What was agreed when a test or an environment was saved is also its limit later, whoever
+  runs it. Changing an environment of yours, or choosing another one for your tests, always
+  asks, with the new values shown.
 - Secrets are masked, including copies of them inside bodies. An agent can have a
   secret generated, but not see it. A secret you never configured, and that has
   no recognisable name, cannot be detected.
