@@ -1,4 +1,5 @@
 import { codeStatus, formatCode, highlightCode } from './code-format.js';
+import { t } from './core/i18n.js';
 
 /* <sd-json-editor> — a code body editor with live syntax highlighting and
  * inline validation that marks the error at its exact character position.
@@ -14,11 +15,7 @@ import { codeStatus, formatCode, highlightCode } from './code-format.js';
 (function () {
   if (window.customElements && customElements.get('sd-json-editor')) return;
 
-  var C = {
-    key: '#6a9fd4', colon: '#57524a', str: '#8fb98a', bool: '#b28de0',
-    nul: '#e5675c', num: '#d69a3c', punct: '#8a837a', text: '#c2bbb0',
-    err: '#e5675c', ok: '#6f9f78', muted: '#8a837a'
-  };
+  var C = { text: 'var(--text-1)', err: 'var(--danger)', ok: 'var(--success)', muted: 'var(--text-3)' };
   var FONT = "12.5px/1.6 'IBM Plex Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace";
   var PAD = '12px 14px';
 
@@ -163,8 +160,8 @@ import { codeStatus, formatCode, highlightCode } from './code-format.js';
     this.style.display = 'block';
 
     var wrap = document.createElement('div');
-    wrap.style.cssText = 'position:relative;border-radius:var(--radius-sm);background:#141210;' +
-      'box-shadow:inset 0 0 0 1px rgba(245,240,230,0.07);transition:box-shadow .12s;overflow:hidden';
+    wrap.style.cssText = 'position:relative;border-radius:var(--radius-sm);background:var(--input-bg);' +
+      'box-shadow:inset 0 0 0 1px var(--border-control);transition:box-shadow .12s;overflow:hidden';
 
     var common = 'margin:0;padding:' + PAD + ';font:' + FONT + ';font-variant-ligatures:none;' +
       'white-space:pre-wrap;word-break:break-word;overflow-wrap:break-word;tab-size:2;-moz-tab-size:2;';
@@ -179,31 +176,32 @@ import { codeStatus, formatCode, highlightCode } from './code-format.js';
 
     var ta = document.createElement('textarea');  // real input, transparent text
     ta.spellcheck = false;
+    ta.setAttribute('aria-label', this.getAttribute('label') || t('Code'));
     ta.setAttribute('autocomplete', 'off'); ta.setAttribute('autocapitalize', 'off'); ta.setAttribute('autocorrect', 'off');
     ta.wrap = 'soft';
     ta.value = initial;
     ta.style.cssText = common + 'position:absolute;top:0;left:0;width:100%;height:100%;border:0;resize:none;' +
-      'z-index:2;background:transparent;color:transparent;caret-color:#edecec;outline:none;display:block;';
+      'z-index:2;background:transparent;color:transparent;caret-color:var(--text-1);outline:none;display:block;';
 
     wrap.appendChild(hl); wrap.appendChild(errl); wrap.appendChild(ta);
 
     var foot = document.createElement('div');
     foot.style.cssText = 'display:flex;align-items:center;gap:10px;margin-top:8px;min-height:18px';
     var status = document.createElement('div');
-    status.style.cssText = 'flex:1;min-width:0;display:flex;align-items:center;gap:6px;font:500 11.5px/1.4 ' +
+    status.style.cssText = 'flex:1;min-width:0;display:flex;align-items:center;gap:6px;font:500 12px/1.4 ' +
       "'IBM Plex Sans',system-ui,sans-serif;letter-spacing:.005em";
     var fmt = document.createElement('button');
     fmt.type = 'button';
-    fmt.innerHTML = ICON_FMT + '<span style="margin-left:5px">Format</span>';
+    fmt.innerHTML = ICON_FMT + '<span style="margin-left:5px">' + t('Format') + '</span>';
     fmt.style.cssText = 'display:inline-flex;align-items:center;background:transparent;color:' + C.muted +
-      ";font:600 11.5px/1 'IBM Plex Sans',system-ui,sans-serif;padding:3px 4px;border:0;cursor:pointer;transition:color .12s;flex-shrink:0";
+      ";font:600 12px/1 'IBM Plex Sans',system-ui,sans-serif;padding:3px 4px;border:0;cursor:pointer;transition:color .12s;flex-shrink:0";
     var templateBtn = document.createElement('button');
     templateBtn.type = 'button';
-    templateBtn.title = 'Insert template variable';
-    templateBtn.setAttribute('aria-label', 'Insert template variable');
-    templateBtn.innerHTML = '<span style="font-family:IBM Plex Mono,monospace;font-size:10px;font-weight:700;color:#e8b88a">{ }</span><span style="margin-left:5px">Variables</span>';
-    templateBtn.style.cssText = 'display:none;align-items:center;background:transparent;color:#9c927f;' +
-      "font:600 11.5px/1 'IBM Plex Sans',system-ui,sans-serif;padding:3px 4px;border:0;border-radius:var(--radius-xs);cursor:pointer;transition:color .12s,background .12s;flex-shrink:0";
+    templateBtn.title = t('Insert template variable');
+    templateBtn.setAttribute('aria-label', t('Insert template variable'));
+    templateBtn.innerHTML = '<span style="font-family:IBM Plex Mono,monospace;font-size:11px;font-weight:700;color:var(--code-template)">{ }</span><span style="margin-left:5px">' + t('Variables') + '</span>';
+    templateBtn.style.cssText = 'display:none;align-items:center;background:transparent;color:var(--text-3);' +
+      "font:600 12px/1 'IBM Plex Sans',system-ui,sans-serif;padding:3px 4px;border:0;border-radius:var(--radius-xs);cursor:pointer;transition:color .12s,background .12s;flex-shrink:0";
     foot.appendChild(status); foot.appendChild(templateBtn); foot.appendChild(fmt);
 
     this.appendChild(wrap); this.appendChild(foot);
@@ -212,15 +210,15 @@ import { codeStatus, formatCode, highlightCode } from './code-format.js';
     var self = this;
     ta.addEventListener('input', function () { self._externalValidation = null; self._render(); });
     ta.addEventListener('scroll', function () { hl.scrollTop = ta.scrollTop; errl.scrollTop = ta.scrollTop; });
-    ta.addEventListener('focus', function () { wrap.style.boxShadow = 'inset 0 0 0 1px rgba(245,240,230,0.07), 0 0 0 2px rgba(237,236,236,0.6)'; });
+    ta.addEventListener('focus', function () { wrap.style.boxShadow = '0 0 0 2px var(--focus)'; });
     // Leaving the field never rewrites it: formatting is an explicit action.
-    ta.addEventListener('blur', function () { wrap.style.boxShadow = 'inset 0 0 0 1px rgba(245,240,230,0.07)'; });
-    fmt.addEventListener('mouseenter', function () { if (!fmt.disabled) fmt.style.color = '#e8e2d7'; });
+    ta.addEventListener('blur', function () { wrap.style.boxShadow = 'inset 0 0 0 1px var(--border-control)'; });
+    fmt.addEventListener('mouseenter', function () { if (!fmt.disabled) fmt.style.color = 'var(--text-1)'; });
     fmt.addEventListener('mouseleave', function () { if (!fmt.disabled) fmt.style.color = C.muted; });
     fmt.addEventListener('mousedown', function (e) { e.preventDefault(); }); // keep textarea focus
     fmt.addEventListener('click', function () { self._format(); self._ta.focus(); });
-    templateBtn.addEventListener('mouseenter', function () { templateBtn.style.color = '#e8e2d7'; templateBtn.style.background = '#211d17'; });
-    templateBtn.addEventListener('mouseleave', function () { templateBtn.style.color = '#9c927f'; templateBtn.style.background = 'transparent'; });
+    templateBtn.addEventListener('mouseenter', function () { templateBtn.style.color = 'var(--text-1)'; templateBtn.style.background = 'var(--surface-2)'; });
+    templateBtn.addEventListener('mouseleave', function () { templateBtn.style.color = 'var(--text-3)'; templateBtn.style.background = 'transparent'; });
     templateBtn.addEventListener('mousedown', function (e) { e.preventDefault(); });
 
     this._syncTemplateControl();
@@ -318,9 +316,9 @@ import { codeStatus, formatCode, highlightCode } from './code-format.js';
       this._errl.style.display = 'block';
       this._status.style.color = C.err;
       this._status.innerHTML = ICON_ERR +
-        '<span style="flex-shrink:0;font-weight:700">Line ' + err.line + ', Col ' + err.col + '</span>' +
-        '<span style="color:#9a6f68;margin:0 2px">·</span>' +
-        '<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(err.message) + '</span>';
+        '<span style="flex-shrink:0;font-weight:700">' + t('Line {line}, column {column}', { line: err.line, column: err.col }) + '</span>' +
+        '<span style="color:var(--text-3);margin:0 2px">·</span>' +
+        '<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(t(err.message)) + '</span>';
       this._fmt.disabled = true; this._fmt.style.opacity = '.4'; this._fmt.style.cursor = 'default';
     } else {
       this._errl.style.display = 'none'; this._errl.innerHTML = '';
@@ -331,7 +329,7 @@ import { codeStatus, formatCode, highlightCode } from './code-format.js';
       } else {
         var statusText = external && external.pending ? 'Checking GraphQL SDL…' : external && external.valid === true ? 'Valid GraphQL SDL' : checked.text;
         this._status.style.color = external && external.pending ? C.muted : C.ok;
-        this._status.innerHTML = (external && external.pending ? '' : ICON_OK) + '<span>' + esc(statusText) + '</span>';
+        this._status.innerHTML = (!statusText || external && external.pending ? '' : ICON_OK) + '<span>' + esc(statusText && t(statusText)) + '</span>';
         this._fmt.disabled = !canFormat; this._fmt.style.opacity = canFormat ? '1' : '.4'; this._fmt.style.cursor = canFormat ? 'pointer' : 'default';
       }
     }

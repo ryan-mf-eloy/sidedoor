@@ -1,0 +1,252 @@
+// The System group: public access, agents and settings.
+import { h } from '../core/vdom.js';
+import * as api from '../core/api.js';
+import { bytes, language, languageChoice, number, plural, relative, setLanguage, stamp, t } from '../core/i18n.js';
+import { setTheme, theme } from '../core/theme.js';
+import { closeDialog, edit, form, mutate, openDialog, set, state, submit, update } from '../core/store.js';
+import { go, href, refreshLists, loadAccess, loadAgents, loadApprovals, loadStorage } from '../core/data.js';
+import { badge, button, clientLogo, code, confirm, copyButton, dialogView, empty, field, input, linkButton, loading, moreMenu, note, saveBar, segmented, select, textarea, toggle, urlBox } from '../components/base.js';
+import { retentionFields } from './endpoint.js';
+import { fileInput } from './import.js';
+import { numeric } from '../core/drafts.js';
+
+// ---------------- public access ----------------
+const unprotected = (endpoints) => endpoints.filter((item) => !item.config.auth.enabled && !item.config.hmac.enabled);
+// The CLI's own words are kept, after what they mean and what to do.
+export function explainFunnelError(message) {
+  const text = String(message || '');
+  if (!text) return null;
+  const other = /^(Cloudflare Tunnel|ngrok) (is not installed|.*)/s.exec(text);
+  if (other && other[2] === 'is not installed' || other && /is not installed/.test(text)) return { step: 'other', title: t('{name} is not installed', { name: other[1] }), fix: other[1] === 'ngrok' ? t('Install it from ngrok.com/download, then try again.') : t('Install the program cloudflared, then try again.') };
+  if (other && /authtoken|ERR_NGROK_4018/i.test(text)) return { step: 'other', title: t('ngrok needs your account'), fix: t('Copy the token from the ngrok dashboard and run the command below with it.'), command: 'ngrok config add-authtoken <TOKEN>' };
+  if (other) return { step: 'other', title: t('{name} reported a problem', { name: other[1] }), fix: '' };
+  if (/ENOENT|not found/i.test(text)) return { step: 'install', title: t('Tailscale is not installed'), fix: t('Install it from tailscale.com/download, then check again.') };
+  if (/logged out|needs? login|not logged|stopped|is Tailscale running|connect to local/i.test(text)) return { step: 'connect', title: t('Tailscale is not connected'), fix: t('Open Tailscale and sign in, or run the command below.'), command: 'tailscale up' };
+  if (/funnel.*(not (enabled|available|allowed)|denied|policy)|nodeAttrs|https/i.test(text)) return { step: 'allow', title: t('Funnel is not allowed in your Tailscale network'), fix: t('Turn it on for your network. The command below shows the link.'), command: 'tailscale funnel status' };
+  return { step: 'other', title: t('Tailscale reported a problem'), fix: '' };
+}
+const TUNNELS = { tailscale: ['Tailscale Funnel', 'The address stays the same. Needs a Tailscale account.'], cloudflare: ['Cloudflare Tunnel', 'No account. The address changes each time.'], ngrok: ['ngrok', 'Needs an ngrok account.'] };
+export function accessScreen() {
+  const { access } = state;
+  if (!access) return loading();
+  const funnel = access.state || {};
+  const on = !!funnel.active;
+  const problem = explainFunnelError(funnel.last_error);
+  const open = unprotected(access.endpoints);
+  const provider = state.busy.tunnel || funnel.provider || 'tailscale';
+  const act = (path, done, body) => mutate(async () => { await api.post(path, body); await loadAccess(); if (state.funnel.last_error && done) throw new Error(explainFunnelError(state.funnel.last_error).title); }, { busy: 'funnel', done });
+  const enable = () => confirm({
+    title: t('Publish on the internet?'), action: t('Publish {n} addresses', { n: number(access.endpoints.length) }), danger: open.length > 0,
+    text: t('Anyone who knows an address will be able to call it. This window and its data stay private.'),
+    details: open.length ? h('div', { class: 'stack tight' }, note('warning', plural(open.length, '{n} endpoint accepts anyone:', '{n} endpoints accept anyone:')), h('ul', { class: 'card inset flush', style: 'max-height:220px;overflow:auto' }, open.map((item) => h('li', { key: item.id, class: 'list-row' }, h('span', { class: 'grow break' }, item.name), h('a', { class: 'link', href: `#/w/${encodeURIComponent(item.workspaceId)}/endpoints/${encodeURIComponent(item.id)}/settings`, onclick: () => { state.dialogs = []; } }, t('Protect')))))) : note('success', t('All of them require authentication or a signature.')),
+    run: () => act('/funnel/enable', t('Public access is on'), { provider }),
+  });
+  const steps = [['install', t('Tailscale is installed')], ['connect', t('Tailscale is connected')], ['allow', t('Funnel is allowed in your network')]];
+  const at = problem ? steps.findIndex(([id]) => id === problem.step) : -1;
+  return h('div', { class: 'page' },
+    h('div', { class: 'page-head' }, h('div', { class: 'grow' }, h('h1', {}, t('Public access')), h('p', { class: 'muted' }, t('Lets providers on the internet reach your endpoints on this computer.'))), button(t('Check again'), () => act('/funnel/refresh'), { disabled: state.busy.funnel }),
+      on ? button(state.busy.funnel ? t('Working…') : t('Turn off'), () => act('/funnel/disable', t('Public access is off')), { kind: 'danger', disabled: state.busy.funnel }) : button(state.busy.funnel ? t('Working…') : t('Turn on…'), enable, { kind: 'primary', disabled: state.busy.funnel || !access.endpoints.length })),
+    h('section', { class: 'card stack' }, h('div', { class: 'row' }, h('span', { class: `dot ${on ? 'success' : ''}` }), h('h2', { class: 'grow' }, on ? t('On since {time}', { time: relative(funnel.since) }) : t('Off'))),
+      urlBox(access.baseUrls.local, 'base-local', t('Local')), on && funnel.base_url && urlBox(access.baseUrls.publicBase || funnel.base_url, 'base-public', t('Public')),
+      on && open.length > 0 && note('warning', plural(open.length, '{n} endpoint accepts anyone.', '{n} endpoints accept anyone.'))),
+    !on && (access.providers || []).length > 1 && h('section', { class: 'stack tight' }, h('h2', {}, t('Through')), h('div', { class: 'grid2', role: 'radiogroup', 'aria-label': t('Through') }, access.providers.map((id) => { const [name, text] = TUNNELS[id] || [id, '']; return h('button', { key: id, type: 'button', role: 'radio', 'aria-checked': String(id === provider), class: 'choice', onclick: () => { state.busy.tunnel = id; update(); } }, h('span', {}, h('span', { class: 'strong' }, name), h('br', {}), h('span', { class: 'small muted' }, t(text)))); }))),
+    problem && !on && h('section', { class: 'card stack' }, note('danger', h('div', { class: 'strong' }, problem.title), problem.fix), problem.command && h('div', { class: 'row' }, h('code', { class: 'grow' }, problem.command), copyButton(problem.command, 'fix')),
+      at >= 0 && h('ol', { class: 'steps' }, steps.map(([id, label], i) => h('li', { key: id, class: i < at ? 'done' : '' }, h('span', { class: i === at ? 'strong' : 'muted' }, label)))), h('details', {}, h('summary', { class: 'small' }, t('Original message')), h('pre', { class: 'code short' }, funnel.last_error))),
+    h('section', { class: 'stack tight' }, h('h2', {}, t('What would be reachable')), access.endpoints.length ? h('div', { class: 'card flush' }, access.endpoints.map((item) => h('a', { key: item.id, class: 'list-row', href: `#/w/${encodeURIComponent(item.workspaceId)}/endpoints/${encodeURIComponent(item.id)}/settings` }, h('span', { class: 'grow ellipsis' }, item.name), h('code', { class: 'muted small ellipsis', style: 'max-width:40%' }, `/${item.slug}`), item.config.auth.enabled || item.config.hmac.enabled ? badge(t('Protected'), 'success') : badge(t('Open to anyone'), 'warning')))) : h('div', { class: 'card' }, empty(t('No endpoints yet')))),
+    access.history && access.history.length > 0 && h('details', {}, h('summary', {}, t('History')), h('div', { class: 'card flush', style: 'margin-top:8px' }, access.history.map((item) => h('div', { key: item.id, class: 'list-row' }, h('span', { class: 'grow' }, t(item.label)), h('span', { class: 'muted small' }, stamp(item.at)))))));
+}
+
+// ---------------- agents ----------------
+const LEVELS = () => [['allow', t('Allow')], ['ask', t('Ask me')], ['deny', t('Off')]];
+const AGENT_STATES = { active: ['Active', 'success'], pending: ['Waiting for you', 'warning'], expired: ['Expired', ''], revoked: ['Revoked', ''] };
+const clientName = (id) => { const found = state.agentOptions && state.agentOptions.clients.find((item) => item.id === id); return found ? found.name : id; };
+const presetName = (id) => { const found = state.agentOptions && state.agentOptions.presets.find((item) => item.id === id); return found ? t(found.name) : t('Custom'); };
+
+export function agentsScreen() {
+  const { agents, approvals, agentOptions } = state;
+  const { tab } = state.route.params;
+  if (!agents) return loading();
+  if (agents.unavailable || !agentOptions) return h('div', { class: 'page' }, h('h1', {}, t('AI agents')), h('div', { class: 'card' }, empty(t('This version of Sidedoor has no agent support'), t('Update Sidedoor to connect Claude, Cursor, Codex and other agents.'))));
+  if (tab === 'connect') return h('div', { class: 'page narrow' }, connectWizard());
+  const tabs = [['list', t('Agents')], ['approvals', t('Approvals'), approvals.length], ['activity', t('Activity')]];
+  return h('div', { class: 'page' },
+    h('div', { class: 'page-head' }, h('div', { class: 'grow' }, h('h1', {}, t('AI agents')), h('p', { class: 'muted' }, t('Let agents build mocks, read traffic and run tests here, within the limits you set.'))),
+      agents.agents.length > 0 && (agents.stopped ? button(t('Let agents work again'), () => mutate(async () => { await api.post('/agents/stop', { stopped: false }); await loadAgents(); }), { icon: 'play' }) : button(t('Stop agents'), () => mutate(async () => { await api.post('/agents/stop', { stopped: true }); await Promise.all([loadAgents(), loadApprovals()]); }), { kind: 'danger', icon: 'stop' })),
+      linkButton(t('Connect an agent'), href('agents', { tab: 'connect' }), { kind: 'primary', icon: 'plus' })),
+    agents.stopped && note('warning', t('Agents are stopped. Every call is refused until you let them work again.')),
+    h('nav', { class: 'tabs', 'aria-label': t('AI agents') }, tabs.map(([id, label, count]) => h('a', { key: id, href: href('agents', { tab: id }), 'aria-current': id === tab ? 'page' : undefined }, label, count > 0 && badge(number(count), 'danger')))),
+    tab === 'approvals' ? approvalList() : tab === 'activity' ? auditList() : tab === 'list' ? agentList() : empty(t('This page does not exist')));
+}
+function agentList() {
+  const { agents } = state.agents;
+  if (!agents.length) return h('div', { class: 'card' }, empty(t('No agent is connected'), t('Connect Claude, Cursor, Codex, Gemini or any other MCP client. You decide what each one may do.'), linkButton(t('Connect an agent'), href('agents', { tab: 'connect' }), { kind: 'primary', icon: 'plus' })));
+  return h('div', { class: 'stack' }, agents.map((agent) => {
+    const [label, tone] = AGENT_STATES[agent.status] || [agent.status, ''];
+    const pending = agent.status === 'pending';
+    return h('section', { key: agent.id, class: 'card stack' },
+      h('div', { class: 'row wrap' }, clientLogo(agent.client, 40), h('div', { class: 'grow' }, h('h2', {}, agent.name), h('div', { class: 'small muted' }, `${clientName(agent.client)} · ${agent.lastUsedAt ? t('used {time}', { time: relative(agent.lastUsedAt) }) : t('never used')} · ${plural(agent.callsToday, '{n} call today', '{n} calls today')}`)), badge(t(label), tone),
+        !pending && moreMenu(`ag-${agent.id}`, t('More actions for {name}', { name: agent.name }), [
+          { label: t('Change permissions'), icon: 'shield', run: () => editAgent(agent) },
+          { label: t('New token'), icon: 'replay', run: () => confirm({ title: t('Replace the token of {name}?', { name: agent.name }), text: t('The current token stops working at once.'), action: t('Replace token'), danger: true, run: async () => { const result = await mutate(() => api.post(`/agents/${agent.id}/rotate`)); if (result) showToken(result); } }) },
+          null, { label: t('Revoke…'), icon: 'trash', danger: true, run: () => revoke(agent) }])),
+      pending && note('warning', h('p', {}, t('It asks to be let in. Accept only if it shows this same code:')), h('p', { class: 'stat mono', style: 'letter-spacing:.2em' }, agent.pairingCode), h('p', { class: 'small' }, t('It starts with the permissions “{preset}”. You can change them afterwards.', { preset: presetName(agent.preset) })),
+        h('div', { class: 'row', style: 'margin-top:8px' }, button(t('The code matches, accept'), () => mutate(async () => { await api.patch(`/agents/${agent.id}`, { approve: true }); await loadAgents(); }), { kind: 'primary' }), button(t('Refuse'), () => mutate(async () => { await api.del(`/agents/${agent.id}`); await loadAgents(); })))),
+      !pending && h('div', { class: 'row wrap' }, badge(presetName(agent.preset)), badge(agent.workspaces ? plural(agent.workspaces.length, '{n} workspace', '{n} workspaces') : t('All workspaces')), agent.expiresAt && badge(t('Until {date}', { date: new Date(agent.expiresAt).toLocaleDateString(language) }))),
+      agent.readPayload && note('', h('div', {}, t('It has read captured data, which could contain instructions meant to mislead it. Until you clear this, sending data out, deleting and changing secrets always ask you.')), h('button', { type: 'button', class: 'link', onclick: () => mutate(async () => { await api.patch(`/agents/${agent.id}`, { clearPayloadFlag: true }); await loadAgents(); }) }, t('Clear'))));
+  }));
+}
+function revoke(agent) {
+  confirm({ title: t('Revoke {name}?', { name: agent.name }), text: t('It loses access at once. To use it again you have to connect it again.'), action: t('Revoke'), danger: true, run: () => mutate(async () => { await api.del(`/agents/${agent.id}`); await loadAgents(); }, { done: t('Access revoked') }) });
+}
+function permissionFields(value, change) {
+  const { presets, scopes } = state.agentOptions;
+  const custom = !presets.some((preset) => scopes.every(({ id }) => preset.scopes[id] === value.scopes[id]));
+  return [
+    h('div', { class: 'grid2', role: 'radiogroup', 'aria-label': t('What it may do') }, presets.map((preset) => { const on = scopes.every(({ id }) => preset.scopes[id] === value.scopes[id]); return h('button', { key: preset.id, type: 'button', role: 'radio', 'aria-checked': String(on), class: 'choice', onclick: () => change((f) => { f.preset = preset.id; f.scopes = { ...preset.scopes }; }) }, h('span', {}, h('span', { class: 'strong' }, t(preset.name)), h('br', {}), h('span', { class: 'small muted' }, t(preset.description)))); })),
+    h('details', { open: custom }, h('summary', {}, t('Decide one by one')), h('div', { class: 'stack tight', style: 'margin-top:10px' }, scopes.map(({ id, label }) => h('div', { key: id, class: 'row wrap' }, h('span', { class: 'grow small' }, t(label)), segmented(t(label), value.scopes[id], LEVELS(), (level) => change((f) => { f.scopes[id] = level; })))))),
+    state.workspaces.length > 1 && h('fieldset', { class: 'stack tight', style: 'border:0;padding:0;margin:0' }, h('legend', { class: 'small strong' }, t('Workspaces')),
+      h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: !value.workspaces, onchange: (event) => change((f) => { f.workspaces = event.target.checked ? null : [state.workspace]; }) }), h('span', {}, t('All, including future ones'))),
+      value.workspaces && state.workspaces.map((item) => h('label', { key: item.id, class: 'check' }, h('input', { type: 'checkbox', checked: value.workspaces.includes(item.id), onchange: (event) => change((f) => { f.workspaces = event.target.checked ? [...f.workspaces, item.id] : f.workspaces.filter((other) => other !== item.id); }) }), h('span', {}, item.name)))),
+  ];
+}
+const EXPIRY = () => [['7', t('7 days')], ['30', t('30 days')], ['90', t('90 days')], ['', t('Never')]];
+const agentBody = ({ name, preset, scopes, workspaces, days }) => ({ name, preset, scopes, workspaces, ...(days === 'same' ? {} : { expiresInDays: days ? Number(days) : null }) });
+const named = (agent, text) => h('span', { class: 'row' }, clientLogo(agent.client, 28), text);
+// Approvals and activity name the agent; its app is in the list of agents.
+const clientOf = (agentId) => { const found = state.agents && state.agents.agents.find((item) => item.id === agentId); return found && found.client; };
+function editAgent(agent) {
+  const key = `agent-${agent.id}`;
+  delete state.forms[key];
+  openDialog({ render: (id) => {
+    const entry = form(key, { name: agent.name, preset: agent.preset, scopes: agent.scopes, workspaces: agent.workspaces, days: 'same' });
+    const save = async () => { if (await submit(entry, (value) => { const body = agentBody(value); if (!state.agentOptions.presets.some((item) => item.id === body.preset)) delete body.preset; return api.patch(`/agents/${agent.id}`, body).then(() => undefined); })) { closeDialog(id); await loadAgents(); } };
+    return dialogView({ id, title: named(agent, t('Permissions of {name}', { name: agent.name })), body: [field(t('Name'), input(entry.value.name, (v) => edit(entry, (f) => { f.name = v; })), { error: entry.errors.name, id: 'ag-name' }), permissionFields(entry.value, (change) => edit(entry, change)), field(t('Access ends'), select(entry.value.days, [['same', agent.expiresAt ? t('Keep: {date}', { date: new Date(agent.expiresAt).toLocaleDateString(language) }) : t('Keep: never')], ...EXPIRY()], (v) => edit(entry, (f) => { f.days = v; })), { id: 'ag-days' }), saveBar(entry, save, { always: true })] });
+  } });
+}
+function showToken({ agent, token }) {
+  openDialog({ render: (id) => dialogView({ id, title: named(agent, t('Token of {name}', { name: agent.name })), body: [note('warning', t('It is shown only now. Copy it to the agent’s configuration.')), h('pre', { class: 'code' }, token), h('div', {}, copyButton(token, 'token', { small: false, kind: 'primary' }))] }) });
+}
+
+function connectWizard() {
+  const wizard = state.wizard || (state.wizard = { step: 1, client: null });
+  const { clients, presets } = state.agentOptions;
+  const restart = () => { state.wizard = null; delete state.forms['new-agent']; };
+  const client = clients.find((item) => item.id === wizard.client);
+  const head = [h('div', {}, linkButton(t('Back to agents'), href('agents', { tab: 'list' }), { kind: 'ghost', small: true, icon: 'chevLeft' })), h('h1', {}, t('Connect an agent')), h('ol', { class: 'timeline' }, [t('Choose the app'), t('Decide what it may do'), t('Install')].map((label, i) => h('li', { key: i, class: i + 1 < wizard.step ? 'ok' : '', 'aria-current': i + 1 === wizard.step ? 'step' : undefined, style: i + 1 === wizard.step ? 'color:var(--text-1);font-weight:600' : '' }, `${i + 1}. ${label}`)))];
+  if (wizard.step === 1 || !client) {
+    const pick = (item) => { Object.assign(wizard, { client: item.id, step: item.group === 'public' ? 3 : 2, plan: null, result: null, error: null }); update(); };
+    const option = (item) => h('button', { key: item.id, type: 'button', class: 'choice', onclick: () => pick(item) }, clientLogo(item.id, 36), h('span', { class: 'grow', style: 'align-self:center' }, h('span', { class: 'strong' }, item.name), item.detected && [' ', badge(t('Found here'), 'success')]));
+    const local = clients.filter((item) => item.group !== 'public').sort((a, b) => b.detected - a.detected);
+    return [head, h('div', { class: 'grid2' }, local.map(option)), h('h2', {}, t('Agents that run on the web')), h('p', { class: 'small muted' }, t('They cannot reach this computer by themselves.')), h('div', { class: 'grid2' }, clients.filter((item) => item.group === 'public').map(option))];
+  }
+  if (wizard.step === 2) {
+    const start = presets.find((item) => item.id === 'build') || presets[0];
+    const entry = form('new-agent', { name: client.name, preset: start.id, scopes: start.scopes, workspaces: null, days: '30' });
+    const next = async () => {
+      if (!await submit(entry, async (value) => { wizard.result = await api.post('/agents', { client: client.id, ...agentBody(value) }); })) return;
+      wizard.step = 3;
+      delete state.forms['new-agent'];
+      await loadAgents();
+      if (client.install === 'automatic') await planInstall();
+    };
+    return [head, h('div', { class: 'row' }, clientLogo(client.id, 40), h('h2', {}, client.name)), field(t('Name'), input(entry.value.name, (v) => edit(entry, (f) => { f.name = v; })), { error: entry.errors.name, id: 'ag-name' }), permissionFields(entry.value, (change) => edit(entry, change)), field(t('Access ends'), select(entry.value.days, EXPIRY(), (v) => edit(entry, (f) => { f.days = v; })), { id: 'ag-days' }), entry.failed && note('danger', entry.failed),
+      h('div', { class: 'row' }, button(entry.saving ? t('Creating…') : t('Continue'), next, { kind: 'primary', disabled: entry.saving }), button(t('Back'), () => { wizard.step = 1; update(); }, { kind: 'ghost' }))];
+  }
+  const done = () => { restart(); go('agents', { tab: 'list' }); };
+  const { plan, result } = wizard;
+  return [head, h('div', { class: 'row' }, clientLogo(client.id, 40), h('h2', {}, client.name)),
+    client.note && note(client.group === 'public' ? 'warning' : '', t(client.note)),
+    wizard.error && note('danger', wizard.error),
+    plan && !plan.applied && h('section', { class: 'card stack' }, h('h3', {}, plan.command ? t('This command will run on this computer') : t('This file will be changed')), plan.file && h('code', { class: 'small break' }, plan.file), code(plan.command || plan.after, { language: plan.command ? 'shell' : 'json', id: 'plan' }), plan.file && plan.before && h('p', { class: 'small muted' }, t('Only the “sidedoor” entry is added. The rest stays as it is, and a copy of the file is kept.')), h('div', {}, button(state.busy.install ? t('Installing…') : t('Install'), applyInstall, { kind: 'primary', disabled: state.busy.install }))),
+    plan && plan.applied && note('success', h('div', { class: 'strong' }, t('Installed in {name}', { name: client.name })), t('Open it and ask, for example: “list my Sidedoor endpoints”.')),
+    !(plan && plan.applied) && h('details', { open: client.install !== 'automatic' || !!wizard.error }, h('summary', {}, client.install === 'automatic' ? t('Do it yourself') : t('How to install')), h('div', { class: 'stack', style: 'margin-top:12px' },
+      client.link && h('div', {}, linkButton(t('Open in {name}', { name: client.name }), client.link, { kind: 'primary' })),
+      client.command && h('div', { class: 'stack tight' }, code(client.command, { language: 'shell', id: 'cmd' }), h('div', {}, copyButton(client.command, 'cmd', { label: t('Copy command') }))),
+      client.config && h('div', { class: 'stack tight' }, client.configFile && h('code', { class: 'small break' }, client.configFile), code(client.config, { language: 'json', id: 'cfg' }), h('div', {}, copyButton(client.config, 'cfg', { label: t('Copy configuration') }))),
+      result && h('div', { class: 'stack tight' }, h('h3', {}, t('Token')), h('p', { class: 'small muted' }, t('Shown only now. Put it in the environment variable SIDEDOOR_MCP_TOKEN of this server.')), h('pre', { class: 'code' }, result.token), h('div', {}, copyButton(result.token, 'token', { label: t('Copy token') }))))),
+    h('div', {}, button(t('Done'), done, { kind: plan && plan.applied ? 'primary' : '' }))];
+}
+async function planInstall() {
+  const { wizard } = state;
+  try { wizard.plan = await api.post('/agents/install', { client: wizard.client, agentId: wizard.result.agent.id, dryRun: true }); } catch (error) { wizard.error = error.message; }
+  update();
+}
+async function applyInstall() {
+  const { wizard } = state;
+  try { wizard.error = null; wizard.plan = await mutate(() => api.post('/agents/install', { client: wizard.client, agentId: wizard.result.agent.id, dryRun: false }), { busy: 'install', quiet: true }); } catch (error) { wizard.error = error.message; }
+  update();
+}
+
+// Everything else is written by the agent and shown letter by letter.
+const KNOWN_EFFECTS = new Set(['Leaves this machine', 'Cannot be undone', 'Its endpoints are kept']);
+function approvalList() {
+  const { approvals } = state;
+  const wanted = state.route.params.item;
+  const gone = wanted && !approvals.some((item) => item.id === wanted) && note('', t('The request you opened was already decided or has expired.'));
+  if (!approvals.length) return h('div', { class: 'stack' }, gone, h('div', { class: 'card' }, empty(t('Nothing is waiting for you'), t('When an agent wants to do something you asked to confirm, it appears here.'))));
+  const decide = (item, decision) => mutate(async () => { try { await api.post(`/approvals/${item.id}/decision`, { decision }); } finally { await loadApprovals(); } });
+  return h('div', { class: 'stack' }, gone, approvals.map((item) => h('section', { key: item.id, class: 'card stack', style: item.id === state.route.params.item ? 'border-color:var(--accent)' : '', mount: (el) => { if (item.id === state.route.params.item) el.scrollIntoView({ block: 'center' }); } },
+    h('div', { class: 'row wrap' }, clientLogo(clientOf(item.agentId), 40), h('div', { class: 'grow' }, h('div', { class: 'small muted' }, t('{name} wants to', { name: item.agentName })), h('h2', { class: 'break' }, t(item.title))), h('span', { class: 'small muted' }, t('expires {time}', { time: relative(item.expiresAt) }))),
+    item.summary && h('p', { class: 'break', style: 'white-space:pre-wrap' }, item.summary),
+    item.destination && h('div', { class: 'row wrap' }, h('span', { class: 'strong small' }, t('Sends data to')), h('code', { class: 'break' }, item.destination)),
+    item.effects && item.effects.length > 0 && h('ul', { class: 'card inset small stack tight', style: 'max-height:260px;overflow:auto', tabindex: '0', 'aria-label': t('What it would do') }, item.effects.map((effect, i) => h('li', { key: i, class: 'break', style: 'white-space:pre-wrap' }, KNOWN_EFFECTS.has(effect) ? t(effect) : effect))),
+    item.readRequests && item.readRequests.length > 0 && note('warning', t('Before this, it read captured data that could be trying to mislead it:'), h('ul', {}, item.readRequests.map((request) => h('li', { key: request.id, class: 'break' }, request.label || request.id)))),
+    h('div', { class: 'row wrap' }, button(t('Allow this time'), () => decide(item, 'approve'), { kind: 'primary' }), button(t('Allow this kind for 15 minutes'), () => decide(item, 'approve_type')), button(t('Refuse'), () => decide(item, 'deny'), { kind: 'danger' })))));
+}
+const DECISIONS = { allowed: 'Allowed', approved: 'Approved by you', 'granted for 15 minutes': 'Approved for 15 minutes', waiting: 'Waiting for you', denied: 'Refused by you', refused: 'Not permitted' };
+function auditList() {
+  const { audit } = state;
+  if (!audit.length) return h('div', { class: 'card' }, empty(t('No activity yet'), t('Everything agents do is listed here for 30 days.')));
+  return h('div', { class: 'card flush scroll-x' }, h('table', { class: 'data' }, h('thead', {}, h('tr', {}, [t('When'), t('Agent'), t('What'), t('Decision'), t('Result')].map((label) => h('th', { key: label, scope: 'col' }, label)))),
+    h('tbody', {}, audit.map((item) => h('tr', { key: item.id }, h('td', { class: 'nowrap', title: stamp(item.at) }, relative(item.at)), h('td', {}, h('span', { class: 'row' }, clientLogo(clientOf(item.agentId), 24), item.agentName)), h('td', {}, h('code', {}, item.tool), h('div', { class: 'small muted break' }, item.summary)), h('td', { class: 'nowrap' }, t(DECISIONS[item.decision] || item.decision)), h('td', {}, item.ok ? badge(t('Done'), 'success') : h('span', { class: 't-danger small break' }, item.error || t('Not done'))))))));
+}
+
+// ---------------- settings ----------------
+// The workspace as a file, to keep with a project or give to someone else.
+function configFile() {
+  const entry = form('config-file', { text: '', prune: false, variables: {} });
+  const { value } = entry;
+  const { plan, done } = entry;
+  const needed = [...new Set([...value.text.matchAll(/\$\{([A-Z0-9_]+)\}/g)].map((match) => match[1]))];
+  const body = (v) => ({ text: v.text, workspaceId: state.workspace, prune: v.prune, variables: Object.fromEntries(Object.entries(v.variables).filter(([name, text]) => text && needed.includes(name))) });
+  const change = (work) => { entry.plan = entry.done = null; edit(entry, work); };
+  const compare = () => submit(entry, async (v) => { entry.done = null; entry.plan = await api.post('/config/diff', body(v)); });
+  const apply = async () => {
+    if (!await submit(entry, async (v) => { entry.done = await api.post('/config/apply', body(v)); entry.plan = null; })) return;
+    refreshLists();
+  };
+  const confirmApply = () => (plan.remove.length ? confirm({ title: t('Delete what is not in the file?'), text: t('{n} will be deleted with their history: {list}', { n: plural(plan.remove.length, '{n} endpoint', '{n} endpoints'), list: plan.remove.map((item) => item.name || item.slug).join(', ') }), action: t('Apply and delete'), danger: true, run: apply }) : apply());
+  const list = (label, items, tone) => items.length > 0 && h('div', { class: 'row top wrap' }, badge(label, tone), h('span', { class: 'grow small break' }, items.map((item) => (item.changes ? `${item.slug} (${item.changes.join(', ')})` : item.slug)).join(', ')));
+  const nothing = plan && !plan.create.length && !plan.update.length && !plan.remove.length;
+  return h('form', { class: 'card stack', onsubmit: (event) => { event.preventDefault(); if (plan && !nothing) confirmApply(); else compare(); } },
+    h('div', { class: 'row wrap' }, h('div', { class: 'grow' }, h('h2', {}, t('This workspace as a file')), h('p', { class: 'small muted' }, t('Keep sidedoor.yaml with your code. Secrets are not written in it.'))), button(t('Download'), () => mutate(() => api.download(`/config?workspace=${encodeURIComponent(state.workspace)}`, 'sidedoor.yaml')), { icon: 'download' })),
+    h('details', { open: !!value.text }, h('summary', {}, t('Apply a file')), h('div', { class: 'stack', style: 'margin-top:12px' },
+      field(t('Content of sidedoor.yaml'), textarea(value.text, (v) => change((f) => { f.text = v; }), { mono: true, rows: value.text ? 10 : 4 }), { id: 'cf-text', error: entry.errors.text }),
+      h('div', {}, fileInput((text) => change((f) => { f.text = text; }), '.yaml,.yml,.json')),
+      needed.length > 0 && h('div', { class: 'stack tight' }, h('h3', {}, t('Secrets the file asks for')), h('p', { class: 'small muted' }, t('Leave empty the ones already set on the computer where Sidedoor runs.')), needed.map((name) => field(name, input(value.variables[name] || '', (v) => change((f) => { f.variables[name] = v; }), { type: 'password', autocomplete: 'new-password' }), { id: `cf-${name}` }))),
+      toggle(t('Delete what is not in the file'), value.prune, () => change((f) => { f.prune = !f.prune; })),
+      plan && h('div', { class: 'card inset stack tight', role: 'status' }, nothing ? t('Everything is already as in the file.') : [list(t('New'), plan.create, 'success'), list(t('Changed'), plan.update, 'warning'), list(t('Deleted'), plan.remove, 'danger'), list(t('Same'), plan.unchanged)]),
+      done && h('div', { class: 'stack tight', role: 'status' }, done.problems.length ? note('danger', h('div', { class: 'strong' }, t('Some endpoints were not changed')), h('ul', {}, done.problems.map((item) => h('li', { key: item.slug, class: 'break' }, h('strong', {}, item.slug), `: ${t(item.error)}`, Object.entries(item.fields || {}).map(([name, message]) => ` · ${name}: ${t(message)}`))))) : note('success', t('Applied: {created} new, {updated} changed', { created: done.create.length, updated: done.update.length })),
+        done.missingVariables.length > 0 && note('warning', t('These secrets were left empty: {list}', { list: done.missingVariables.join(', ') }))),
+      entry.failed && !entry.errors.text && h('div', { class: 'error', role: 'alert' }, entry.failed),
+      h('div', { class: 'row' }, h('button', { type: 'submit', class: `btn ${plan && !nothing ? 'primary' : ''}`, disabled: entry.saving || !value.text.trim() }, entry.saving ? t('Working…') : plan && !nothing ? t('Apply') : t('Compare'))))));
+}
+export function settingsScreen() {
+  const { storage } = state;
+  const entry = form('retention', { maxAgeDays: 0, maxRequests: 0, maxMegabytes: 0, ...(storage && storage.retention) });
+  const save = () => submit(entry, async (value) => { const fresh = await api.patch('/storage/retention', value); await loadStorage(); state.retention = state.storage.retention; return { ...value, ...(fresh && fresh.maxAgeDays !== undefined ? fresh : {}) }; });
+  return h('div', { class: 'page narrow' }, h('h1', {}, t('Settings')),
+    h('section', { class: 'card stack' }, h('h2', {}, t('Appearance')),
+      h('div', { class: 'row wrap' }, h('span', { class: 'grow' }, t('Theme')), segmented(t('Theme'), theme(), [['system', t('Like the system')], ['light', t('Light')], ['dark', t('Dark')]], (value) => { setTheme(value); update(); })),
+      h('div', { class: 'row wrap' }, h('span', { class: 'grow' }, t('Language')), segmented(t('Language'), languageChoice, [['auto', t('Like the browser')], ['en', 'English'], ['pt-BR', 'Português']], (value) => { setLanguage(value); update(); }))),
+    configFile(),
+    !storage ? loading() : [
+      h('form', { class: 'card stack', onsubmit: (event) => { event.preventDefault(); save(); } }, h('div', {}, h('h2', {}, t('How long history is kept')), h('p', { class: 'small muted' }, t('The oldest requests above any of these limits are deleted. 0 means no limit. Pinned requests are always kept.'))),
+        retentionFields(entry.value, entry.errors, (name) => (v) => edit(entry, (f) => { f[name] = numeric(v); })), saveBar(entry, save)),
+      h('section', { class: 'card stack' }, h('div', { class: 'row wrap' }, h('div', { class: 'grow' }, h('h2', {}, t('Storage')), h('p', { class: 'small muted' }, t('{used} in use, {total} on disk', { used: bytes(storage.usedBytes), total: bytes(storage.totalBytes) }))),
+        button(state.busy.compact ? t('Working…') : t('Free unused space'), () => mutate(async () => { await api.post('/storage/compact'); await loadStorage(); }, { busy: 'compact', done: t('Unused space was freed') }), { disabled: state.busy.compact }),
+        button(state.busy.backup ? t('Working…') : t('Make a backup'), async () => { const result = await mutate(() => api.post('/storage/backup'), { busy: 'backup' }); if (result) set({ backup: result.file }); }, { disabled: state.busy.backup })),
+      state.backup && note('success', t('Backup saved in'), h('div', {}, h('code', { class: 'break' }, state.backup))),
+      storage.largestEndpoints.length > 0 && h('div', { class: 'card inset flush' }, storage.largestEndpoints.map((item) => h('a', { key: item.id, class: 'list-row', href: href('endpoint', { id: item.id, tab: 'settings' }) }, h('span', { class: 'grow ellipsis' }, item.name), h('span', { class: 'muted small' }, plural(item.requests, '{n} request', '{n} requests')), h('span', { class: 'mono' }, bytes(item.bytes)))))),
+    ]);
+}

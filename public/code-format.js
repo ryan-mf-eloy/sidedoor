@@ -3,20 +3,20 @@
 // editable fields use the same safe representation.
 
 const COLORS = {
-  key: '#6a9fd4',
-  string: '#8fb98a',
-  boolean: '#b28de0',
-  null: '#e5675c',
-  number: '#d69a3c',
-  punctuation: '#8a837a',
-  tag: '#78a8df',
-  attribute: '#d69a3c',
-  comment: '#6a655c',
-  keyword: '#b28de0',
-  variable: '#e8b88a',
-  operator: '#8a837a',
-  text: '#c2bbb0',
-  template: '#e8b88a',
+  key: 'var(--code-key)',
+  string: 'var(--code-string)',
+  boolean: 'var(--code-keyword)',
+  null: 'var(--code-null)',
+  number: 'var(--code-number)',
+  punctuation: 'var(--code-punct)',
+  tag: 'var(--code-key)',
+  attribute: 'var(--code-number)',
+  comment: 'var(--code-punct)',
+  keyword: 'var(--code-keyword)',
+  variable: 'var(--code-template)',
+  operator: 'var(--code-punct)',
+  text: 'var(--text-1)',
+  template: 'var(--code-template)',
 };
 
 const LANGUAGE_LABELS = {
@@ -451,7 +451,7 @@ function restoreTemplates(markup, tokens) {
   return markup.replace(/\uE000(?:<span[^>]*>)?(\d+)(?:<\/span>)?\uE001/g, (match, index) => {
     const entry = tokens[index];
     if (!entry) return match;
-    return `<span style="color:${COLORS.template};font-weight:600;${entry.complete ? '' : 'text-decoration:underline wavy rgba(232,184,138,.72);text-underline-offset:3px;'}">${escCode(entry.token)}</span>`;
+    return `<span style="color:${COLORS.template};font-weight:600;${entry.complete ? '' : 'text-decoration:underline wavy var(--code-template);text-underline-offset:3px;'}">${escCode(entry.token)}</span>`;
   });
 }
 
@@ -477,9 +477,9 @@ export function codeStatus(value, requested = 'auto') {
   const presentation = formatCode(value, requested);
   if (!presentation.source.trim()) return { ...presentation, text: `${presentation.label} ready` };
   if (!presentation.valid) return { ...presentation, text: `Line ${presentation.line}, col ${presentation.column} · ${presentation.message}` };
-  if (presentation.language === 'graphql') return { ...presentation, text: 'GraphQL structure balanced — validating SDL' };
+  if (presentation.language === 'graphql') return { ...presentation, text: '' };
   if (presentation.language === 'xml') return { ...presentation, text: 'Valid XML' };
   if (presentation.language === 'html') return { ...presentation, text: 'Valid HTML' };
   if (presentation.language === 'json') return { ...presentation, text: 'Valid JSON' };
-  return { ...presentation, text: `${presentation.label} formatted` };
+  return { ...presentation, text: '' };
 }
