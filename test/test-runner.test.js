@@ -2,6 +2,7 @@
 // failure says, and that nothing leaks from one test or into a report.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { createHmac } from 'node:crypto';
 import http from 'node:http';
 import { WebSocketServer } from 'ws';
 import { TestRunError, startSidegate } from '../src/sdk.js';
@@ -10,6 +11,8 @@ import { CookieJar } from '../src/tests/cookies.js';
 import { duration, normalize, shortTest } from '../src/tests/definition.js';
 import { isCredentialName } from '../src/tests/names.js';
 import { html, junit } from '../src/tests/report.js';
+
+const signedBy = (secret, header, body) => { const [, time, given] = /t=(\d+),v1=(\w+)/.exec(header || '') || []; return !!given && given === createHmac('sha256', secret).update(`${time}.${body}`).digest('hex'); };
 
 let sg;
 let shop;
@@ -35,7 +38,7 @@ before(async () => {
     if (url.pathname === '/slow') { setTimeout(() => res.end('late'), 2000).unref(); return undefined; }
     if (url.pathname === '/eventually') return json(res, 200, { done: ++ready >= 3 });
     if (url.pathname === '/broken') return json(res, 500, { error: 'down' });
-    if (url.pathname === '/hook') { const { id } = JSON.parse(body); const again = seen.has(id); seen.add(id); return json(res, /bad/.test(req.headers['stripe-signature'] || 'bad') ? 400 : 200, { again }); }
+    if (url.pathname === '/hook') { const { id } = JSON.parse(body); const again = seen.has(id); seen.add(id); return json(res, signedBy('whsec_app_secret', req.headers['stripe-signature'], body) ? 200 : 400, { again }); }
     if (url.pathname === '/checkout') { const answer = await fetch(`${sg.url}/payments/charges`, { method: 'POST', headers: { 'content-type': 'application/json' }, body }); return json(res, answer.status, { order: 'o_9', charge: await answer.json() }); }
     return json(res, 404, {});
   });
