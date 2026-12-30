@@ -775,7 +775,7 @@ export function createApiRouter() {
   r.get('/saved-filters', ({ ctx }) => ctx.store.getSavedFilters());
   r.put('/saved-filters', ({ ctx, body }) => ctx.store.setSavedFilters(body.filters));
   r.post('/events/simulate', ({ ctx, body }) => simulateDeliveries(ctx, body));
-  r.post('/events/send', ({ ctx, body }) => sendProviderEvent(ctx, body));
+  r.post('/events/send', async ({ ctx, body }) => { const { sentHeaders: _sentHeaders, ...sent } = await sendProviderEvent(ctx, body); return sent; });
 
   // ---------- scenarios ----------
   r.post('/endpoints/:id/scenarios', ({ ctx, params, body }) => {

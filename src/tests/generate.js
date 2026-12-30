@@ -34,6 +34,15 @@ export function fromRequests(requests, endpointFor, { name } = {}) {
       steps.push({ type: 'expect', name: short(`${ep.name} receives ${request.method} ${path}`), endpoint: ep.slug, method: request.method, path, where: body.ok && body.value ? telling(body.value).map(([key, value]) => ({ field: 'body', key, op: 'equals', value: String(value) })) : [], withinMs: 5000 });
     }
   }
+  // The same call several times is one step that counts, or a single call would do.
+  const once = [];
+  for (const step of steps) {
+    const { checks: _checks, ...what } = step;
+    const same = step.type === 'expect' && once.find((other) => other.key === JSON.stringify(what));
+    if (same) same.step.exactly = (same.step.exactly || 1) + 1; else once.push({ key: JSON.stringify(what), step });
+  }
+  steps.length = 0;
+  steps.push(...once.map((item) => item.step));
   return { name: name || (steps.length === 1 ? steps[0].name : `Recorded flow of ${steps.length} steps`), steps };
 }
 
@@ -59,14 +68,15 @@ export const EXAMPLES = [
     id: 'webhook', title: 'Test a webhook handler', text: 'Send a signed event twice and check that your app handles it only once.',
     test: { name: 'A repeated event is handled once', suite: 'Webhooks', description: 'Sends the event to your app directly. Set the address and the signing secret your app expects.', variables: { baseUrl: 'http://localhost:3000', signingSecret: 'whsec_test' },
       steps: [
-        { name: 'Send the event three times', event: 'stripe payment_intent.succeeded', to: '{{baseUrl}}/webhooks/stripe', secret: '{{signingSecret}}', duplicates: 2 },
-        { name: 'The payment is recorded', request: 'GET {{baseUrl}}/payments', retry: { within: '5s', every: '500ms' }, checks: [{ status: 200 }, { body: { length: 1 } }] },
+        { name: 'Send the event three times', event: 'stripe payment_intent.succeeded', to: '{{baseUrl}}/webhooks/stripe', secret: '{{signingSecret}}', duplicates: 2, save: { eventId: 'result.sent.id' } },
+        { name: 'One payment is recorded', request: 'GET {{baseUrl}}/payments?event={{eventId}}', retry: { within: '5s', every: '500ms' }, checks: [{ status: 200 }, { body: { length: 1 } }] },
         { name: 'A wrong signature is refused', event: 'stripe payment_intent.succeeded', to: '{{baseUrl}}/webhooks/stripe', secret: 'wrong', checks: [{ status: { '>=': 400 } }] },
       ] },
   },
   {
     id: 'provider', title: 'Test how your app uses another API', text: 'Your app calls a mock. Check what it sent, then make the mock fail and see what happens.',
-    test: { name: 'Checkout survives a refused charge', suite: 'Checkout', description: 'Needs a mock with the slug "payments" and a response called "Declined". Point your app to it instead of the real provider.', variables: { baseUrl: 'http://localhost:3000' },
+    mock: { name: 'Payments', slug: 'payments', method: 'POST', path: '/charges', scenarios: [{ name: 'Approved', status: 201, body: { id: 'ch_{{uuid}}', status: 'paid' } }, { name: 'Declined', status: 402, body: { error: 'card_declined' } }] },
+    test: { name: 'Checkout survives a refused charge', suite: 'Checkout', description: 'Uses the mock "payments". Point your app to its address instead of the real provider.', variables: { baseUrl: 'http://localhost:3000' },
       steps: [
         { name: 'Buy something', request: 'POST {{baseUrl}}/checkout', body: { amount: 4990 }, checks: [{ status: 200 }] },
         { name: 'The provider was charged once', expect: 'payments', method: 'POST', where: [{ when: 'body', key: 'amount', value: '4990' }], exactly: 1, within: '5s' },

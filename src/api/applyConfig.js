@@ -18,7 +18,7 @@ export async function applyConfig(call, store, doc, { workspaceId, prune = false
     }
   }
   // Tests come last: they speak about the endpoints above.
-  const tests = testChanges(store, workspaceId, doc, { prune: prune && !problems.length, env });
+  const tests = testChanges(store, workspaceId, doc, { prune: prune && !problems.length, env, missing });
   store.tx(() => { for (const item of [...tests.create, ...tests.update, ...tests.remove]) item.apply(); });
   // Nothing is deleted on the strength of a file that has mistakes.
   if (problems.length) plan.remove = [];

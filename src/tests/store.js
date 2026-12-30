@@ -2,6 +2,7 @@
 import { newId } from '../lib/ids.js';
 import { getAppState, setAppState } from '../db.js';
 import { MASK } from '../lib/secrets.js';
+import { allSteps } from './definition.js';
 
 const parse = (text, fallback) => { try { return JSON.parse(text) ?? fallback; } catch { return fallback; } };
 const MAX_DETAIL = 2 * 1024 * 1024;
@@ -10,6 +11,8 @@ const testRow = (row) => row && {
   id: row.id, workspaceId: row.workspace_id, version: row.version, position: row.position, createdAt: row.created_at, updatedAt: row.updated_at, nextRunAt: row.next_run_at,
   ...parse(row.definition, {}), name: row.name, suite: row.suite, enabled: !!row.enabled, everyMinutes: row.every_minutes,
 };
+// What a test leaves behind for the one that uses it.
+export const gives = ({ steps }) => [...new Set([...allSteps({ steps })].flatMap((step) => [...(step.save || []).map((item) => item.name), ...(step.type === 'set' ? Object.keys(step.values || {}) : [])]))];
 const environmentRow = (row) => row && { id: row.id, workspaceId: row.workspace_id, name: row.name, variables: parse(row.variables, {}).items || [] };
 const runRow = (row) => row && {
   id: row.id, workspaceId: row.workspace_id, trigger: row.trigger, label: row.label, status: row.status, environment: row.environment, message: row.message,

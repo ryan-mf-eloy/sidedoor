@@ -54,20 +54,23 @@ export class Tests {
 
   jobs() { return [...(this.current ? [this.current] : []), ...this.queue]; }
 
-  select(workspaceId, { testIds, names, suites, tags }) {
+  select(workspaceId, { testIds, names, suites, tags, off = false }) {
     const all = this.store.list(workspaceId);
     if (testIds || names) {
       return [...(testIds || []).map((id) => all.find((test) => test.id === id) || missing(id)), ...(names || []).map((name) => this.store.byName(workspaceId, name) || missing(name))];
     }
     const lower = (list) => list.map((item) => item.toLowerCase());
-    return all.filter((test) => test.enabled && (!suites || lower(suites).includes(test.suite.toLowerCase())) && (!tags || lower(tags).some((tag) => lower(test.tags || []).includes(tag))));
+    return all.filter((test) => test.enabled !== off && (!suites || lower(suites).includes(test.suite.toLowerCase())) && (!tags || lower(tags).some((tag) => lower(test.tags || []).includes(tag))));
   }
 
   // → the run, which goes on in the background. See wait().
   run({ workspaceId, testIds, names, suites, tags, definition, environmentId, environment, variables = {}, bail = false, destinations = null, secrets = null, trigger = 'manual', label }) {
     if (this.stopped) throw new ApiError(503, 'Sidegate is closing');
     const tests = definition ? [definition] : this.select(workspaceId, { testIds, names, suites, tags });
-    if (!tests.length) throw new ApiError(400, 'There is no test to run', { tests: 'Nothing matches' });
+    if (!tests.length) {
+      const off = !definition && (suites || tags || !testIds) && this.select(workspaceId, { suites, tags, off: true }).length;
+      throw new ApiError(400, off ? 'Every test that matches is turned off. Turn one on, or run it by itself' : 'There is no test to run', { tests: off ? 'Turned off' : 'Nothing matches' });
+    }
     const env = environment !== undefined ? this.store.environmentByName(workspaceId, environment) : environmentId !== undefined ? environmentId && this.store.environment(environmentId) : this.store.activeEnvironment(workspaceId);
     if ((environment || environmentId) && (!env || env.workspaceId !== workspaceId)) throw new ApiError(400, `There is no environment "${environment || environmentId}"`, { environment: 'Not found' });
     const items = tests.flatMap((test) => (test.data && test.data.length ? test.data.map((row, i) => ({ testId: test.id, definition: test, values: row, row: rowLabel(row, i) })) : [{ testId: test.id, definition: test, values: {} }]));

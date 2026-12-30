@@ -26,7 +26,7 @@ export function renderEvent({ provider, type, body, headers = {}, query = {}, li
   return { found, payload, params, extra };
 }
 
-export async function sendProviderEvent(ctx, { provider, type, endpointId, target, body, headers = {}, query = {}, secret, sign = true, method = 'POST', path = '', authenticate = true, literal = false, tamper = false, find }) {
+export async function sendProviderEvent(ctx, { provider, type, endpointId, target, body, headers = {}, query = {}, secret, sign = true, method = 'POST', path = '', authenticate = true, literal = false, tamper = false, find, signedAgoMs = 0 }) {
   const { found, payload, params, extra } = renderEvent({ provider, type, body, headers, query, literal, find });
   const ep = endpointId ? ctx.store.getEndpoint(endpointId) : null;
   if (endpointId && !ep) throw new ApiError(404, 'Endpoint not found');
@@ -50,7 +50,7 @@ export async function sendProviderEvent(ctx, { provider, type, endpointId, targe
     : ep && hmac.enabled && hmac.secret ? hmac : null;
   let signed = false;
   if (sign && signing && HMAC_PRESETS[signing.provider] && HMAC_PRESETS[signing.provider].scheme !== 'discord') {
-    Object.assign(extra, buildOutboundHmacHeaders(signing, { body: payload, url: to + search, query: Object.fromEntries(params) }));
+    Object.assign(extra, buildOutboundHmacHeaders(signing, { body: payload, url: to + search, query: Object.fromEntries(params), now: Date.now() - signedAgoMs }));
     signed = true;
   }
   const tag = randomUUID();
@@ -59,7 +59,7 @@ export async function sendProviderEvent(ctx, { provider, type, endpointId, targe
   const captured = own && ctx.tags.get(tag) ? ctx.store.getRequest(ctx.tags.get(tag)) : null;
   ctx.tags.delete(tag);
   return {
-    ok: sent.ok, status: sent.ok ? sent.status : null, error: sent.error, durationMs: sent.durationMs, target: sent.target, signed, sentBody: payload,
+    ok: sent.ok, status: sent.ok ? sent.status : null, error: sent.error, durationMs: sent.durationMs, target: sent.target, signed, sentBody: payload, sentHeaders: extra,
     headers: sent.headers, body: sent.text == null ? null : sent.text.slice(0, 40_000), requestId: captured ? captured.id : null, outcome: captured ? captured.outcome : null, signature: captured ? captured.signature : null,
   };
 }

@@ -20,9 +20,9 @@ const names = (description) => list(str({ maxLength: 200 }), { maxItems: 200, de
 
 const SYNTAX = `A test is { name, suite, tags, variables: {…}, data: [rows], timeout: "1m", retries, steps: […], cleanup: […] }. Steps:
 { request: "POST {{baseUrl}}/orders", headers, query, body: {…} | form | graphql, auth: { type: "bearer", token: "{{token}}" }, checks, save: { orderId: "body.id" }, retry: { within: "5s", every: "500ms" }, times, concurrency }
-{ event: "stripe payment_intent.succeeded", to: "<slug of a webhook, or address>", secret, duplicates, shuffle, badSignatures } sends a signed event
-{ expect: "<slug>", method, path, where: [{ when: "body", key: "id", value: "{{orderId}}" }], exactly: 1, within: "5s" } waits until a webhook or mock was called
-{ mock: "<slug>", route: "POST /charges", respond: "<name of a response>" } or fail: 2, or reset: true changes a mock for the rest of the test
+{ event: "stripe payment_intent.succeeded", to: "<slug of a webhook, or address>", secret, duplicates, shuffle, badSignatures, signedAgo: "10m", save: { eventId: "result.sent.id" } } sends a signed event
+{ expect: "<slug>", method, path, where: [{ when: "body", key: "id", value: "{{orderId}}" }], exactly: 1, within: "5s", watch: "1s" } waits until a webhook or mock was called
+{ mock: "<slug>", route: "POST /charges", respond: "<name of a response>" } or fail: 2 with status: 503, or reset: true changes a mock for the rest of the test
 { wait: "2s" }, { set: { a: 1 } }, { check: [{ "variable.a": 1 }] }, { websocket: "<slug or ws address>", messages: [{ send, expect }] }, { test: "<other test>" }, { group: [steps], each: [list], parallel }
 checks is a list such as [{ status: 201 }, { "body.id": { exists: true } }, { "body.total": { ">": 10 } }, { "header.content-type": { contains: "json" } }, { time: { "<": 500 } }, { body: { matches: {…} } }]. Every step takes name, when, delay, continueOnFailure. {{sidegate}} is the address of the mocks; {{uuid}}, {{now}} and {{fake.email}} make values.`;
 
@@ -210,8 +210,8 @@ export const testTools = [
   },
   {
     name: 'import_tests', scopes: ['build'], annotations: WRITE, title: 'Import tests',
-    description: 'Creates tests from a Postman, Insomnia, Hoppscotch or Bruno file, an OpenAPI description, a HAR recording, a .http file or curl commands. Common assertions become checks. preview shows what would be created. split "request" makes one test per request instead of one per folder.',
-    routes: ['POST /tests/import/preview', 'POST /tests/import'], input: obj({ workspaceId: str(), text: text(), preview: bool(), suite: str({ maxLength: 120 }), split: oneOf(['folder', 'request']), names: names('Only these tests') }, ['text']),
+    description: 'Creates tests from a Postman, Insomnia, Hoppscotch or Bruno file, an OpenAPI description, a HAR recording, a .http file or curl commands. Common assertions become checks. preview shows what would be created. split makes one test per folder, per request, or of the whole collection.',
+    routes: ['POST /tests/import/preview', 'POST /tests/import'], input: obj({ workspaceId: str(), text: text(), preview: bool(), suite: str({ maxLength: 120 }), split: oneOf(['folder', 'request', 'collection']), names: names('Only these tests') }, ['text']),
     needsFor: (args, api) => need(importOutlook(args, api)),
     guard(args, api) {
       const found = importOutlook(args, api);

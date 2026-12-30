@@ -13,7 +13,7 @@ export const testFields = {
 const names = (description) => list(str({ maxLength: 200 }), { maxItems: 1000, description });
 export const selection = { testIds: names('Ids of tests'), names: names('Names of tests'), suites: names('Every test of these suites'), tags: names('Every test with one of these tags') };
 export const runOptions = { ...selection, environment: str({ description: 'Name of the environment; the active one when left out' }), environmentId: nullable(str()), variables: { type: 'object', description: 'Values that win over all others' }, bail: bool({ description: 'Stop after the first test that fails' }), destinations: list(str({ maxLength: 500 }), { maxItems: 100, description: 'Origins outside this computer that the run may send to, such as https://api.example.com. No limit when left out' }), secrets: list(str({ maxLength: 100 }), { maxItems: 500, description: 'Secrets of the environment that the run may use, by name. All of them when left out' }) };
-const source = { text: text({ maxLength: 30_000_000 }), workspaceId: str(), suite: str({ maxLength: 120 }), split: { type: 'string', enum: ['folder', 'request'] } };
+const source = { text: text({ maxLength: 30_000_000 }), workspaceId: str(), suite: str({ maxLength: 120 }), split: { type: 'string', enum: ['folder', 'request', 'collection'] } };
 
 const test = (action, summary, body = none, extra = {}) => ({ summary, entity: 'test', action, body, ...extra });
 const env = (action, summary, body = none, extra = {}) => ({ summary, entity: 'test-environment', action, body, ...extra });

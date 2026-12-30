@@ -1,6 +1,6 @@
 // Variables of a running test, and texts filled in with them. The layers, from the
 // first that is asked to the last: what the run was given, the current loop, saved
-// values, the row, the test, the environment. A reused test adds layers of its own.
+// values, the row, the environment, the test. A reused test adds layers of its own.
 import { evaluate, render } from '../lib/template.js';
 import { byPath } from './checks.js';
 import { StepError } from './errors.js';
@@ -79,6 +79,11 @@ export class Variables {
   }
 
   get context() { return { find: (name) => this.find(name) }; }
+  // For an address, a header or a key, where a brace without its end is a mistake.
+  line(value) {
+    if (/\{\{/.test(String(value).replace(/\{\{[^{}]+\}\}/g, ''))) throw new StepError(`"${String(value).slice(0, 100)}" has a {{ without its end`);
+    return this.text(value);
+  }
   text(value, options = {}) { return render(value, this.context, { strict: true, open: true, ...options }); }
   // Keeps the type when a text is one variable and nothing else.
   value(input) {
@@ -93,7 +98,7 @@ export class Variables {
     if (input && typeof input === 'object') return Object.fromEntries(Object.entries(input).map(([key, item]) => [this.text(key), this.value(item)]));
     return input;
   }
-  map(object) { return Object.fromEntries(Object.entries(object || {}).map(([key, value]) => [this.text(key), this.text(String(value))])); }
+  map(object) { return Object.fromEntries(Object.entries(object || {}).map(([key, value]) => [this.line(key), this.line(String(value))])); }
 }
 
 // Credentials in an address, by the name of the parameter.

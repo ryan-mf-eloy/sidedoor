@@ -59,11 +59,33 @@ const literal = (source) => {
 };
 const pathOf = (text) => text.replace(/\?\./g, '.').replace(/\[['"]([^'"]+)['"]\]/g, (_all, key) => (/^[\w$-]+$/.test(key) ? `.${key}` : `["${key}"]`)).replace(/^\./, '');
 
-// → { checks, save, set, unknown }
+// Takes out `if`, `for`, `while` and `switch` with their bodies.
+function withoutBlocks(code, take) {
+  let out = '';
+  let at = 0;
+  for (const found of code.matchAll(/\b(?:if|for|while|switch)\s*\(/g)) {
+    if (found.index < at) continue;
+    let i = found.index + found[0].length;
+    const close = (open, end) => { for (let depth = 1; i < code.length && depth; i++) { const c = code[i]; if (c === '"' || c === "'" || c === '`') { for (i++; i < code.length && code[i] !== c; i++) if (code[i] === '\\') i++; } else if (c === open) depth++; else if (c === end) depth--; } };
+    const body = () => { while (/\s/.test(code[i] || '')) i++; if (code[i] === '{') { i++; close('{', '}'); } else { while (i < code.length && code[i] !== ';' && code[i] !== '\n') i++; i++; } };
+    close('(', ')');
+    body();
+    for (let more = /^\s*else\b(?:\s*if\s*\()?/.exec(code.slice(i, i + 200)); more; more = /^\s*else\b(?:\s*if\s*\()?/.exec(code.slice(i, i + 200))) { i += more[0].length; if (more[0].endsWith('(')) close('(', ')'); body(); }
+    out += code.slice(at, found.index);
+    take(code.slice(found.index, i));
+    at = i;
+  }
+  return out + code.slice(at);
+}
+
+// → { checks, save, set, unknown, lines }: how much could not be read, and what
 export function readScript(source) {
-  const out = { checks: [], save: [], set: {}, unknown: 0 };
+  const out = { checks: [], save: [], set: {}, unknown: 0, lines: [] };
   let code = (Array.isArray(source) ? source.join('\n') : String(source || '')).replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '').replace(/([;{}\s])\/\/[^\n]*$/gm, '$1');
   if (!code.trim()) return out;
+  // What is only true sometimes would be wrong as a check that is always made.
+  const sometimes = [];
+  code = withoutBlocks(code, (block) => { sometimes.push(...block.split('\n').filter((line) => /expect|\.to\.|\.set\(/.test(line)).map((line) => line.trim())); });
   const JSON_CALL = String.raw`(?:(?:pm|insomnia|hopp|pw|bru)?\.?(?:response\.json\(\)|response\.body)|JSON\.parse\((?:responseBody|(?:pm|insomnia)\.response\.text\(\))\)|res\.getBody\(\)|res\.body|response\.data)`;
   // Names given to the body of the answer, or to a part of it.
   const bodies = new Map();
@@ -169,7 +191,8 @@ export function readScript(source) {
   });
   // What is left once the wrapping is gone is what could not be read.
   const rest = code.replace(/(?:pm|insomnia|bru|pw|hopp)?\.?test\(\s*(["'`])(?:(?!\1)[\s\S])*\1\s*,\s*(?:async\s*)?(?:function\s*\w*\s*\([^)]*\)|\([^)]*\)\s*=>)\s*\{?/g, '').replace(/console\.\w+\([^\n]*\);?/g, '').replace(/['"]use strict['"];?/g, '');
-  out.unknown = rest.split('\n').filter((line) => /[A-Za-z]/.test(line)).length;
+  out.lines = [...sometimes, ...rest.split('\n').filter((line) => /[A-Za-z]/.test(line)).map((line) => line.trim())];
+  out.unknown = out.lines.length;
   return out;
 }
 
@@ -184,7 +207,7 @@ const authOf = (auth) => {
 
 // Collects tests while a document is read.
 class Plan {
-  constructor(name, suite) { this.name = String(name || 'Imported').slice(0, 120); this.suite = suite || this.name; this.tests = []; this.environments = []; this.warnings = []; this.unread = 0; this.files = 0; this.tags = 0; this.others = 0; this.fill = new Set(); this.unsupported = new Set(); }
+  constructor(name, suite) { this.name = String(name || 'Imported').slice(0, 120); this.suite = suite || this.name; this.tests = []; this.environments = []; this.warnings = []; this.unread = 0; this.lines = []; this.files = 0; this.tags = 0; this.others = 0; this.fill = new Set(); this.unsupported = new Set(); }
   test(name, steps, extra = {}) {
     if (!steps.length) return;
     for (let at = 0; at < steps.length; at += MAX_STEPS) {
@@ -196,16 +219,49 @@ class Plan {
     const before = readScript(scripts.before);
     const after = readScript(scripts.after);
     this.unread += before.unknown + before.checks.length + after.unknown;
+    this.lines.push(...before.lines, ...after.lines);
     const { auth, ...rest } = step;
     if (auth && auth.unsupported) this.unsupported.add(auth.unsupported);
     const main = { ...rest, ...(auth && !auth.unsupported ? { auth } : {}), ...(after.checks.length ? { checks: after.checks } : {}), ...(after.save.length ? { save: after.save } : {}) };
     return [...(Object.keys(before.set).length ? [{ type: 'set', name: `Before ${step.name || 'the request'}`.slice(0, 200), values: before.set }] : []), main, ...(Object.keys(after.set).length ? [{ type: 'set', name: `After ${step.name || 'the request'}`.slice(0, 200), values: after.set }] : [])];
   }
   environment(name, variables) { const list = variables.filter((v) => v.name).map((v) => ({ ...v, name: variableName(v.name) })); const seen = new Map(list.map((v) => [v.name, v])); if (seen.size) this.environments.push({ name: String(name || 'Imported').slice(0, 120), variables: [...seen.values()] }); }
+  // Tests know nothing of each other here. One that needs what another saves, such as
+  // the token of a sign-in, begins with that other one.
+  connect() {
+    const giver = new Map();
+    const words = (value) => new Set([...JSON.stringify(value).matchAll(/\{\{\s*([A-Za-z_][\w-]*)/g)].map((m) => m[1]));
+    const told = [];
+    for (const test of this.tests) {
+      const own = new Set(test.steps.flatMap((step) => [...(step.save || []).map((item) => item.name), ...Object.keys(step.type === 'set' ? step.values : {})]));
+      const first = new Map();
+      for (const name of words(test.steps)) if (!own.has(name) && giver.has(name) && giver.get(name) !== test) first.set(giver.get(name), name);
+      if (first.size) { test.steps = [...[...first.keys()].map((other) => ({ type: 'test', name: `First: ${other.name}`.slice(0, 200), test: other.name })), ...test.steps]; told.push(...[...first].map(([other, name]) => `“${test.name}” begins with “${other.name}”, which saves {{${name}}}`)); }
+      for (const name of own) if (!giver.has(name)) giver.set(name, test);
+    }
+    if (told.length) this.warnings.push(`${told.slice(0, 5).join('. ')}${told.length > 5 ? `, and ${told.length - 5} more like this` : ''}.`);
+  }
+  // Values of a whole collection are defaults of each test that uses them; an
+  // environment with the same names wins. What is private goes into one.
+  defaults(variables) {
+    const open = new Map(variables.filter((v) => v.name && !v.secret).map((v) => [variableName(v.name), v.value]));
+    for (const test of this.tests) {
+      const used = {};
+      const take = (value) => { for (const [, name] of JSON.stringify(value).matchAll(/\{\{\s*([A-Za-z_][\w-]*)/g)) if (open.has(name) && !Object.hasOwn(used, name)) { used[name] = open.get(name); take(used[name]); } };
+      take(test.steps);
+      if (Object.keys(used).length) test.variables = { ...used, ...test.variables };
+    }
+    this.environment(this.name, variables.filter((v) => v.secret));
+  }
   // Steps grouped by folder, or one test per request.
-  group(name, items, split) { if (split === 'request') for (const steps of items) this.test(steps.find((s) => s.type === 'request')?.name || name, steps); else this.test(name, items.flat()); }
+  group(name, items, split) {
+    if (split === 'collection') { this.whole ||= []; this.whole.push(...items.flat()); return; }
+    if (split === 'request') for (const steps of items) this.test(steps.find((s) => s.type === 'request')?.name || name, steps); else this.test(name, items.flat());
+  }
   finish(empty) {
-    if (this.unread) this.warnings.push(`${this.unread} ${this.unread === 1 ? 'line' : 'lines'} of script could not be turned into checks. Look for them in the original and add what is missing.`);
+    if (this.whole) this.test(this.name, this.whole);
+    this.connect();
+    if (this.unread) this.warnings.push(`${this.unread} ${this.unread === 1 ? 'line' : 'lines'} of script could not be turned into checks. Look for them in the original and add what is missing.${this.lines.length ? ` ${this.lines.slice(0, 3).map((line) => `“${line.length > 90 ? `${line.slice(0, 90)}…` : line}”`).join(', ')}${this.lines.length > 3 ? ' and others' : ''}` : ''}`);
     if (this.files) this.warnings.push(`${this.files} ${this.files === 1 ? 'request sends a file' : 'requests send files'}, which cannot be read from here. Put the content in by hand.`);
     if (this.tags) this.warnings.push(`${this.tags} template tags of Insomnia ({% … %}) have no counterpart. Replace them with variables.`);
     if (this.others) this.warnings.push(`${this.others} ${this.others === 1 ? 'item was' : 'items were'} left out: only HTTP requests are read`);
@@ -236,6 +292,7 @@ function postman(doc, { split }) {
   const plan = new Plan(doc.info.name);
   const visit = (item, path, auth, before, after) => {
     const own = [];
+    let first = 0; // where its tests belong: a sign-in at the top comes before the folders
     for (const child of item.item || []) {
       const inherited = child.auth && child.auth.type !== 'inherit' ? child.auth : auth;
       if (child.item) { visit(child, [...path, child.name], inherited, [...before, ...scriptOf(child, 'prerequest')], [...after, ...scriptOf(child, 'test')]); continue; }
@@ -244,14 +301,20 @@ function postman(doc, { split }) {
       const url = typeof request.url === 'string' ? request.url : request.url ? request.url.raw || wholeUrl(request.url) : '';
       const inPath = Object.fromEntries((request.url && request.url.variable || []).map((v) => [v.key, templates(v.value)]));
       const address = templates(String(url).split('#')[0]).replace(/\/:([A-Za-z_][\w-]*)/g, (all, name) => (inPath[name] ? `/${inPath[name]}` : `/{{${variableName(name)}}}`));
-      own.push(plan.step({ type: 'request', name: child.name, method: String(request.method || 'GET').toUpperCase(), url: address, headers: headerMap(request.header), ...postmanBody(request.body, plan), auth: authOf(request.auth && request.auth.type !== 'inherit' ? request.auth : inherited), followRedirects: !(child.protocolProfileBehavior && child.protocolProfileBehavior.followRedirects === false) },
-        { before: [...before, ...scriptOf(child, 'prerequest')], after: [...after, ...scriptOf(child, 'test')] }));
+      if (!own.length) first = plan.tests.length;
+      const steps = plan.step({ type: 'request', name: child.name, method: String(request.method || 'GET').toUpperCase(), url: address, headers: headerMap(request.header), ...postmanBody(request.body, plan), auth: authOf(request.auth && request.auth.type !== 'inherit' ? request.auth : inherited), followRedirects: !(child.protocolProfileBehavior && child.protocolProfileBehavior.followRedirects === false) },
+        { before: [...before, ...scriptOf(child, 'prerequest')], after: [...after, ...scriptOf(child, 'test')] });
+      if (split === 'collection') plan.group('', [steps], split); else own.push(steps);
     }
-    if (own.length) plan.group(path.length ? path.join(' / ') : plan.name, own, split);
+    if (!own.length) return;
+    const end = plan.tests.length;
+    plan.group(path.length ? path.join(' / ') : plan.name, own, split);
+    plan.tests.splice(first, 0, ...plan.tests.splice(end));
   };
   visit(doc, [], doc.auth, scriptOf(doc, 'prerequest'), scriptOf(doc, 'test'));
-  if ((doc.variable || []).length) plan.environment(plan.name, doc.variable.filter((v) => !v.disabled).map((v) => ({ name: v.key, value: templates(v.value), ...(v.type === 'secret' ? { secret: true } : {}) })));
-  return plan.finish('The collection has no requests');
+  plan.finish('The collection has no requests');
+  plan.defaults((doc.variable || []).filter((v) => !v.disabled).map((v) => ({ name: v.key, value: templates(v.value), ...(v.type === 'secret' ? { secret: true } : {}) })));
+  return plan;
 }
 function postmanEnvironment(doc) {
   const plan = new Plan(doc.name);

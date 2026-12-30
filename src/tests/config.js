@@ -44,8 +44,9 @@ function wanted(doc, { fill, unset, clear }, tests, workspaceId) {
     if (env.variables.some((item) => !item || typeof item !== 'object' || typeof item.name !== 'string')) { problems.push({ slug: `environment "${env.name}"`, error: 'Every variable needs a name' }); continue; }
     once('environment', env.name);
     const old = tests.environmentByName(workspaceId, env.name);
-    // A secret whose variable is not set stays as it is stored.
-    env.variables = env.variables.map((item) => (item.value === unset ? { ...item, value: ((old && old.variables.find((v) => v.name === item.name)) || {}).value ?? '' } : item));
+    // A secret whose variable is not set stays as it is stored. Where there is none it
+    // is left out, so that a test that needs it says so instead of sending nothing.
+    env.variables = env.variables.map((item) => (item.value === unset ? { ...item, value: ((old && old.variables.find((v) => v.name === item.name)) || {}).value } : item)).filter((item) => item.value !== undefined);
     const bad = env.variables.find((item) => !/^[A-Za-z_][\w-]*$/.test(item.name));
     if (bad) { problems.push({ slug: `environment "${env.name}"`, error: `"${bad.name}": use letters, numbers, _ and -, starting with a letter` }); continue; }
     environments.push({ env, old });

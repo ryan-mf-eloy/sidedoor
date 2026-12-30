@@ -91,7 +91,7 @@ async function nested(step, run, at) {
     const { name, definition } = run.resolveTest(run.variables.text(step.test));
     if (run.stack.includes(name)) throw new StepError(`"${name}" uses itself`);
     if (run.stack.length >= DEPTH) throw new StepError('Tests are nested too deeply');
-    const given = new Variables(run.variables).write(definition.variables);
+    const given = new Variables(run.variables).write(Object.fromEntries(Object.entries(definition.variables).filter(([key]) => !run.outside.has(key))));
     for (const [key, value] of Object.entries(step.values || {})) given.put(key, run.variables.value(value));
     const kept = new Variables(given, { keeps: true });
     given.home = kept;
@@ -229,12 +229,13 @@ export async function runTest(ctx, definition, { workspaceId, environment = [], 
   const secrets = new Secrets();
   const base = new Variables(null, { secrets });
   base.put('sidegate', `http://127.0.0.1:${ctx.ingestPort}`);
-  const surroundings = new Variables(base);
+  // What a test says is a default: the environment it runs in has the last word.
+  const own = new Variables(base).write(definition.variables);
+  const surroundings = new Variables(own);
   for (const { name, value, secret } of environment) {
     if (secret && allowedSecrets && !allowedSecrets.includes(name)) { secrets.add(value); surroundings.withhold(name); } else surroundings.write({ [name]: value }, { secret });
   }
-  const own = new Variables(surroundings).write(definition.variables);
-  const data = new Variables(own).write(row);
+  const data = new Variables(surroundings).write(row);
   const given = new Variables(data);
   for (const [name, value] of Object.entries(variables)) given.write({ [name]: value }, { secret: environment.some((item) => item.secret && item.name === name) });
   const kept = new Variables(data, { given, keeps: true });
@@ -242,7 +243,7 @@ export async function runTest(ctx, definition, { workspaceId, environment = [], 
   const timeout = new AbortController();
   const timer = setTimeout(() => timeout.abort(new Stopped(`The test took longer than ${definition.timeoutMs} ms`)), definition.timeoutMs);
   const run = {
-    ctx, workspaceId, resolveTest, secrets, variables: kept, jar: new CookieJar(), mayReach, report: onStep, stack: [definition.name], counter: { steps: 0, bytes: 0 }, later: [], touched: new Set(), seen: new Map(),
+    ctx, workspaceId, resolveTest, secrets, variables: kept, jar: new CookieJar(), mayReach, report: onStep, stack: [definition.name], counter: { steps: 0, bytes: 0 }, outside: new Set([...environment.map((item) => item.name), ...Object.keys(variables)]), later: [], touched: new Set(), seen: new Map(),
     signal: AbortSignal.any([timeout.signal, ...(signal ? [signal] : [])]),
     // Only what happens from here on counts.
     since: new Map(ctx.store.db.prepare('SELECT id, next_seq FROM endpoints WHERE workspace_id=?').all(workspaceId).map((ep) => [ep.id, ep.next_seq - 1])),

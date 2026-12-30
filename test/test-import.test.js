@@ -74,16 +74,19 @@ const POSTMAN = {
 test('a Postman collection keeps its order, folders, sign-in and variables', () => {
   const found = plan(POSTMAN);
   assert.equal(found.kind, 'postman');
-  assert.deepEqual(found.tests.map((t) => [t.name, t.suite, t.steps.length]), [['Orders / Deep', 'Shop', 1], ['Orders', 'Shop', 1], ['Shop', 'Shop', 2]].sort((a, b) => found.tests.findIndex((t) => t.name === a[0]) - found.tests.findIndex((t) => t.name === b[0])));
+  assert.deepEqual(found.tests.map((t) => [t.name, t.suite, t.steps.length]), [['Orders / Deep', 'Shop', 2], ['Orders', 'Shop', 2], ['Shop', 'Shop', 2]].sort((a, b) => found.tests.findIndex((t) => t.name === a[0]) - found.tests.findIndex((t) => t.name === b[0])));
   const root = found.tests.find((t) => t.name === 'Shop');
   assert.deepEqual(root.steps[0].values, { user: 'ana' });
   assert.deepEqual([root.steps[1].auth, root.steps[1].save[0].path, root.steps[1].bodyType], [undefined, 'token', 'json']);
-  const [create] = found.tests.find((t) => t.name === 'Orders').steps;
+  const [first, create] = found.tests.find((t) => t.name === 'Orders').steps;
+  assert.equal(first.test, 'Shop');
   assert.equal(create.url, '{{baseUrl}}/users/7/orders?x=1');
   assert.deepEqual(create.headers, { 'X-A': '1' });
   assert.deepEqual(create.auth, { type: 'bearer', token: '{{token}}' });
   assert.deepEqual(JSON.parse(create.body), { a: '1' });
-  assert.deepEqual(found.environments, [{ name: 'Shop', variables: [{ name: 'baseUrl', value: 'http://shop.test' }, { name: 'pass', value: 'x', secret: true }] }]);
+  // Shared values are defaults of each test; private ones go into an environment.
+  assert.deepEqual([root.variables, found.environments], [{ baseUrl: 'http://shop.test' }, [{ name: 'Shop', variables: [{ name: 'pass', value: 'x', secret: true }] }]]);
+  assert.equal(found.tests[0].name, 'Shop', 'the sign-in at the top comes first');
   assert.match(found.warnings[0], /^1 line of script could not be turned into checks/);
   assert.equal(plan(POSTMAN, { split: 'request', suite: 'Mine' }).tests.length, 3);
   const env = plan({ name: 'Staging', values: [{ key: 'baseUrl', value: 'http://s', enabled: true }, { key: 'k', value: '1', type: 'secret' }], _postman_variable_scope: 'environment' });
@@ -145,7 +148,9 @@ test('what is not a test is refused in words, and a bad test does not stop the o
   assert.equal(app.ctx.tests.store.list(app.store.getActiveWorkspace()).length, 0, 'a preview creates nothing');
   const twice = [];
   for (let i = 0; i < 2; i++) twice.push((await api(app, 'POST', '/tests/import', { text: JSON.stringify(POSTMAN), names: ['Orders'] })).json);
-  assert.deepEqual(twice.map((r) => [r.created[0].name, r.environments[0].name]), [['Orders', 'Shop'], ['Orders (2)', 'Shop (2)']]);
+  // What it needs comes along, also under another name the second time.
+  assert.deepEqual(twice.map((r) => [r.created.map((item) => item.name), r.environments[0].name]), [[['Shop', 'Orders'], 'Shop'], [['Shop (2)', 'Orders (2)'], 'Shop (2)']]);
+  assert.equal((await api(app, 'GET', `/tests/${twice[1].created[1].id}`)).json.steps[0].test, 'Shop (2)');
   assert.equal((await api(app, 'POST', '/tests/import', { text: '{' })).status, 400);
 });
 
@@ -160,7 +165,7 @@ test('what does not fit costs only itself, and is told', () => {
   assert.deepEqual(found.tests[0].steps.map((s) => s.name), ['Good', 'No raw', 'File']);
   const [good, raw] = found.tests[0].steps;
   assert.equal(good.url, '{{api_url}}/x');
-  assert.equal(found.environments[0].variables[0].name, 'api_url');
+  assert.deepEqual(found.tests[0].variables, { api_url: 'http://a.test' });
   assert.deepEqual(short(good.checks), [['text', 'contains', 'x'], ['text', 'not_contains', 'y']]);
   assert.deepEqual([raw.url, JSON.parse(raw.body)], ['https://a.test:8443/v1/x?q=1', { ids: ['1', '2'] }]);
   assert.deepEqual(short(raw.checks), [['body.list', 'type', 'array'], ['body.list', 'not_empty'], ['body.text', 'equals', 'Done :)']]);
@@ -199,4 +204,21 @@ test('hostile documents are read quickly', () => {
   templates('{{'.repeat(50_000));
   for (const part of ['expect(', 'expect((', 'pm.expect(a).to', "pm.expect('", 'const a = b.c;', 'pm.test("a", () => { ', 'tests["a"] = ', '{% ']) readScript(part.repeat(2_000));
   assert.ok(performance.now() - started < 5_000, `${Math.round(performance.now() - started)} ms`);
+});
+
+test('tests that need each other are connected, and what is only true sometimes is not checked always', () => {
+  const step = (name, url, exec = [], more = {}) => ({ name, request: { method: 'GET', url, ...more }, event: [{ listen: 'test', script: { exec } }] });
+  const doc = { info: { name: 'Shop' }, variable: [{ key: 'host', value: 'http://a.test' }, { key: 'pass', value: 'p', type: 'secret' }, { key: 'unused', value: '1' }], item: [
+    { name: 'Auth', item: [step('Sign in', '{{host}}/login?p={{pass}}', ["pm.environment.set('token', pm.response.json().token);"])] },
+    { name: 'Orders', item: [step('List', '{{host}}/orders', ['const d = pm.response.json();', 'if (d.items.length > 0) {', "  pm.expect(d.items[0].sku).to.be.a('string');", "} else { pm.expect(d.empty).to.be.true; }", 'pm.response.to.have.status(200);', 'for (const x of d.items) pm.expect(x.id).to.exist;'], { header: [{ key: 'Authorization', value: 'Bearer {{token}}' }] })] },
+  ] };
+  const found = plan(doc);
+  const [, orders] = found.tests;
+  assert.deepEqual([orders.steps[0].type, orders.steps[0].test], ['test', 'Auth']);
+  assert.deepEqual(short(orders.steps[1].checks), [['status', 'equals', 200]]);
+  assert.match(found.warnings.join(' '), /3 lines of script.*“pm\.expect\(d\.items\[0\]\.sku\)/);
+  assert.match(found.warnings.join(' '), /“Orders” begins with “Auth”, which saves \{\{token\}\}/);
+  assert.deepEqual([orders.variables, found.environments], [{ host: 'http://a.test' }, [{ name: 'Shop', variables: [{ name: 'pass', value: 'p', secret: true }] }]]);
+  const whole = plan(doc, { split: 'collection' });
+  assert.deepEqual([whole.tests.length, whole.tests[0].steps.length], [1, 2]);
 });

@@ -29,10 +29,10 @@ const common = {
 const auth = nullable(obj({ type: oneOf(['bearer', 'basic', 'apikey']), token: text({ maxLength: 16_384 }), user: str({ maxLength: 500 }), pass: text({ maxLength: 16_384 }), name: str(), in: oneOf(['header', 'query']) }, ['type']));
 const values = { type: 'object' };
 const TYPES = {
-  request: [{ method: oneOf(METHODS), url: str({ minLength: 1, maxLength: 8192 }), headers: headerMap(), query: headerMap(), bodyType: oneOf(BODY_TYPES), body: text(), variables: text(), auth, timeoutMs: int(50, LIMITS.waitMs), followRedirects: bool(), times: int(1, LIMITS.times), concurrency: int(1, LIMITS.concurrency) }, ['method', 'url'], ['status', 'body', 'header', 'text', 'time', 'size', 'result', 'variable']],
-  event: [{ provider: str({ maxLength: 60 }), event: str({ maxLength: 120 }), to: str({ minLength: 1, maxLength: 8192 }), path: str({ maxLength: 2000 }), headers: headerMap(), body: nullable(text()), secret: text({ maxLength: 16_384 }), sign: bool(), copies: int(1, 200), duplicates: int(0, 10), shuffle: bool(), concurrency: int(1, 20), retries: int(0, 10), badSignatures: int(0, 20) }, ['to'], ['status', 'body', 'header', 'text', 'time', 'result', 'variable']],
-  expect: [{ endpoint: str({ minLength: 1, maxLength: 200 }), method: oneOf(['', ...METHODS]), path: str({ maxLength: 2000 }), status: nullable(int(0, 599)), signature: oneOf(['', 'valid', 'invalid', 'skipped']), where: list(obj({ field: oneOf(RULE_FIELDS), key: str(), op: oneOf(RULE_OPS), value: text({ maxLength: 10_000 }) }, ['field']), { maxItems: 20 }), exactly: nullable(int(0, 10_000)), atLeast: nullable(int(0, 10_000)), atMost: nullable(int(0, 10_000)), withinMs: int(0, LIMITS.waitMs), onlyNew: bool() }, ['endpoint'], ['count', 'body', 'header', 'text', 'method', 'path', 'query', 'status', 'variable']],
-  mock: [{ endpoint: str({ minLength: 1, maxLength: 200 }), action: oneOf(['respond', 'fail', 'remember', 'reset']), route: str({ maxLength: 2000 }), response: str({ maxLength: 200 }), times: int(1, 1000), values }, ['endpoint', 'action'], []],
+  request: [{ method: oneOf(METHODS), url: str({ minLength: 1, maxLength: 8192 }), headers: headerMap(), query: headerMap(), bodyType: oneOf(BODY_TYPES), body: text(), variables: text(), auth, timeoutMs: int(50, LIMITS.waitMs), followRedirects: bool(), cookies: bool(), times: int(1, LIMITS.times), concurrency: int(1, LIMITS.concurrency) }, ['method', 'url'], ['status', 'body', 'header', 'text', 'time', 'size', 'result', 'variable']],
+  event: [{ provider: str({ maxLength: 60 }), event: str({ maxLength: 120 }), to: str({ minLength: 1, maxLength: 8192 }), path: str({ maxLength: 2000 }), headers: headerMap(), body: nullable(text()), secret: text({ maxLength: 16_384 }), sign: bool(), signedAgoMs: int(0, 366 * 86_400_000), copies: int(1, 200), duplicates: int(0, 10), shuffle: bool(), concurrency: int(1, 20), retries: int(0, 10), badSignatures: int(0, 20) }, ['to'], ['status', 'body', 'header', 'text', 'time', 'result', 'variable']],
+  expect: [{ endpoint: str({ minLength: 1, maxLength: 200 }), method: oneOf(['', ...METHODS]), path: str({ maxLength: 2000 }), status: nullable(int(0, 599)), signature: oneOf(['', 'valid', 'invalid', 'skipped']), where: list(obj({ field: oneOf(RULE_FIELDS), key: str(), op: oneOf(RULE_OPS), value: text({ maxLength: 10_000 }) }, ['field']), { maxItems: 20 }), exactly: nullable(int(0, 10_000)), atLeast: nullable(int(0, 10_000)), atMost: nullable(int(0, 10_000)), withinMs: int(0, LIMITS.waitMs), watchMs: int(0, LIMITS.waitMs), onlyNew: bool() }, ['endpoint'], ['count', 'body', 'header', 'text', 'method', 'path', 'query', 'status', 'variable']],
+  mock: [{ endpoint: str({ minLength: 1, maxLength: 200 }), action: oneOf(['respond', 'fail', 'remember', 'reset']), route: str({ maxLength: 2000 }), response: str({ maxLength: 200 }), times: int(1, 1000), status: int(200, 599), values }, ['endpoint', 'action'], []],
   wait: [{ ms: int(0, LIMITS.waitMs) }, ['ms'], []],
   set: [{ values }, ['values'], ['variable']],
   check: [{}, [], ['variable']],
@@ -115,7 +115,7 @@ function longStep(step, depth = 0) {
     else if (out.type === 'test') out.test = head;
     else if (out.type === 'group') out.steps = head;
   }
-  for (const [short, long] of [['within', 'withinMs'], ['delay', 'delayMs'], ['timeout', 'timeoutMs']]) if (short in out) { out[long] = duration(out[short]); delete out[short]; }
+  for (const [short, long] of [['within', 'withinMs'], ['delay', 'delayMs'], ['timeout', 'timeoutMs'], ['watch', 'watchMs'], ['signedAgo', 'signedAgoMs']]) if (short in out) { out[long] = duration(out[short]); delete out[short]; }
   if (typeof out.retry === 'string' || typeof out.retry === 'number') out.retry = { withinMs: duration(out.retry) };
   else if (isObject(out.retry)) out.retry = Object.fromEntries(Object.entries(out.retry).map(([key, value]) => [{ within: 'withinMs', every: 'everyMs' }[key] || key, duration(value)]));
   if (out.checks !== undefined) out.checks = checks(out.checks);
@@ -207,22 +207,24 @@ export function shortStep(step) {
   const out = {};
   if (type === 'request') {
     const { method, url, bodyType, body, variables, ...others } = rest;
-    Object.assign(out, { request: `${method} ${url}` }, without({ ...others, timeoutMs: undefined, timeout: rest.timeoutMs && spelled(rest.timeoutMs) }, { followRedirects: true, times: 1, concurrency: 1 }));
+    Object.assign(out, { request: `${method} ${url}` }, without({ ...others, timeoutMs: undefined, timeout: rest.timeoutMs && spelled(rest.timeoutMs) }, { followRedirects: true, cookies: true, times: 1, concurrency: 1 }));
     if (body && bodyType === 'graphql') out.graphql = without({ query: body, variables: variables && fromJson(variables) }, {});
     else if (body && bodyType !== 'none') out[['form', 'multipart'].includes(bodyType) ? bodyType : 'body'] = bodyType === 'text' ? body : fromJson(body);
     if (body && (bodyType === 'json' || bodyType === 'text') && kindOf(out.body) !== bodyType) out.bodyType = bodyType;
   } else if (type === 'event') {
-    const { provider, event, body, ...others } = rest;
+    const { provider, event, body, signedAgoMs, ...others } = rest;
     Object.assign(out, { event: provider ? [provider, event].filter(Boolean).join(' ') : 'custom' }, without(others, { sign: true, copies: 1, duplicates: 0, shuffle: false, concurrency: 1, retries: 0, badSignatures: 0 }));
     if (body) out.body = fromJson(body);
+    if (signedAgoMs) out.signedAgo = spelled(signedAgoMs);
   } else if (type === 'expect') {
-    const { endpoint, withinMs, where, ...others } = rest;
+    const { endpoint, withinMs, watchMs, where, ...others } = rest;
     Object.assign(out, { expect: endpoint }, without({ ...others, where: where && where.map((rule) => ({ when: rule.field, ...without({ ...rule, field: undefined }, {}) })) }, { onlyNew: false }));
     if (others.exactly === 0) out.exactly = 0;
     if (withinMs != null && withinMs !== 5000) out.within = spelled(withinMs);
+    if (watchMs != null && watchMs !== 1000) out.watch = spelled(watchMs);
   } else if (type === 'mock') {
-    const { endpoint, action, route, response, times, values: remembered } = rest;
-    Object.assign(out, { mock: endpoint }, route ? { route } : {}, { respond: { respond: response }, fail: { fail: times || 1 }, remember: { remember: remembered || {} }, reset: { reset: true } }[action]);
+    const { endpoint, action, route, response, times, status, values: remembered } = rest;
+    Object.assign(out, { mock: endpoint }, route ? { route } : {}, { respond: { respond: response }, fail: { fail: times || 1, ...(status && status !== 500 ? { status } : {}) }, remember: { remember: remembered || {} }, reset: { reset: true } }[action]);
   } else if (type === 'wait') out.wait = spelled(rest.ms);
   else if (type === 'set') out.set = rest.values;
   else if (type === 'check') out.check = shortChecks(checked);

@@ -83,27 +83,32 @@ async function request(step, run, each) {
 
 // ---- event ----
 async function event(step, run) {
-  const to = run.variables.text(step.to).trim();
+  let to = run.variables.line(step.to).trim();
+  if (/^\/./.test(to) && run.variables.find('baseUrl')) to = String(run.variables.find('baseUrl')).replace(/\/$/, '') + to;
   const address = /^https?:\/\//i.test(to);
   const ep = address ? null : endpointOf(run, to);
   const secret = step.secret ? run.variables.text(step.secret) : undefined;
   run.secrets.add(secret);
   const options = {
     ...(step.provider ? { provider: step.provider, type: step.event } : {}), ...(ep ? { endpointId: ep.id, path: step.path ? run.variables.text(step.path) : '' } : { target: to }),
-    ...(step.body ? { body: step.body } : {}), headers: run.variables.map(step.headers), ...(secret ? { secret } : {}), sign: step.sign !== false, find: (name) => run.variables.find(name),
+    ...(step.body ? { body: step.body } : {}), headers: run.variables.map(step.headers), ...(secret ? { secret } : {}), sign: step.sign !== false, signedAgoMs: step.signedAgoMs || 0, find: (name) => run.variables.find(name),
   };
   run.mayReach(ep ? `http://127.0.0.1:${run.ctx.ingestPort}/${ep.slug}` : to);
   const many = (step.copies || 1) > 1 || step.duplicates || step.shuffle || step.retries || step.badSignatures;
   if (many) {
-    const { attempts, ...result } = await orStop(simulateDeliveries(run.ctx, { ...options, copies: step.copies || 1, duplicates: step.duplicates || 0, shuffle: !!step.shuffle, concurrency: step.concurrency || 1, retries: step.retries || 0, badSignatures: step.badSignatures || 0, signal: run.signal }), run.signal);
+    const { attempts, sent: bodies, ...rest } = await orStop(simulateDeliveries(run.ctx, { ...options, copies: step.copies || 1, duplicates: step.duplicates || 0, shuffle: !!step.shuffle, concurrency: step.concurrency || 1, retries: step.retries || 0, badSignatures: step.badSignatures || 0, keep: true, signal: run.signal }), run.signal);
+    const events = bodies.map((text) => parseJson(text) ?? text);
+    // The first event is the one to look for afterwards; the others are in `all`.
+    const result = { ...rest, sent: events[0], ...(events.length > 1 ? { all: events } : {}) };
     const refused = attempts.find((item) => !item.badSignature && !(item.status >= 200 && item.status < 300));
     return {
-      request: { method: 'POST', url: ep ? `/${ep.slug}` : to }, summary: result, attempts: attempts.slice(0, 100), subject: { status: refused ? refused.status : 200, result },
+      request: { method: 'POST', url: ep ? `/${ep.slug}` : run.secrets.clean(to), headers: shownHeaders(options.headers), ...shownBody(bodies[0], run.secrets.clean) }, summary: rest, attempts: attempts.slice(0, 100), subject: { status: refused ? refused.status : 200, result },
       ...(result.delivered < result.events ? { message: `${result.events - result.delivered} of ${result.events} events were not accepted${refused ? `: ${refused.error || `status ${refused.status}`}` : ''}` } : result.badSignaturesAccepted ? { message: `${result.badSignaturesAccepted} events with a bad signature were accepted` } : {}),
     };
   }
   const sent = await orStop(sendProviderEvent(run.ctx, options), run.signal);
-  const shown = { method: 'POST', url: sent.target, headers: shownHeaders(options.headers), ...shownBody(sent.sentBody, run.secrets.clean) };
+  // The signature is what one wants to see here, and it is no secret.
+  const shown = { method: 'POST', url: sent.target, headers: { ...shownHeaders(sent.sentHeaders), ...Object.fromEntries(Object.entries(sent.sentHeaders).filter(([name]) => /signature|hmac/i.test(name))) }, ...shownBody(sent.sentBody, run.secrets.clean) };
   if (!sent.ok) return { request: shown, message: `The event could not be delivered to ${sent.target}: ${sent.error}` };
   const parsed = parseJson(sent.body);
   return {
@@ -113,7 +118,7 @@ async function event(step, run) {
 }
 
 // ---- expect ----
-const SETTLE_MS = 300;
+const WATCH_MS = 1000;
 async function expect(step, run) {
   const ep = endpointOf(run, step.endpoint);
   const criteria = {
@@ -143,8 +148,8 @@ async function expect(step, run) {
       const enough = found.length >= atLeast;
       if (enough && atMost === Infinity) break;
       // "Exactly" needs a moment to see whether more arrive; "none" the whole time.
-      if (enough && atLeast > 0) settled ??= Date.now() + Math.min(SETTLE_MS, withinMs);
-      const left = (enough && settled ? Math.min(settled, Math.max(until, settled)) : until) - Date.now();
+      if (enough && atLeast > 0) settled ??= Date.now() + (step.watchMs ?? WATCH_MS);
+      const left = (enough && settled ? settled : until) - Date.now();
       if (left <= 0) break;
       const changed = new Promise((resolve) => { wake = resolve; });
       const timer = new AbortController();
@@ -174,7 +179,7 @@ function mock(step, run) {
   const { ctx } = run;
   const ep = endpointOf(run, step.endpoint);
   run.touched.add(ep.id);
-  if (step.action === 'fail') { forceFailures(ctx, ep.id, step.times || 1); return { label: `${ep.name} fails the next ${step.times || 1}` }; }
+  if (step.action === 'fail') { forceFailures(ctx, ep.id, step.times || 1, step.status); return { label: `${ep.name} fails the next ${step.times || 1}` }; }
   if (step.action === 'reset') { release(ctx, ep.id); ctx.store.resetMock(ep.id); ctx.events.broadcast('change', { entity: 'endpoint', action: 'updated', id: ep.id, endpointId: ep.id, workspaceId: run.workspaceId, actor: { kind: 'test' } }); return { label: `${ep.name} starts from the beginning` }; }
   if (step.action === 'remember') {
     for (const [key, value] of Object.entries(run.variables.value(step.values || {}))) if (!ctx.store.setState(ep.id, key, value)) throw new StepError(`"${key}" is too large to be remembered`);
@@ -196,7 +201,9 @@ function mock(step, run) {
 
 // ---- websocket ----
 async function websocket(step, run) {
-  let url = run.variables.text(step.url).trim();
+  // The same address as for requests, with the protocol that is needed here.
+  let url = run.variables.line(step.url).trim().replace(/^http/i, 'ws');
+  if (url.startsWith('/') && run.variables.find('baseUrl')) url = String(run.variables.find('baseUrl')).replace(/\/$/, '').replace(/^http/i, 'ws') + url;
   if (!/^wss?:\/\//i.test(url)) url = `ws://127.0.0.1:${run.ctx.ingestPort}/${endpointOf(run, url).slug}`;
   const problem = targetProblem(url.replace(/^ws/i, 'http'), { adminPort: run.ctx.adminPort });
   if (problem) throw new StepError(problem.replace('http and https', 'ws and wss'));

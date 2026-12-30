@@ -2,7 +2,7 @@
 import { sendRequest } from '../lib/proxy.js';
 import { tryParse } from '../lib/json.js';
 import { StepError } from './errors.js';
-import { SENSITIVE_NAME, shownBody, shownHeaders } from './variables.js';
+import { MASK, SENSITIVE_NAME, shownBody, shownHeaders } from './variables.js';
 
 const MAX_REDIRECTS = 10;
 const lower = (headers, name) => Object.keys(headers).find((key) => key.toLowerCase() === name);
@@ -41,7 +41,7 @@ async function bodyOf(step, variables, headers) {
 }
 
 function addressOf(text, variables) {
-  let url = variables.text(text).trim();
+  let url = variables.line(text).trim();
   const base = variables.find('baseUrl');
   if (url.startsWith('/') && base) url = String(base).replace(/\/$/, '') + url;
   try { return new URL(url); } catch { throw new StepError(url.startsWith('/') ? `"${url}" has no host. Write the full address or set the variable baseUrl` : `"${url}" is not a full address, for example http://localhost:3000/orders`); }
@@ -55,7 +55,7 @@ export async function prepare(step, run) {
   for (const [name, value] of Object.entries(variables.map(step.query))) url.searchParams.append(name, value);
   if (step.auth) {
     const { type } = step.auth;
-    const text = (name) => { const value = variables.text(step.auth[name] || ''); return value; };
+    const text = (name) => { return variables.line(step.auth[name] || ''); };
     if (type === 'basic') { const pair = `${text('user')}:${text('pass')}`; secrets.add(text('pass')); secrets.add(pair); headers.Authorization = `Basic ${Buffer.from(pair).toString('base64')}`; }
     else {
       const token = text('token');
@@ -78,7 +78,8 @@ export async function send(prepared, step, run) {
   const redirects = [];
   for (;;) {
     run.mayReach(url);
-    const cookie = run.jar.header(url);
+    const cookie = step.cookies === false ? '' : run.jar.header(url);
+    prepared.cookies ??= cookie;
     const key = lower(headers, 'cookie');
     const sent = await sendRequest({
       target: url, method, body, adminPort: run.ctx.adminPort, signal: run.signal, maxResponseBytes: 20 * 1024 * 1024,
@@ -125,5 +126,6 @@ export function subjectOf(answer, extra = {}) {
   const value = parseJson(text);
   return { status: answer.status, headers: answer.headers, text: text ?? '', body: value !== undefined ? value : text || undefined, time: answer.timeMs, size: answer.bytes.length, ...extra };
 }
-export const shownRequest = ({ url, method, headers, body }, clean) => ({ method, url: clean(url), headers: shownHeaders(headers), ...shownBody(body ? body.toString('utf8') : null, clean) });
+// Cookies are sent by themselves, so it is said which ones went along.
+export const shownRequest = ({ url, method, headers, body, cookies }, clean) => ({ method, url: clean(url), headers: { ...shownHeaders(headers), ...(cookies ? { Cookie: cookies.replace(/=[^;]*/g, `=${MASK}`) } : {}) }, ...shownBody(body ? body.toString('utf8') : null, clean) });
 export const shownResponse = (answer, clean) => ({ status: answer.status, headers: shownHeaders(answer.headers), ...shownBody(textOf(answer) ?? `[${answer.bytes.length} bytes that are not text]`, clean), timeMs: answer.timeMs, size: answer.bytes.length, ...(answer.redirects.length ? { redirects: answer.redirects } : {}) });

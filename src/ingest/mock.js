@@ -166,7 +166,8 @@ export async function handleMock(ctx, ep, rc, respond) {
   const state = store.getState(ep.id);
   const mctx = { ...view.rules, params, state };
   const shown = { ...view.templates, params, state };
-  if (forcedFailure(ctx, ep.id) || store.takeFailure(ep.id)) return void refuse(500, { error: 'simulated failure' }, { record: { outcome: 'mock', signature, eventLabel: 'Simulated failure', routeId: route.id } });
+  const failing = forcedFailure(ctx, ep.id) || (store.takeFailure(ep.id) ? 500 : 0);
+  if (failing) return void refuse(failing, { error: 'simulated failure' }, { record: { outcome: 'mock', signature, eventLabel: 'Simulated failure', routeId: route.id } });
   mctx.render = (template) => render(template, responseContext(shown));
   const { scenario, ruleId } = pickScenario(ctx, ep, route, mctx, shown);
   if (!scenario) return void refuse(200, {}, { record: { outcome: 'mock', eventLabel: 'No scenario', routeId: route.id } });

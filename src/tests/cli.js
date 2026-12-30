@@ -63,7 +63,8 @@ export async function testCommand(names, values, { print }) {
   for (const name of SIGNALS) process.on(name, interrupted);
   try {
     let file = values.file;
-    let base = file ? null : await findApp({ autostart: false });
+    let base = file ? null : await findApp({ autostart: false, ...(values.port ? { url: `http://127.0.0.1:${values.port}` } : {}) });
+    if (!base && !file && values.port) throw new Problem(`No Sidegate answers at port ${values.port}`);
     if (!base && !file) file = FILES.find((name) => existsSync(name));
     if (!base && !file) throw new Problem('Sidegate is not running and there is no sidegate.yaml here. Start it with: sidegate start\nor say which file has the tests: sidegate test --file <file>');
     if (file) {
