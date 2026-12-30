@@ -47,6 +47,12 @@ export const icons = {
 
 
 Object.assign(icons, {
+  together: (o = {}) => svg('<rect x="4" y="4" width="6" height="16" rx="2"/><rect x="14" y="4" width="6" height="16" rx="2"/>', { sw: 1.8, ...o }),
+  inorder: (o = {}) => svg('<rect x="4" y="4" width="16" height="6" rx="2"/><rect x="4" y="14" width="16" height="6" rx="2"/>', { sw: 1.8, ...o }),
+  loop: (o = {}) => svg('<path d="m17 2 4 4-4 4"/><path d="M3 11V9a3 3 0 0 1 3-3h15M7 22l-4-4 4-4"/><path d="M21 13v2a3 3 0 0 1-3 3H3"/>', { sw: 1.8, ...o }),
+  rows: (o = {}) => svg('<path d="M9 6h12M9 12h12M9 18h12M4 6h.01M4 12h.01M4 18h.01"/>', { sw: 2, ...o }),
+  branch: (o = {}) => svg('<path d="M12 3v5c0 4-6 3-6 8v4M12 8c0 4 6 3 6 8v4"/>', { sw: 1.9, ...o }),
+  skip: (o = {}) => svg('<path d="m5 5 9 7-9 7ZM18.5 5v14"/>', { sw: 1.8, ...o }),
   globe: (o = {}) => svg('<circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20M12 2a14.5 14.5 0 0 1 0 20M2 12h20"/>', o),
   pin: (o = {}) => svg('<path d="M12 17v5M5 17h14l-2-4V5h1V3H6v2h1v8Z"/>', o),
   play: (o = {}) => svg('<path d="m7 4 12 8-12 8Z"/>', o),

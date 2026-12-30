@@ -23,7 +23,7 @@ class Ended extends Error {}
 export const titleOf = (step) => step.name || {
   request: () => `${step.method} ${step.url}`, event: () => `Send ${[step.provider, step.event].filter(Boolean).join(' ') || 'an event'}`, expect: () => `${step.endpoint} receives ${step.exactly === 0 ? 'nothing' : 'a request'}`,
   mock: () => `${step.endpoint}: ${{ respond: `answer “${step.response}”`, fail: `fail ${step.times || 1}×`, remember: 'remember values', reset: 'start over' }[step.action]}`,
-  wait: () => `Wait ${step.ms >= 1000 ? `${step.ms / 1000} s` : `${step.ms} ms`}`, set: () => `Set ${Object.keys(step.values).join(', ') || 'variables'}`, check: () => 'Check values', websocket: () => `WebSocket ${step.url}`, test: () => step.test, group: () => (step.parallel ? 'At the same time' : 'Group'),
+  wait: () => `Wait ${step.ms >= 1000 ? `${step.ms / 1000} s` : `${step.ms} ms`}`, set: () => `Set ${Object.keys(step.values).join(', ') || 'variables'}`, check: () => 'Check values', websocket: () => `WebSocket ${step.url}`, test: () => step.test, group: () => (step.each ? `For each of ${typeof step.each === 'string' ? step.each : JSON.stringify(step.each)}` : step.times > 1 ? `Repeat ${step.times}×` : step.parallel ? 'At the same time' : 'In order'),
 }[step.type]();
 
 const located = (item, run) => (item.path && item.path.includes('{{') ? { ...item, path: run.variables.text(item.path) } : item);
@@ -249,7 +249,7 @@ function lighten(step, run) {
 }
 
 async function runStep(step, run, at) {
-  const base = { path: at, id: step.id, type: step.type, name: titleOf(step) };
+  const base = { path: at, id: step.id, type: step.type, name: titleOf(step), ...(step.type === 'group' && step.parallel ? { parallel: true } : {}) };
   // Shown with the values that were used, when they are known by now.
   try { base.name = run.variables.text(base.name); } catch { /* the variable is reported by the step itself */ }
   base.name = run.secrets.clean(base.name).slice(0, 300);

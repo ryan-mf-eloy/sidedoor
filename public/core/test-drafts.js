@@ -32,18 +32,20 @@ const checkForApi = ({ on, path, op, value }) => ({ on, ...(path ? { path } : {}
 // ---------------- steps ----------------
 const ANSWER = ['status', 'body', 'header', 'time', 'text', 'size'];
 export const STEP_TYPES = {
-  request: { label: 'Send a request', hint: 'Call an API and check the answer', icon: 'send', sources: [...ANSWER, 'result', 'variable'], fresh: { method: 'GET', url: '{{baseUrl}}/', checks: [{ on: 'status', op: 'equals', value: 200 }] } },
-  event: { label: 'Send an event', hint: 'A signed webhook, as Stripe or GitHub would', icon: 'webhook', sources: ['status', 'body', 'header', 'time', 'text', 'result', 'variable'], fresh: { provider: 'stripe', event: 'payment_intent.succeeded', to: '' } },
+  request: { label: 'Request', hint: 'Call an API and check the answer', icon: 'send', sources: [...ANSWER, 'result', 'variable'], fresh: { method: 'GET', url: '{{baseUrl}}/', checks: [{ on: 'status', op: 'equals', value: 200 }] } },
+  event: { label: 'Event', hint: 'A signed webhook, as Stripe or GitHub would', icon: 'webhook', sources: ['status', 'body', 'header', 'time', 'text', 'result', 'variable'], fresh: { provider: 'stripe', event: 'payment_intent.succeeded', to: '' } },
   expect: { label: 'Expect a call', hint: 'Wait until a mock or webhook was called', icon: 'inbox', sources: ['body', 'header', 'query', 'method', 'path', 'text', 'status', 'count', 'variable'], fresh: { endpoint: '', withinMs: 5000 } },
   mock: { label: 'Change a mock', hint: 'Choose its answer, make it fail, start over', icon: 'mock', sources: [], fresh: { endpoint: '', action: 'respond', response: '' } },
   wait: { label: 'Wait', hint: 'A fixed time', icon: 'clock', sources: [], fresh: { ms: 1000 } },
-  set: { label: 'Set variables', hint: 'Values for the steps that follow', icon: 'tag', sources: ['variable'], fresh: { values: {} } },
+  set: { label: 'Set values', hint: 'Values for the steps that follow', icon: 'tag', sources: ['variable'], fresh: { values: {} } },
   check: { label: 'Check values', hint: 'Compare what was saved before', icon: 'check', sources: ['variable'], fresh: { checks: [{ on: 'variable', path: '', op: 'equals', value: '' }] } },
-  websocket: { label: 'Talk over WebSocket', hint: 'Send messages and expect others', icon: 'chat', sources: ['body', 'text', 'count', 'result', 'variable'], fresh: { url: '', messages: [{ send: '', expect: '', withinMs: 5000 }] } },
-  test: { label: 'Use another test', hint: 'For what several tests share, such as signing in', icon: 'flask', sources: ['variable'], fresh: { test: '', values: {} } },
-  group: { label: 'Group or loop', hint: 'Steps that repeat or run together', icon: 'layers', sources: [], fresh: { steps: [], times: 1 } },
+  websocket: { label: 'WebSocket', hint: 'Send messages and expect others', icon: 'chat', sources: ['body', 'text', 'count', 'result', 'variable'], fresh: { url: '', messages: [{ send: '', expect: '', withinMs: 5000 }] } },
+  test: { label: 'Another test', hint: 'For what several tests share, such as signing in', icon: 'flask', sources: ['variable'], fresh: { test: '', values: {} } },
+  group: { label: 'Loop', hint: 'Steps that repeat, or that belong together', icon: 'loop', sources: ['time', 'result', 'variable'], fresh: { steps: [], times: 2 } },
 };
-export const freshStep = (type) => stepDraft({ id: newId(), type, ...STEP_TYPES[type].fresh });
+// What can be added: a step of each kind, or two that run at the same time.
+export const ADDABLE = { ...STEP_TYPES, together: { label: 'At the same time', hint: 'Two or more steps side by side', icon: 'together' } };
+export const freshStep = (type) => (type === 'together' ? stepDraft({ type: 'group', parallel: true, steps: [STEP_TYPES.request.fresh, STEP_TYPES.request.fresh].map((fresh) => ({ type: 'request', ...fresh })) }) : stepDraft({ id: newId(), type, ...STEP_TYPES[type].fresh }));
 
 const COUNTS = ({ exactly, atLeast, atMost }) => (exactly === 0 ? ['none', 0] : exactly != null ? ['exactly', exactly] : atLeast != null && atMost != null ? ['between', atLeast] : atMost != null ? ['atMost', atMost] : ['atLeast', atLeast ?? 1]);
 export function stepDraft(step) {
@@ -61,7 +63,7 @@ export function stepDraft(step) {
   if (type === 'mock') Object.assign(out, { endpoint: step.endpoint || '', action: step.action || 'respond', route: step.route || '', response: step.response || '', times: step.times || 1, status: step.status || 500 });
   if (type === 'websocket') Object.assign(out, { url: step.url || '', messages: (messages || []).map((m) => ({ send: m.send || '', expect: m.expect || '', withinMs: m.withinMs ?? 5000 })) });
   if (type === 'test') out.test = step.test || '';
-  if (type === 'group') Object.assign(out, { steps: (steps || []).map(stepDraft), times: step.times || 1, each: step.each || '', as: step.as || '', parallel: !!step.parallel, repeat: step.each ? 'each' : step.times > 1 ? 'times' : 'once' });
+  if (type === 'group') Object.assign(out, { steps: (steps || []).map(stepDraft), times: step.times || 1, each: step.each || '', as: step.as || '', parallel: !!step.parallel, passes: step.passes ?? 'all', until: step.until || 'all', concurrency: step.concurrency || '', staggerMs: step.staggerMs || 0, repeat: step.each ? 'each' : step.times > 1 ? 'times' : 'once' });
   return out;
 }
 
@@ -87,7 +89,7 @@ export function stepForApi(draft, at = 'step') {
   if (type === 'set') return { ...out, values: fromPairs(draft.values, `${at}.values`) };
   if (type === 'websocket') return { ...out, ...headers, url: draft.url, messages: draft.messages.filter((m) => m.send || m.expect).map((m) => ({ ...given({ send: m.send, expect: m.expect }), ...(m.expect ? { withinMs: m.withinMs } : {}) })) };
   if (type === 'test') return { ...out, test: draft.test, values: fromPairs(draft.values, `${at}.values`) };
-  if (type === 'group') return { ...out, steps: draft.steps.map((step, i) => stepForApi(step, `${at}.steps.${i}`)), ...(draft.parallel ? { parallel: true } : {}), ...(draft.repeat === 'times' ? { times: draft.times } : draft.repeat === 'each' ? { each: draft.each, ...given({ as: draft.as.trim() }) } : {}) };
+  if (type === 'group') return { ...out, steps: draft.steps.map((step, i) => stepForApi(step, `${at}.steps.${i}`)), ...(draft.parallel ? { parallel: true, ...(draft.passes !== 'all' ? { passes: draft.passes } : {}), ...(draft.until !== 'all' ? { until: draft.until } : {}), ...(draft.concurrency ? { concurrency: draft.concurrency } : {}), ...(draft.staggerMs ? { staggerMs: draft.staggerMs } : {}) } : {}), ...(draft.repeat === 'times' ? { times: draft.times } : draft.repeat === 'each' ? { each: draft.each, ...given({ as: draft.as.trim() }) } : {}) };
   return out;
 }
 
@@ -133,24 +135,6 @@ export function* walkSteps(draft) {
 }
 export const at = (draft, path) => path.split('.').reduce((value, key) => (value == null ? value : value[key]), draft);
 export const findStep = (draft, id) => { for (const item of walkSteps(draft)) if (item.step.id === id) return item; return null; };
-export function moveStep(draft, id, by) {
-  const found = findStep(draft, id);
-  const list = at(draft, found.list);
-  const to = found.index + by;
-  if (to < 0 || to >= list.length) return false;
-  list.splice(to, 0, ...list.splice(found.index, 1));
-  return true;
-}
-// Puts a step before or after another one, in whatever list that one is.
-export function placeStep(draft, id, target, after) {
-  const from = findStep(draft, id);
-  const to = findStep(draft, target);
-  if (!from || !to || id === target || to.path.startsWith(`${from.path}.`)) return false;
-  const [step] = at(draft, from.list).splice(from.index, 1);
-  const now = findStep(draft, target);
-  at(draft, now.list).splice(now.index + (after ? 1 : 0), 0, step);
-  return true;
-}
 // The test as far as this step, for trying it out.
 export function upTo(draft, id) {
   const { path } = findStep(draft, id);
@@ -168,7 +152,7 @@ export function stepTitle(step) {
     expect: () => (step.count === 'none' ? t('{name} receives nothing', { name: step.endpoint || '…' }) : t('{name} is called', { name: step.endpoint || '…' })),
     mock: () => `${step.endpoint || '…'}: ${{ respond: t('answer “{name}”', { name: step.response || '…' }), fail: t('fail {n}×', { n: step.times }), remember: t('remember values'), reset: t('start over') }[step.action]}`,
     wait: () => t('Wait {n} s', { n: step.ms / 1000 }), set: () => t('Set {names}', { names: step.values.map((item) => item.name).filter(Boolean).join(', ') || t('variables') }), check: () => t('Check values'),
-    websocket: () => `WebSocket ${last(step.url) || '…'}`, test: () => t('Run “{name}”', { name: step.test || '…' }), group: () => (step.repeat === 'each' ? t('For each of {list}', { list: step.each || '…' }) : step.repeat === 'times' ? t('Repeat {n}×', { n: step.times }) : step.parallel ? t('At the same time') : t('Group')),
+    websocket: () => `WebSocket ${last(step.url) || '…'}`, test: () => t('Run “{name}”', { name: step.test || '…' }), group: () => (step.repeat === 'each' ? t('For each of {list}', { list: step.each || '…' }) : step.repeat === 'times' ? t('Repeat {n}×', { n: step.times }) : step.parallel ? t('At the same time') : t('In order')),
   }[step.type]();
 }
 

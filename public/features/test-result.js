@@ -7,7 +7,7 @@ import { badge, button, code, icon, method, note, openMenu, reasonOf, segmented,
 import { hasTree, treeView } from '../components/tree.js';
 import { STEP_TYPES } from '../core/test-drafts.js';
 
-const LOOK = { passed: ['check', 't-success', 'Passed'], failed: ['x', 't-danger', 'Failed'], skipped: ['minus', 'muted', 'Skipped'], not_run: ['minus', 'muted', 'Not run'], canceled: ['stop', 'muted', 'Stopped'], running: ['clock', 't-info', 'Running'], queued: ['clock', 'muted', 'Waiting'] };
+const LOOK = { passed: ['check', 't-success', 'Passed'], failed: ['x', 't-danger', 'Failed'], skipped: ['minus', 'muted', 'Skipped'], not_run: ['minus', 'muted', 'Not run'], canceled: ['stop', 'muted', 'Stopped'], excused: ['x', 'muted', 'Did not pass, which is allowed here'], running: ['clock', 't-info', 'Running'], queued: ['clock', 'muted', 'Waiting'] };
 export const statusText = (value) => t((LOOK[value] || LOOK.not_run)[2]);
 // A sign that is also said, because a colour alone says nothing to some.
 export function statusSign(value, { size = 16, silent = false } = {}) {
@@ -19,6 +19,23 @@ export function history(list) {
   if (!list || !list.length) return null;
   const failed = list.filter((item) => item === 'failed').length;
   return h('span', { class: 'history', role: 'img', 'aria-label': failed ? t('{failed} of the last {n} runs failed', { failed, n: list.length }) : plural(list.length, 'The last run passed', 'The last {n} runs passed'), title: t('Latest runs, newest on the right') }, list.map((item, i) => h('i', { key: i, class: item })));
+}
+
+// ---------------- when it ran ----------------
+const lookOf = (step) => (step.excused ? 'excused' : step.status);
+// Its part of the time that `whole` took: bars below each other show what overlapped.
+export function timeBar(step, whole, className = 'when') {
+  if (!whole || !whole.durationMs || !step || !step.startedAt) return null;
+  const from = Math.min(0.97, Math.max(0, (step.startedAt - whole.startedAt) / whole.durationMs));
+  return h('span', { class: className, 'aria-hidden': 'true' }, h('i', { class: lookOf(step), style: `left:${(from * 100).toFixed(1)}%;width:${(Math.max(0.03, Math.min(1 - from, (step.durationMs || 0) / whole.durationMs)) * 100).toFixed(1)}%` }));
+}
+// The lanes of a group, or the rounds of a loop, on one scale. onpick opens a step.
+function waterfall(group, onpick) {
+  const lines = group.children.flatMap((child, lane) => (child.type === 'group' && child.children ? child.children.map((step, i) => ({ step, lane, first: i === 0 })) : [{ step: child, lane, first: true }])).slice(0, 60);
+  return h('ol', { class: 'waterfall' }, lines.map(({ step, first }, i) => {
+    const inside = [statusSign(lookOf(step), { size: 14 }), h('span', { class: 'ellipsis' }, step.name), timeBar(step, group, 'track'), h('span', { class: 'took' }, step.durationMs == null ? '' : duration(step.durationMs))];
+    return h('li', { key: i, class: first && i ? 'first' : '', title: lookOf(step) !== 'passed' && step.message ? step.message : undefined }, onpick && step.id ? h('button', { type: 'button', class: 'waterfall-row', onclick: () => onpick(step.id) }, inside) : h('div', { class: 'waterfall-row' }, inside));
+  }));
 }
 
 // ---------------- one step ----------------
@@ -70,15 +87,17 @@ function checksView(checks) {
 // Is there anything to show about a step besides its name?
 const hasMore = (step) => !!(step.checks || step.request || step.response || step.messages || step.summary || step.saved || step.near || (step.message && step.status === 'failed'));
 export function stepDetail(step, id, actions) {
-  if (!hasMore(step) && !step.message) return h('p', { class: 'small muted' }, step.name);
+  if (!hasMore(step) && !step.message && !step.children) return h('p', { class: 'small muted' }, step.name);
   const failing = (step.checks || []).some((check) => !check.passed);
   const links = (step.requestIds || []).slice(0, 5);
   return h('div', { class: 'stack' },
-    step.message && !failing && step.type !== 'group' && note(step.status === 'failed' ? 'danger' : '', h('span', { class: 'break' }, step.message)),
+    // Of a group the step that failed says why, unless it is the number of them that is wrong.
+    step.message && !failing && (step.type !== 'group' || (step.children || []).some((child) => child.excused)) && note(step.status === 'failed' ? 'danger' : '', h('span', { class: 'break' }, step.message)),
     step.checks && step.checks.length > 0 && checksView(step.checks),
     step.hint && note('warning', h('span', { class: 'break' }, step.hint)),
     step.near && step.near.length > 0 && note('', h('div', { class: 'stack tight' }, h('strong', {}, t('Closest calls')), step.near.map((item, i) => h('div', { key: i, class: 'small' }, h('code', {}, item.request), ` — ${item.differences.join('; ')}`)))),
     summary(step.summary),
+    actions && step.children && step.children.length > 0 && waterfall(step, actions.onStep),
     step.attempts && step.attempts.length > 1 && deliveries(step.attempts, id),
     step.saved && Object.keys(step.saved).length > 0 && h('div', { class: 'row wrap small' }, h('span', { class: 'muted' }, t('Saved')), Object.entries(step.saved).map(([name, value]) => h('code', { key: name, class: 'badge' }, `${name} = ${typeof value === 'object' ? JSON.stringify(value).slice(0, 80) : String(value).slice(0, 80)}`))),
     step.messages && step.messages.length > 0 && h('div', { class: 'stack tight' }, h('div', { class: 'row' }, h('h4', { class: 'grow' }, t('Messages')), wrapButton()), step.messages.map((item, i) => h('div', { key: i, class: `message ${item.from === 'test' ? 'out' : 'in'}` }, h('strong', {}, item.from === 'test' ? t('Sent') : t('Received')), h('pre', { tabindex: '0' }, item.text)))),
@@ -89,20 +108,23 @@ export function stepDetail(step, id, actions) {
 }
 
 // ---------------- all of it ----------------
-function stepRow(step, id, depth) {
+const signOf = (step) => (step.type !== 'group' || (step.children || []).some((child) => child.type === 'round') ? STEP_TYPES[step.type].icon : step.parallel ? 'together' : 'inorder');
+function stepRow(step, id, whole) {
   const key = `open-${id}`;
   const parent = !!step.children;
-  const isOpen = state.busy[key] ?? (parent ? step.status === 'failed' || step.type !== 'round' : step.status === 'failed');
+  const isOpen = state.busy[key] ?? (parent ? step.status === 'failed' || step.type !== 'round' : step.status === 'failed' && !step.excused);
   const more = parent || hasMore(step);
-  const head = [statusSign(step.status), h('span', { class: 'grow break' }, step.name, step.status === 'skipped' && step.message && h('span', { class: 'small muted' }, ` — ${step.message}`), step.status === 'failed' && !isOpen && step.message && h('span', { class: 'small t-danger' }, ` — ${step.message}`)), step.tries > 1 && badge(t('{n} tries', { n: step.tries })), step.durationMs != null && h('span', { class: 'small muted nowrap' }, duration(step.durationMs))];
-  return h('li', { key: id }, more ? h('button', { type: 'button', class: 'result-row', 'aria-expanded': String(!!isOpen), onclick: () => { state.busy[key] = !isOpen; update(); } }, icon(isOpen ? 'down' : 'chevRight', { w: 14 }), step.type !== 'round' && STEP_TYPES[step.type] && h('span', { class: 'sign muted' }, icon(STEP_TYPES[step.type].icon, { w: 15 })), head) : h('div', { class: 'result-row' }, h('span', { style: 'width:14px' }), STEP_TYPES[step.type] && h('span', { class: 'sign muted' }, icon(STEP_TYPES[step.type].icon, { w: 15 })), head),
-    isOpen && more && h('div', { class: 'result-body' }, !parent || step.summary || step.checks ? stepDetail(step, id) : null, parent && h('ol', { class: 'results' }, step.children.map((child, i) => stepRow(child, `${id}.${i}`, depth + 1)))));
+  const head = [statusSign(lookOf(step)), h('span', { class: 'grow break' }, step.name, step.status === 'skipped' && step.message && h('span', { class: 'small muted' }, ` — ${step.message}`), step.status === 'failed' && !isOpen && step.message && h('span', { class: 'small t-danger' }, ` — ${step.message}`)), step.tries > 1 && badge(t('{n} tries', { n: step.tries })), timeBar(step, whole, 'track'), h('span', { class: 'took' }, step.durationMs == null ? '' : duration(step.durationMs))];
+  return h('li', { key: id }, more ? h('button', { type: 'button', class: 'result-row', 'aria-expanded': String(!!isOpen), onclick: () => { state.busy[key] = !isOpen; update(); } }, icon(isOpen ? 'down' : 'chevRight', { w: 14 }), step.type !== 'round' && STEP_TYPES[step.type] && h('span', { class: 'sign muted' }, icon(signOf(step), { w: 15 })), head) : h('div', { class: 'result-row' }, h('span', { style: 'width:14px' }), STEP_TYPES[step.type] && h('span', { class: 'sign muted' }, icon(signOf(step), { w: 15 })), head),
+    isOpen && more && h('div', { class: 'result-body' }, !parent || step.summary || step.checks ? stepDetail(step, id) : null, parent && h('ol', { class: 'results' }, step.children.map((child, i) => stepRow(child, `${id}.${i}`, whole)))));
 }
 export function resultView(result) {
   if (!result) return null;
+  const all = [...(result.steps || []), ...(result.cleanup || [])].filter((step) => step.startedAt);
+  const whole = all.length > 1 || (all[0] && all[0].children) ? { startedAt: all[0].startedAt, durationMs: Math.max(1, ...all.map((step) => step.startedAt + step.durationMs)) - all[0].startedAt } : null;
   return h('div', { class: 'stack' },
     result.message && result.status !== 'passed' && !(result.steps && result.steps.length === 1 && !(result.cleanup || []).length) && note(result.status === 'failed' ? 'danger' : '', h('span', { class: 'break' }, result.message)),
     result.flaky && note('warning', t('It failed first and passed when it was tried again. Something is unstable: the app, or the test.')),
-    result.steps && result.steps.length > 0 && h('ol', { class: 'results card flush' }, result.steps.map((step, i) => stepRow(step, `${result.id}-s${i}`, 0))),
-    result.cleanup && result.cleanup.length > 0 && [h('h3', {}, t('Clean-up')), h('ol', { class: 'results card flush' }, result.cleanup.map((step, i) => stepRow(step, `${result.id}-c${i}`, 0)))]);
+    result.steps && result.steps.length > 0 && h('ol', { class: 'results card flush' }, result.steps.map((step, i) => stepRow(step, `${result.id}-s${i}`, whole))),
+    result.cleanup && result.cleanup.length > 0 && [h('h3', {}, t('Clean-up')), h('ol', { class: 'results card flush' }, result.cleanup.map((step, i) => stepRow(step, `${result.id}-c${i}`, whole)))]);
 }

@@ -6,6 +6,7 @@ import { connect } from './core/live.js';
 import { parseHash } from './core/router.js';
 import { arrive, distance, leave, placeOf, restoreScroll } from './core/trail.js';
 import { syncPopup } from './core/popup.js';
+import { startTips } from './core/tooltip.js';
 import { number, plural, relative, t } from './core/i18n.js';
 import { anyDirty, closeDialog, copyText, describe, flushDeletes, isDirty, onUpdate, openDialog, set, settle, state, update, updateNow } from './core/store.js';
 import { enter, go, href, loadAgents, loadApprovals, loadEndpoints, loadState, onLive, reloadEverything } from './core/data.js';
@@ -285,5 +286,6 @@ async function start() {
 }
 onUpdate(paint);
 beforeAction(settle);
+startTips();
 update();
 start();

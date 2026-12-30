@@ -167,7 +167,7 @@ test('only the rows on screen are drawn, whatever the length of the list', () =>
 
 
 test('a test survives the editor: what is loaded and saved unchanged stays the same', async () => {
-  const { copyOf, findStep, moveStep, pathsOf, resultsById, rowsFromCsv, stepTitle, testDraft, testForApi, valueOf, variablesBefore, freshStep, STEP_TYPES } = await import('../public/core/test-drafts.js');
+  const { copyOf, findStep, pathsOf, resultsById, rowsFromCsv, stepTitle, testDraft, testForApi, valueOf, variablesBefore, freshStep, STEP_TYPES } = await import('../public/core/test-drafts.js');
   const { normalize } = await import('../src/tests/definition.js');
   const { value: stored } = normalize({
     name: 'All', suite: 'S', tags: ['a'], variables: { n: 1, text: '007', list: [1, { a: 2 }] }, data: [{ name: 'x', big: '12345678901234567890' }], timeout: '5s', retries: 1, every: '1h',
@@ -189,10 +189,6 @@ test('a test survives the editor: what is loaded and saved unchanged stays the s
   assert.deepEqual(['201', '007', 'true', '1.50', '-3', '[1]', '{{a}}', '12345678901234567890', ''].map(valueOf), [201, '007', true, '1.50', -3, [1], '{{a}}', '12345678901234567890', '']);
 
   const draft = testDraft(stored);
-  const [first] = draft.steps;
-  assert.ok(moveStep(draft, first.id, 1));
-  assert.equal(moveStep(draft, draft.steps[0].id, -1), false);
-  assert.equal(findStep(draft, first.id).path, 'steps.1');
   const group = draft.steps.at(-1);
   assert.notEqual(copyOf(group).steps[0].id, group.steps[0].id);
   const names = variablesBefore(draft, group.steps[0].id, [{ name: 'key', secret: true }]).map((item) => item.name);
@@ -206,4 +202,52 @@ test('a test survives the editor: what is loaded and saved unchanged stays the s
   const found = resultsById({ steps: [{ id: 'g', status: 'failed', children: [{ type: 'round', children: [{ id: 's', status: 'failed', message: 'first' }] }, { type: 'round', children: [{ id: 's', status: 'passed' }] }] }], cleanup: [] });
   assert.equal(found.get('s').message, 'first');
   assert.throws(() => testForApi({ ...draft, dataText: '{"a":1}' }), (error) => !!error.fields.data);
+});
+
+test('steps are put after, beside and into each other, and no empty lane is left', async () => {
+  const { clashes, nudge, placeStep, putStep, removeStep, sendTo, ungroup } = await import('../public/core/step-tree.js');
+  const { findStep, freshStep, testDraft, testForApi, walkSteps } = await import('../public/core/test-drafts.js');
+  const { normalize, shortTest } = await import('../src/tests/definition.js');
+  const make = (steps) => testDraft(normalize({ name: 'x', steps }).value);
+  const w = (name) => ({ name, wait: 1 });
+  const id = (draft, name) => [...walkSteps(draft)].find(({ step }) => step.name === name).step.id;
+  // a letter for each step, (a b) for lanes, [a b] for steps in order within one, {a b} for a loop
+  const draw = (steps) => steps.map((step) => (step.type !== 'group' ? step.name : step.parallel ? `(${draw(step.steps)})` : step.repeat === 'once' ? `[${draw(step.steps)}]` : `{${draw(step.steps)}}`)).join(' ');
+  const draft = make([w('a'), w('b'), w('c'), w('d')]);
+  const does = (expected, work) => { const said = work(); assert.equal(draw(draft.steps), expected); assert.equal(normalize(testForApi(draft)).problems, null); return said; };
+  does('(a b) c d', () => placeStep(draft, id(draft, 'b'), id(draft, 'a'), 'right'));
+  does('(c a b) d', () => placeStep(draft, id(draft, 'c'), id(draft, 'a'), 'left'));
+  does('(c a [b d])', () => placeStep(draft, id(draft, 'd'), id(draft, 'b'), 'after'));
+  assert.deepEqual(shortTest(normalize(testForApi(draft)).value).steps[0].together.map((lane) => (Array.isArray(lane) ? lane.map((step) => step.name) : lane.name)), ['c', 'a', ['b', 'd']]);
+  // With the keyboard: along the lanes, out above and below, and in beside the one above.
+  does('(c [b d] a)', () => nudge(draft, id(draft, 'd'), 'left'));
+  assert.equal(does('(c [b d] a)', () => nudge(draft, id(draft, 'a'), 'right')), false);
+  does('(c [d b] a)', () => nudge(draft, id(draft, 'd'), 'up'));
+  does('d (c b a)', () => nudge(draft, id(draft, 'd'), 'up'));
+  does('(c b a) d', () => nudge(draft, id(draft, 'd'), 'down'));
+  does('(c b a d)', () => nudge(draft, id(draft, 'd'), 'right'));
+  does('(c b a) d', () => nudge(draft, id(draft, 'd'), 'down'));
+  assert.equal(does('(c b a) d', () => nudge(draft, id(draft, 'd'), 'down')), false);
+  does('(c b) d', () => removeStep(draft, id(draft, 'a')));
+  does('b d', () => removeStep(draft, id(draft, 'c')));
+
+  // A loop keeps its steps, whatever their number; nothing goes into itself.
+  const loop = freshStep('group');
+  does('b {} d', () => putStep(draft, loop, id(draft, 'b'), 'after'));
+  does('{b} d', () => sendTo(draft, id(draft, 'b'), 'steps.1.steps'));
+  assert.equal(does('{b} d', () => sendTo(draft, loop.id, 'steps.0.steps')), false);
+  assert.equal(does('{b} d', () => placeStep(draft, loop.id, id(draft, 'b'), 'before')), false);
+  does('({b} d)', () => placeStep(draft, id(draft, 'd'), loop.id, 'right'));
+  does('{b} d', () => ungroup(draft, findStep(draft, loop.id) && draft.steps[0].id));
+  does('b d', () => ungroup(draft, loop.id));
+  // Two that run together from the start, and one that has a name of its own stays.
+  const both = freshStep('together');
+  does('b (GET GET) d'.replaceAll('GET', ''), () => putStep(draft, both, id(draft, 'b'), 'after'));
+  both.name = 'Race';
+  does('b () d', () => { removeStep(draft, both.steps[0].id); removeStep(draft, both.steps[0].id); });
+
+  // What another one saves at the same time may not be there yet.
+  const race = make([{ request: 'GET http://x.test/', save: { known: 'body.a' } }, { together: [{ name: 'saves', request: 'GET http://x.test/', save: { id: 'body.id', known: 'body.b' } }, [{ name: 'uses', request: 'GET http://x.test/{{id}}/{{known}}' }, { name: 'own', set: { n: 1 } }, { name: 'fine', wait: 1, when: { 'variable.n': 1 } }]] }, { name: 'later', request: 'GET http://x.test/{{id}}' }]);
+  assert.deepEqual([...clashes(race)].map(([step, { name, by }]) => [findStep(race, step).step.name, name, by.name]), [['uses', 'id', 'saves']]);
+  assert.equal(clashes(race, ['id']).size, 0);
 });

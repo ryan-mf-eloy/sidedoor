@@ -16,15 +16,23 @@ export function linkButton(text, href, { kind = '', small = false, icon: name } 
   return h('a', { class: `btn ${kind} ${small ? 'sm' : ''}`, href }, name && icon(name), text);
 }
 
+// Explains something in passing: a small sign whose words come on demand.
+export const tip = (text) => (text ? h('button', { type: 'button', class: 'tip', title: text, 'aria-label': t('Help') }, icon('help', { w: 14 })) : null);
+// The head of a part of a page: what it is, what it is for on demand, and what can be done.
+export const headed = (tag, title, text, ...more) => h('div', { class: 'row headed' }, h(tag, {}, title), tip(text), h('span', { class: 'grow' }), more);
+
 const slug = (text) => String(text).toLowerCase().replace(/[^a-z0-9]+/g, '-');
 
-// Labelled control. control(id, describedBy) builds the input itself.
+// Labelled control. control(id, describedBy) builds the input itself. A hint that is only
+// words waits behind a sign beside the label; one with something in it, such as a link or
+// what an address comes to, stands below.
 export function field(label, control, { hint, error, id = `f-${slug(label)}` } = {}) {
   const note = hint || error ? `${id}-note` : undefined;
+  const quiet = typeof hint === 'string';
   return h('div', { class: 'field' },
-    h('label', { for: id }, label),
+    quiet ? h('div', { class: 'label-row' }, h('label', { for: id }, label), tip(hint)) : h('label', { for: id }, label),
     control({ id, 'aria-describedby': note, 'aria-invalid': error ? 'true' : undefined }),
-    note && h('div', { id: note, class: error ? 'error' : 'hint', role: error ? 'alert' : undefined }, error ? t(error) : hint));
+    note && h('div', { id: note, class: error ? 'error' : quiet ? 'sr-only' : 'hint', role: error ? 'alert' : undefined }, error ? t(error) : hint));
 }
 export function input(value, oninput, props = {}) {
   if (props.type === 'number') return stepper(value, oninput, props);
@@ -45,7 +53,7 @@ export function textarea(value, oninput, { frame = null, ...props } = {}) {
 }
 // A number, typed or changed with the arrows beside it and those of the keyboard.
 const digits = (text) => text.replace(',', '.').replace(/[^\d.-]/g, '');
-function stepper(value, oninput, { type: _type, mono: _mono, min, max, step: _step, ...props }) {
+function stepper(value, oninput, { type: _type, mono: _mono, min, max, step: _step, unit = null, ...props }) {
   const by = (field, change) => {
     const next = Math.min(max ?? Infinity, Math.max(min ?? -Infinity, Math.round(((Number(field.value) || 0) + change) * 1000) / 1000));
     field.focus();
@@ -54,12 +62,12 @@ function stepper(value, oninput, { type: _type, mono: _mono, min, max, step: _st
   };
   // For the mouse only: the keyboard has its own arrows.
   const arrow = (change, name) => h('span', { class: 'stepper-key', onmousedown: (event) => event.preventDefault(), onclick: (event) => by(event.currentTarget.closest('.stepper').firstElementChild, change) }, icon(name, { w: 12 }));
-  return (own) => h('div', { class: 'stepper' },
+  return (own) => h('div', { class: `stepper ${unit ? 'with-unit' : ''}` },
     h('input', {
       type: 'text', inputmode: 'decimal', role: 'spinbutton', class: 'input', autocomplete: 'off', spellcheck: 'false', value, 'aria-valuenow': value === '' || Number.isNaN(Number(value)) ? undefined : Number(value), 'aria-valuemin': min, 'aria-valuemax': max, ...own, ...props,
       oninput: (event) => { const text = digits(event.target.value); if (text !== event.target.value) event.target.value = text; oninput(text); },
       onkeydown: (event) => { const change = { ArrowUp: 1, ArrowDown: -1, PageUp: 10, PageDown: -10 }[event.key]; if (change) { event.preventDefault(); by(event.currentTarget, change); } },
-    }), h('span', { class: 'stepper-keys', 'aria-hidden': 'true' }, arrow(1, 'up'), arrow(-1, 'down')));
+    }), unit && h('span', { class: 'unit' }, unit), h('span', { class: 'stepper-keys', 'aria-hidden': 'true' }, arrow(1, 'up'), arrow(-1, 'down')));
 }
 // The placeholder says what is searched.
 export function searchInput(placeholder, value, oninput, props = {}) {
@@ -82,8 +90,8 @@ export const progressBar = (done, total, label) => h('div', { class: 'progress',
 export function toggle(label, on, onclick, { hint, disabled } = {}) {
   const id = `s-${slug(label)}`;
   return h('div', { class: 'setting' },
-    h('div', { class: 'grow' }, h('div', { id, class: 'strong' }, label), hint && h('div', { class: 'hint' }, hint)),
-    h('button', { type: 'button', class: 'switch', role: 'switch', 'aria-checked': on ? 'true' : 'false', 'aria-labelledby': id, disabled, onclick }));
+    h('div', { class: 'grow label-row' }, h('div', { id, class: 'strong' }, label), typeof hint === 'string' ? [tip(hint), h('div', { id: `${id}-note`, class: 'sr-only' }, hint)] : hint && h('div', { class: 'hint' }, hint)),
+    h('button', { type: 'button', class: 'switch', role: 'switch', 'aria-checked': on ? 'true' : 'false', 'aria-labelledby': id, 'aria-describedby': typeof hint === 'string' ? `${id}-note` : undefined, disabled, onclick }));
 }
 export const miniToggle = (label, on, onclick) => h('button', { type: 'button', class: 'switch', role: 'switch', 'aria-checked': on ? 'true' : 'false', 'aria-label': label, onclick });
 export function segmented(label, value, options, onpick) {
