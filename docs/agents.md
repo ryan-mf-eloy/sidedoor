@@ -61,7 +61,7 @@ You can also do all of this in the app: **AI agents → Connect an agent**.
 
 > Make my mock sign its callback the way my webhook expects, and send it again.
 
-There are 45 tools, and ready-made prompts for the most common of these tasks. What you can
+There are 48 tools, and ready-made prompts for the most common of these tasks. What you can
 set on screen, an agent can set too, except for what is [kept for you](#what-only-you-can-do).
 
 ### ChatGPT and claude.ai on the web

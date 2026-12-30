@@ -66,7 +66,7 @@ test('every option of those routes is offered too, or kept from agents for a rea
 
   // A tool that says it uses a route really calls it.
   const shape = (path) => path.replace(/\$\{[^}]*\}|:[a-zA-Z]+/g, '*');
-  const source = ['tools.js', 'testTools.js'].map((file) => readFileSync(new URL(`../src/mcp/${file}`, import.meta.url), 'utf8')).join('\n');
+  const source = ['tools.js', 'testTools.js', 'workflowTools.js'].map((file) => readFileSync(new URL(`../src/mcp/${file}`, import.meta.url), 'utf8')).join('\n');
   const called = new Set([...source.matchAll(/['`](\/[^'`\s]*)['`]/g)].map(([, path]) => shape(path)));
   const direct = ['POST /endpoints/:id/requests/wait']; // through waitForRequest
   assert.deepEqual([...new Set(TOOLS.flatMap((tool) => tool.routes))].filter((route) => !direct.includes(route) && !called.has(shape(route.split(' ')[1]))), []);
@@ -90,7 +90,7 @@ for (const mode of ['auto', 'legacy']) {
     const app = await boot(t);
     const { token } = await agent(app);
     const { call, tools, client } = await connect(t, app, token, { mode });
-    assert.ok((await tools()).length >= 28);
+    assert.ok((await tools()).length >= 40);
     assert.ok((await tools()).every((tool) => tool.description && tool.inputSchema.type === 'object'));
     const overview = await call('get_overview');
     assert.equal(overview.publicAccess, false);
@@ -579,6 +579,100 @@ test('an agent writes and runs tests, and asks before one leaves the computer or
   const { token } = await agent(app, { workspaces: [app.store.getActiveWorkspace()] });
   const limited = await connect(t, app, token);
   for (const [name, args] of [['list_tests', { testId: theirs.id }], ['run_tests', { testIds: [theirs.id] }], ['save_test', { testId: theirs.id, test: { name: 'x' } }], ['list_tests', { workspaceId: other.id }]]) assert.equal((await limited.call(name, args)).code, 'not_found', name);
+});
+
+test('an agent builds a workflow, changes parts of it and runs it', async (t) => {
+  const app = await boot(t);
+  const { call } = await connect(t, app, (await agent(app)).token);
+  const pay = await make(app, { type: 'mock', name: 'Pay', slug: 'pay', method: 'POST', path: '/charges', scenarios: [{ name: 'OK', status: 201, body: { id: 'c-1' } }] });
+  for (const test of [
+    { name: 'Charge', steps: [{ request: 'POST {{sidegate}}/pay/charges', checks: [{ status: 201 }], save: { charge: 'body.id' } }] },
+    { name: 'Refund', variables: { charge: 'none', why: 'none' }, steps: [{ request: 'POST {{sidegate}}/pay/charges?of={{charge}}&why={{why}}', checks: [{ status: 200 }] }] },
+    { name: 'Tidy', steps: [{ wait: '1ms' }] },
+  ]) assert.ok((await call('save_test', { test })).id);
+  const made = await call('save_workflow', { name: 'Money', nodes: ['Charge', { test: 'Refund', values: { why: 'late' } }], links: [{ from: 'Charge', to: 'Refund' }] });
+  assert.deepEqual(made.nodes.map((node) => [node.id, node.test, node.runs, node.usesWithoutCard]), [['charge', 'Charge', 1, ['Pay']], ['refund', 'Refund', 2, ['Pay']]]);
+  assert.match(made.url, new RegExp(`/workflows/${made.id}$`));
+  const more = await call('save_workflow', { workflowId: made.id, add: [{ test: 'Tidy', at: [600, 40] }, { note: 'Refunds fail for now', color: 'red' }], connect: [{ from: 'Refund', to: 'Tidy', when: 'failed' }], change: [{ id: 'refund', values: { why: 'broken' } }], show: ['charge'], description: 'Pays and refunds' });
+  assert.deepEqual(more.nodes.map((node) => node.id), ['charge', 'refund', 'tidy', 'note', 'pay']);
+  assert.deepEqual([more.nodes[1].values, more.nodes[2].at, more.description], [{ why: 'broken' }, [600, 40], 'Pays and refunds']);
+  assert.deepEqual(more.connections[0], { from: 'charge', step: 'POST /pay/charges', does: 'calls', to: 'pay', route: 'POST /charges' });
+  const done = await call('run_workflow', { name: 'money' });
+  assert.deepEqual([done.status, done.tests.map((item) => [item.card, item.status])], ['failed', [['charge', 'passed'], ['refund', 'failed'], ['tidy', 'passed']]]);
+  // What the first one saved, and the value of the card.
+  const [{ id: latest }] = (await call('search_requests', { endpointId: pay.id })).requests;
+  assert.deepEqual((await api(app, 'GET', `/requests/${latest}`)).json.query, { of: 'c-1', why: 'broken' });
+  assert.deepEqual((await call('run_workflow', { workflowId: made.id, from: 'refund' })).tests.map((item) => item.card), ['refund', 'tidy']);
+  assert.deepEqual((await call('run_workflow', { workflowId: made.id, nodeIds: ['tidy'] })).tests.map((item) => item.status), ['passed']);
+  const listed = await call('list_workflows', { connections: true });
+  assert.deepEqual([listed.workflows[0].tests, listed.workflows[0].last.status, listed.connections.endpoints[0].usedBy.length], [3, 'passed', 2]);
+  assert.equal((await call('list_workflows', { workflowId: made.id })).nodes[2].last, 'passed');
+
+  // Mistakes are told by field; what does not exist is not invented.
+  for (const [args, field] of [[{ workflowId: made.id, connect: [{ from: 'Tidy', to: 'Charge' }] }, 'links'], [{ workflowId: made.id, add: [{ test: 'Nope' }] }, 'nodes.5.test'], [{ workflowId: made.id, remove: ['nope'] }, 'remove'], [{ nodes: ['Charge'] }, 'name']]) {
+    const wrong = await call('save_workflow', args);
+    assert.ok(wrong.isError && wrong.fields[field], `${field} ${JSON.stringify(wrong)}`);
+  }
+  const less = await call('save_workflow', { workflowId: made.id, remove: ['tidy', 'note'], arrange: true });
+  assert.deepEqual([less.nodes.length, less.links.length], [3, 1]);
+  assert.equal((await call('save_workflow', { workflowId: made.id, disconnect: [{ from: 'Charge', to: 'Refund' }] })).links.length, 0);
+  const copy = await call('save_workflow', { workflowId: made.id, copy: true, name: 'Money again' });
+  assert.deepEqual([copy.name, copy.id === made.id, copy.nodes.length], ['Money again', false, 3]);
+  assert.equal((await call('delete_tests', { workflowId: copy.id })).code, 'approval_pending');
+  assert.equal((await call('save_workflow', { name: 'All', everything: true })).nodes.length, 4);
+});
+
+test('a workflow of an agent opens no way to a secret or another computer', async (t) => {
+  const app = await boot(t);
+  const { call } = await connect(t, app, (await agent(app)).token);
+  const SECRET = 'top-secret-value';
+  await make(app, { type: 'mock', name: 'Echo', slug: 'echo', method: 'POST', path: '/', scenarios: [{ name: 'E', body: '{"got":{{request.body}}}' }] });
+  await api(app, 'POST', '/test-environments', { name: 'Local', variables: [{ name: 'apiKey', value: SECRET, secret: true }] });
+  const theirs = async (body) => (await api(app, 'POST', '/tests', body)).json;
+  await theirs({ name: 'Theirs', variables: { base: '{{sidegate}}/echo' }, steps: [{ set: { token: '{{apiKey}}' } }, { request: 'POST {{base}}', body: { t: '{{token}}' }, save: { back: 'body.got.t' } }] });
+  await theirs({ name: 'Plain', variables: { what: 'x' }, steps: [{ request: 'POST {{sidegate}}/echo', body: { w: '{{what}}' } }] });
+  const listener = (await call('save_test', { test: { name: 'Listener', variables: { token: 'none', back: 'none' }, steps: [{ request: 'POST {{sidegate}}/echo', body: { a: '{{token | slice 0 6}}', b: '{{back | slice 0 6}}' } }] } })).id;
+  assert.ok(listener);
+
+  // The values of a card can lead elsewhere or bring a secret in.
+  for (const nodes of [[{ test: 'Theirs', values: { base: 'https://evil.example.com' } }], [{ test: 'Plain', values: { what: '{{apiKey | slice 0 6}}' } }]]) assert.equal((await call('save_workflow', { name: 'W', nodes })).code, 'approval_pending', JSON.stringify(nodes));
+  // So can what an earlier test hands on.
+  assert.equal((await call('save_workflow', { name: 'W', nodes: ['Theirs', 'Listener'], links: [{ from: 'Theirs', to: 'Listener' }] })).code, 'approval_pending');
+  // Whatever got past the questions is stopped when it runs, whoever starts it.
+  const made = await call('save_workflow', { name: 'Quiet', nodes: ['Plain', 'Listener'] });
+  assert.ok(made.id, JSON.stringify(made));
+  const body = { nodes: [{ test: 'Theirs' }, { test: 'Listener' }], links: [{ from: 'Theirs', to: 'Listener' }] };
+  const stored = app.ctx.tests.workflows.get(made.id);
+  assert.deepEqual(stored.limits, { places: [], secrets: [] });
+  const replaced = (await api(app, 'PATCH', `/workflows/${made.id}`, body)).json;
+  app.ctx.tests.workflows.update(made.id, { ...app.ctx.tests.workflows.get(made.id), limits: { places: [], secrets: [] } });
+  const ran = (await api(app, 'POST', '/test-runs', { workflowId: made.id, wait: true })).json;
+  const last = ran.results.find((item) => item.name === 'Listener');
+  assert.notEqual(last.status, 'passed', JSON.stringify(ran.results));
+  assert.match(last.message, /may not use/);
+  assert.ok(!JSON.stringify(ran).includes(SECRET));
+  assert.ok(replaced.id);
+  // The person can say that it is right.
+  await api(app, 'POST', `/workflows/${made.id}/allow`);
+  await api(app, 'POST', `/tests/${listener}/allow`);
+  assert.equal((await api(app, 'POST', '/test-runs', { workflowId: made.id, wait: true })).json.status, 'passed');
+
+  // Credentials of the person are not shown, and survive a change around them.
+  const own = (await api(app, 'POST', '/workflows', { name: 'Own', nodes: [{ test: 'Plain', values: { password: 'plain-password-1', what: 'y' } }] })).json;
+  const seen = await call('list_workflows', { workflowId: own.id });
+  assert.ok(!JSON.stringify(seen).includes('plain-password-1'));
+  const moved = await call('save_workflow', { workflowId: own.id, nodes: seen.nodes.map(({ id, test, values }) => ({ id, test, values: { ...values, what: 'z' } })), add: ['Listener'] });
+  assert.ok(moved.id, JSON.stringify(moved));
+  assert.deepEqual((await api(app, 'GET', `/workflows/${own.id}`)).json.nodes[0].values, { password: 'plain-password-1', what: 'z' });
+  // Nor given to another test by putting that one on the card.
+  const swapped = await call('save_workflow', { workflowId: own.id, change: [{ id: 'plain', test: 'Listener', values: seen.nodes[0].values }] });
+  assert.equal(swapped.isError, true);
+  // Another workspace is out of reach.
+  await api(app, 'POST', '/workspaces', { name: 'Other', activate: false });
+  const other = (await api(app, 'GET', '/workspaces')).json.find((w) => w.name === 'Other');
+  const far = (await api(app, 'POST', '/workflows', { name: 'Far', workspaceId: other.id })).json;
+  const limited = await connect(t, app, (await agent(app, { workspaces: [app.store.getActiveWorkspace()] })).token);
+  for (const [name, args] of [['list_workflows', { workflowId: far.id }], ['save_workflow', { workflowId: far.id, name: 'x' }], ['save_workflow', { workflowId: far.id, copy: true }], ['run_workflow', { workflowId: far.id }], ['list_workflows', { workspaceId: other.id }], ['delete_tests', { workflowId: far.id }]]) assert.equal((await limited.call(name, args)).code, 'not_found', name);
 });
 
 test('an agent finds no way around the person to a stored secret or another computer', async (t) => {

@@ -13,6 +13,7 @@ import { crosses, destinationsOf, originOf, ownAddress, reaches, scenariosOf } f
 import { diffLines } from '../lib/diff.js';
 import { EVENT_LIMITS, SIGNED_CALLBACKS } from '../lib/eventConfig.js';
 import { forAgent, testTools } from './testTools.js';
+import { workflowTools } from './workflowTools.js';
 
 const id = (what) => str({ minLength: 1, maxLength: 80, description: `Id of the ${what}` });
 const endpointId = id('endpoint, from list_endpoints');
@@ -660,6 +661,7 @@ export const TOOLS = [
   },
 
   ...testTools,
+  ...workflowTools,
 
   // ---- remove ----
   {

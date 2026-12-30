@@ -36,6 +36,7 @@ import { diffConfig, exportConfig, readConfig, toYaml } from '../lib/configFile.
 import { EVENT_CATALOG, eventText } from '../lib/eventCatalog.js';
 import { addAgentRoutes } from './agentRoutes.js';
 import { addTestRoutes } from './testRoutes.js';
+import { addWorkflowRoutes } from './workflowRoutes.js';
 import { history, verifyRequests, waitForRequest } from '../lib/verify.js';
 import { SOCKET_IO_PATH } from '../realtime-hub.js';
 import { sendRequest } from '../lib/proxy.js';
@@ -1079,6 +1080,7 @@ export function createApiRouter() {
   r.get('/funnel/history', ({ ctx }) => ctx.store.listFunnelHistory(20));
 
   addTestRoutes(r);
+  addWorkflowRoutes(r);
   addAgentRoutes(r);
   return r;
 }

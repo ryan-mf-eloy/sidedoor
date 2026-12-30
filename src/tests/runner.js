@@ -96,9 +96,9 @@ function saveValues(step, outcome, run, strict) {
 }
 
 // Secrets that what comes next may not use, neither by name nor inside other values.
-function withhold(layer, stored, { allowed, why }) {
+function withhold(layer, stored, { allowed, why }, { named = true } = {}) {
   const denied = Object.assign(new Secrets(), { why });
-  for (const { name, value } of stored) if (!allowed.includes(name)) { layer.withhold(name, why(name)); denied.add(value); }
+  for (const { name, value } of stored) if (!allowed.includes(name)) { if (named) layer.withhold(name, why(name)); denied.add(value); }
   if (denied.values.size) layer.denied = denied;
 }
 
@@ -243,12 +243,14 @@ export async function runSteps(steps, run, at) {
   return results;
 }
 
-// → { status, message, durationMs, steps, cleanup }
+// → { status, message, durationMs, steps, cleanup, left }
+// handed: what the tests before it in a workflow left, which is what they returned as
+// `left`. placed: values its card in the workflow has, written like variables.
 // environment: [{ name, value, secret }]; variables were given for this run and win.
 // bound: { mayReach(url), secrets: { allowed: [names], why(name) } | null } for a test that
 // may not do everything: mayReach throws.
 // vouch(url), if given, throws for an address made of values an agent can change.
-export async function runTest(ctx, definition, { workspaceId, environment = [], variables = {}, row = {}, resolveTest = () => { throw new StepError('There is no such test'); }, signal, onStep = () => {}, bound = null, vouch = null }) {
+export async function runTest(ctx, definition, { workspaceId, environment = [], variables = {}, row = {}, resolveTest = () => { throw new StepError('There is no such test'); }, signal, onStep = () => {}, bound = null, vouch = null, handed = null, placed = {} }) {
   const started = Date.now();
   const secrets = new Secrets();
   const base = new Variables(null, { secrets });
@@ -263,14 +265,23 @@ export async function runTest(ctx, definition, { workspaceId, environment = [], 
     if (secret && limit && !limit.allowed.includes(name)) { secrets.add(value); surroundings.withhold(name, limit.why(name)); } else surroundings.write({ [name]: value }, { secret });
   }
   const data = new Variables(surroundings).write(row);
-  const given = new Variables(data);
+  // What came before counts more than what a test says for when it runs alone.
+  const before = new Variables(data);
+  if (handed) {
+    for (const value of handed.secrets) secrets.values.add(value);
+    for (const text of handed.numbers) before.numbers.add(text);
+    for (const [name, { value, doubtful }] of handed.values) { before.put(name, value); if (doubtful) before.meta[name] = { doubtful }; }
+    if (limit) withhold(before, environment.filter((item) => item.secret), limit, { named: false });
+  }
+  const card = new Variables(before).write(placed);
+  const given = new Variables(card);
   for (const [name, value] of Object.entries(variables)) given.write({ [name]: value }, { secret: environment.some((item) => item.secret && item.name === name) });
-  const kept = new Variables(data, { given, keeps: true });
-  for (const layer of [surroundings, own, data, given]) Object.assign(layer, { given, home: kept });
+  const kept = new Variables(card, { given, keeps: true });
+  for (const layer of [surroundings, own, data, before, card, given]) Object.assign(layer, { given, home: kept });
   const timeout = new AbortController();
   const timer = setTimeout(() => timeout.abort(new Stopped(`The test took longer than ${definition.timeoutMs} ms`)), definition.timeoutMs);
   const run = {
-    ctx, workspaceId, resolveTest, secrets, variables: kept, jar: new CookieJar(), mayReach: bound ? bound.mayReach : () => {}, narrow: !!bound, vouch, stored: environment.filter((item) => item.secret), report: onStep, stack: [definition.name], counter: { steps: 0, bytes: 0 }, later: [], touched: new Set(), seen: new Map(),
+    ctx, workspaceId, resolveTest, secrets, variables: kept, jar: handed ? handed.jar.copy() : new CookieJar(), mayReach: bound ? bound.mayReach : () => {}, narrow: !!bound, vouch, stored: environment.filter((item) => item.secret), report: onStep, stack: [definition.name], counter: { steps: 0, bytes: 0 }, later: [], touched: new Set(), seen: new Map(),
     signal: AbortSignal.any([timeout.signal, ...(signal ? [signal] : [])]),
     // Only what happens from here on counts.
     since: new Map(ctx.store.db.prepare('SELECT id, next_seq FROM endpoints WHERE workspace_id=?').all(workspaceId).map((ep) => [ep.id, ep.next_seq - 1])),
@@ -288,6 +299,7 @@ export async function runTest(ctx, definition, { workspaceId, environment = [], 
   const canceled = !!(signal && signal.aborted);
   return {
     status: canceled ? 'canceled' : bad ? 'failed' : 'passed', durationMs: Date.now() - started, steps, cleanup,
+    left: { values: new Map(Object.entries(kept.values).map(([name, value]) => [name, { value, doubtful: !!bound || !!(kept.meta[name] && kept.meta[name].doubtful) }])), secrets: secrets.values, numbers: kept.numbers, jar: run.jar },
     ...(canceled ? { message: 'Stopped' } : bad ? { message: `${bad.name}: ${bad.message || 'failed'}` } : {}),
   };
 }

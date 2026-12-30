@@ -43,6 +43,7 @@ async function waitFor(url, program, seconds) {
 
 export async function testCommand(names, values, { print }) {
   const reporter = values.reporter || 'pretty';
+  if (values.workflow && (names.length || values.suite || values.tag)) { process.stderr.write('Use --workflow by itself: it says which tests run, and in which order\n'); process.exitCode = 2; return; }
   if (!FORMATS.includes(reporter)) { process.stderr.write(`--reporter must be one of: ${FORMATS.join(', ')}\n`); process.exitCode = 2; return; }
   const note = (text) => (reporter === 'pretty' || values.out ? print(text) : process.stderr.write(`${text}\n`));
   let app = null;
@@ -86,7 +87,7 @@ export async function testCommand(names, values, { print }) {
     if (values['wait-for']) await waitFor(values['wait-for'], program, Number(values['wait-seconds']) || 60);
 
     const variables = Object.fromEntries((values.var || []).map((pair) => { const at = pair.indexOf('='); if (at < 1) throw new Problem(`--var needs name=value, not "${pair}"`); return [pair.slice(0, at), pair.slice(at + 1)]; }));
-    const run = await appRequest(base, 'POST', '/test-runs', { ...(names.length ? { names } : {}), ...(values.suite ? { suites: values.suite } : {}), ...(values.tag ? { tags: values.tag } : {}), ...(values.env ? { environment: values.env } : {}), variables, bail: !!values.bail, trigger: 'cli' });
+    const run = await appRequest(base, 'POST', '/test-runs', { ...(values.workflow ? { workflow: values.workflow } : {}), ...(names.length ? { names } : {}), ...(values.suite ? { suites: values.suite } : {}), ...(values.tag ? { tags: values.tag } : {}), ...(values.env ? { environment: values.env } : {}), variables, bail: !!values.bail, trigger: 'cli' });
     running = { base, id: run.id };
 
     let current;
@@ -97,7 +98,7 @@ export async function testCommand(names, values, { print }) {
         for (const result of current.results) {
           if (told.has(result.id) || ['queued', 'running'].includes(result.status)) continue;
           told.add(result.id);
-          if (result.status === 'not_run') { print(`· ${titleOf(result)}: not run`); continue; }
+          if (result.status === 'not_run') { print(`· ${titleOf(result)}: not run${result.message ? ` (${result.message})` : ''}`); continue; }
           print(`${result.status === 'passed' ? '✓' : '✗'} ${titleOf(result)} (${spent(result.durationMs)}${result.tries > 1 ? `, ${result.tries} tries` : ''})`);
           if (result.status !== 'failed' && !values.verbose) continue;
           for (const line of lines(await appRequest(base, 'GET', `/test-results/${result.id}`))) print(`    ${line}`);

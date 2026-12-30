@@ -164,7 +164,9 @@ export function addTestRoutes(r) {
 
   // ---- runs ----
   r.post('/test-runs', async ({ ctx, body, actor, res }) => {
-    const { workspaceId, definition, wait, ...options } = body;
+    const { workspaceId, definition, workflowId, wait, ...options } = body;
+    const workflow = workflowId ? ctx.tests.workflows.get(workflowId) || (() => { throw new ApiError(404, 'Workflow not found'); })() : body.workflow ? ctx.tests.workflows.byName(workspaceOf(ctx, workspaceId), body.workflow) || (() => { throw new ApiError(404, `There is no workflow called "${body.workflow}"`, { workflow: 'Not found' }); })() : null;
+    if (options.nodeIds && !workflow) throw new ApiError(400, 'nodeIds are cards of a workflow. Say which one', { workflowId: 'Required' });
     // One that is being edited is not the stored test: its result says nothing about that.
     const stored = definition && typeof definition.id === 'string' ? ctx.tests.store.get(definition.id) : null;
     // Both with everything filled in: what is stored may leave out what is usual.
@@ -172,14 +174,15 @@ export function addTestRoutes(r) {
     const same = (test) => { const { value } = normalize(definitionOf(stored)); return plain(value || stored) === plain(test); };
     const written = definition ? checked(definitionOf(definition)) : null;
     const saved = !!stored && same(written);
-    const run = ctx.tests.run({ ...options, workspaceId: workspaceOf(ctx, workspaceId), ...(written ? { definition: { ...written, id: saved ? stored.id : null, ...(saved ? { limits: stored.limits } : {}) } } : {}), trigger: actor.kind === 'agent' ? 'agent' : stored && !saved ? 'draft' : body.trigger || (actor.kind === 'ui' ? 'manual' : 'api') });
+    const run = ctx.tests.run({ ...options, workspaceId: workflow ? workflow.workspaceId : workspaceOf(ctx, workspaceId), workflow, ...(written ? { definition: { ...written, id: saved ? stored.id : null, ...(saved ? { limits: stored.limits } : {}) } } : {}), trigger: actor.kind === 'agent' ? 'agent' : stored && !saved ? 'draft' : body.trigger || (actor.kind === 'ui' ? 'manual' : 'api') });
     if (!wait) return run;
     // The one who asked may hang up; the run is stopped then.
     if (res) res.on('close', () => { if (!res.writableEnded) ctx.tests.cancel(run.id); });
     return { ...await ctx.tests.wait(run.id), results: ctx.tests.store.results(run.id) };
   });
-  r.get('/test-runs', ({ ctx, query }) => ctx.tests.store.runs(workspaceOf(ctx, query.workspace), { testId: query.test, before: query.before ? Number(query.before) : undefined, limit: Math.min(200, Math.max(1, Number(query.limit) || 50)) }));
-  r.get('/test-runs/:id', ({ ctx, params }) => ({ ...runOf(ctx, params.id), results: ctx.tests.store.results(params.id) }));
+  r.get('/test-runs', ({ ctx, query }) => ctx.tests.store.runs(workspaceOf(ctx, query.workspace), { testId: query.test, workflowId: query.workflow, before: query.before ? Number(query.before) : undefined, limit: Math.min(200, Math.max(1, Number(query.limit) || 50)) }));
+  // steps: also how each step went, without what was sent and received.
+  r.get('/test-runs/:id', ({ ctx, params, query }) => ({ ...runOf(ctx, params.id), results: query.steps ? ctx.tests.store.outlines(params.id) : ctx.tests.store.results(params.id) }));
   r.get('/test-results/:id', ({ ctx, params }) => ctx.tests.store.result(params.id) || (() => { throw new ApiError(404, 'Result not found'); })());
   r.post('/test-runs/:id/cancel', ({ ctx, params }) => { runOf(ctx, params.id); return ctx.tests.cancel(params.id); });
   r.delete('/test-runs/:id', ({ ctx, params }) => { if (!runOf(ctx, params.id).finishedAt) throw new ApiError(409, 'Stop the run before deleting it'); ctx.tests.store.removeRun(params.id); return { ok: true }; });

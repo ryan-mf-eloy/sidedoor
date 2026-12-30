@@ -39,7 +39,7 @@ export interface Sidegate {
   /** Runs one test. Rejects with TestRunError when it fails. */
   test(definition: TestDefinition, options?: RunOptions): Promise<TestRun>;
   /** Runs stored tests, all of them when nothing is chosen. */
-  runTests(options?: RunOptions & { names?: string[]; suites?: string[]; tags?: string[] }): Promise<TestRun>;
+  runTests(options?: RunOptions & { names?: string[]; suites?: string[]; tags?: string[]; workflow?: string; nodeIds?: string[] }): Promise<TestRun>;
   stop(): Promise<void>;
   [Symbol.asyncDispose](): Promise<void>;
 }

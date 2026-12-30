@@ -4,7 +4,9 @@
 // api: { ctx, inside(workspaceId) }
 import { ownAddress, reaches } from '../api/reach.js';
 import { withScheme } from '../lib/target.js';
-import { allSteps } from './definition.js';
+import { inOrder } from '../workflows/plan.js';
+import { hasCredentials } from './credentials.js';
+import { allSteps, shortTest } from './definition.js';
 
 export const UNKNOWN = 'an address that is only known during the run';
 const MAX_LOOKS = 10_000;
@@ -37,7 +39,9 @@ function leaves(definition, resolve, seen = new Set()) {
 
 // → { places, secrets, unset }: origins outside this computer, names of stored secrets,
 // and variables an address needs that have no value.
-export function outlook(api, workspaceId, definitions, env, given = {}) {
+// around: definition → { values, later } for a test on a card of a workflow: what the
+// card gives it, and the names that tests before it may leave.
+export function outlook(api, workspaceId, definitions, env, given = {}, around = new Map()) {
   const { store } = api.ctx.tests;
   const places = new Set();
   const used = new Set();
@@ -103,8 +107,36 @@ export function outlook(api, workspaceId, definitions, env, given = {}) {
     }
   };
   const base = new Map(items.filter((item) => !item.secret).map((item) => [item.name, inside(item.value)]));
-  for (const definition of definitions) look(definition, { outer: Object.fromEntries(items.map((item) => [item.name, item.value])), from: base, later: [] }, []);
+  const outer = Object.fromEntries(items.map((item) => [item.name, item.value]));
+  for (const definition of definitions) look(definition, { outer, from: base, later: [], ...around.get(definition) }, []);
   return { places: [...places], secrets: [...used], unset: [...unset] };
+}
+
+// The same for a workflow. alone: what its tests would do by themselves; more: what the
+// values on its cards and the values handed on add to that, by card. A test that an agent
+// wrote and that is given what another one made with a secret counts as using it.
+export function workflowOutlook(api, { workspaceId, nodes, links }, env, given = {}, nodeIds = null) {
+  const { store } = api.ctx.tests;
+  const resolve = (name) => { const found = /\{\{/.test(name) ? null : store.byName(workspaceId, name); return found && found.workspaceId === workspaceId ? found : null; };
+  const cards = inOrder(nodes, links).filter((node) => !nodeIds || nodeIds.includes(node.id)).map((node) => ({ node, test: store.get(node.ref) })).filter(({ test }) => test && test.workspaceId === workspaceId);
+  const left = new Map();
+  const made = new Map();
+  const out = { places: new Set(), secrets: new Set(), unset: new Set(), more: {} };
+  for (const { node, test } of cards) {
+    const before = new Set(links.filter((link) => link.to === node.id).flatMap((link) => [...(left.get(link.from) || [])]));
+    left.set(node.id, new Set([...before, ...leaves(test, resolve)]));
+    const alone = outlook(api, workspaceId, [test], env, given);
+    const from = links.filter((link) => link.to === node.id).map((link) => made.get(link.from)).filter(Boolean);
+    const before_ = { secrets: new Set(from.flatMap((item) => [...item.secrets])), written: from.some((item) => item.written) };
+    made.set(node.id, { secrets: new Set([...before_.secrets, ...alone.secrets]), written: before_.written || (!test.limits && hasCredentials(shortTest(test))) });
+    const values = node.values || {};
+    const whole = before.size || Object.keys(values).length ? outlook(api, workspaceId, [test], env, given, new Map([[test, { values, later: [...before] }]])) : alone;
+    for (const key of ['places', 'secrets', 'unset']) for (const item of whole[key]) out[key].add(item);
+    const more = { places: whole.places.filter((place) => !alone.places.includes(place)), secrets: whole.secrets.filter((name) => !alone.secrets.includes(name)) };
+    if (test.limits) { for (const name of before_.secrets) if (!test.limits.secrets.includes(name) && !more.secrets.includes(name)) more.secrets.push(name); if (before_.written && !test.limits.credentials) more.written = true; }
+    if (more.places.length || more.secrets.length || more.written) out.more[node.id] = more;
+  }
+  return { definitions: cards.map(({ test }) => test), places: [...out.places], secrets: [...out.secrets], unset: [...out.unset], more: out.more };
 }
 
 // Places outside this computer that stand in values, as addresses or names of hosts.

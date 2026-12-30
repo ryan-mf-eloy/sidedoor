@@ -131,6 +131,16 @@ const MIGRATIONS = {
     CREATE INDEX IF NOT EXISTS idx_test_results_run ON test_results(run_id, position);
     CREATE INDEX IF NOT EXISTS idx_test_results_test ON test_results(test_id, started_at);
   `),
+  // Workflows: tests that run one after another, on a canvas with what they call.
+  13: (db) => {
+    db.exec(`CREATE TABLE IF NOT EXISTS workflows (
+      id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE, name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', board TEXT NOT NULL,
+      limits TEXT, every_minutes INTEGER, next_run_at INTEGER, version INTEGER NOT NULL DEFAULT 1, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, UNIQUE (workspace_id, name)
+    )`);
+    addColumns(db, 'test_runs', { workflow_id: 'TEXT' });
+    addColumns(db, 'test_results', { node_id: 'TEXT' });
+    db.exec('CREATE INDEX IF NOT EXISTS idx_test_runs_workflow ON test_runs(workflow_id, started_at)');
+  },
 };
 const SCHEMA_VERSION = Math.max(...Object.keys(MIGRATIONS).map(Number));
 const KEPT_BACKUPS = 3;

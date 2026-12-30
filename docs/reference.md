@@ -41,6 +41,7 @@
 | `--no-autostart` | `mcp` | Do not start Sidegate for the agent |
 | `--file <file>` | `test` | Run the tests of this file in a Sidegate of its own, in memory |
 | `--suite <name>`, `--tag <name>` | `test` | Only these tests; may be repeated |
+| `--workflow <name>` | `test` | Run this workflow, in its order |
 | `--env <name>` | `test` | Environment to use |
 | `--var <name=value>` | `test` | Set a variable; may be repeated |
 | `--start <command>` | `test` | Start your app before the tests and stop it afterwards |

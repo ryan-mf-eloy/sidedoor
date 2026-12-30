@@ -33,7 +33,7 @@ you do not control. Sidegate runs on your computer and plays both sides of the c
 | Receive events without an account there | [Signed events of 11 providers](#provider-events), also repeated, out of order or forged |
 | Work before the real API is ready | [A mock server](#mock-servers) with answers, errors, delays and callbacks of your choice |
 | Know that the whole flow works | [End-to-end tests](#end-to-end-tests) of your API, your webhooks and what your app sends to others |
-| Leave the work to an agent | [45 tools for Claude, ChatGPT, Gemini, Cursor and others](#ai-agents), within limits you set |
+| Leave the work to an agent | [48 tools for Claude, ChatGPT, Gemini, Cursor and others](#ai-agents), within limits you set |
 
 No account, no cloud, no telemetry. Everything stays in one SQLite file. It is a tool for
 development and tests, not a gateway for production.
@@ -253,7 +253,7 @@ Guide: [End-to-end tests](https://github.com/ryan-mf-eloy/sidegate/blob/main/doc
 
 ### AI agents
 
-An MCP server with **45 tools**. Your agent creates mocks, sends events, reads what arrived,
+An MCP server with **48 tools**. Your agent creates mocks, sends events, reads what arrived,
 writes and runs tests, and tells you why something failed. You decide what it may do.
 
 <table>

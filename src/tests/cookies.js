@@ -3,6 +3,8 @@
 export class CookieJar {
   constructor(cookies = []) { this.cookies = cookies; }
   copy() { return new CookieJar([...this.cookies]); }
+  // Those of another jar as well; where both have one, the other's counts.
+  with(other) { const same = (a, b) => a.name === b.name && a.host === b.host && a.path === b.path; return new CookieJar([...this.cookies.filter((mine) => !other.cookies.some((theirs) => same(mine, theirs))), ...other.cookies]); }
 
   store(url, headers) {
     const { hostname, pathname } = new URL(url);

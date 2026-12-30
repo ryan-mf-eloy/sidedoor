@@ -38,6 +38,7 @@ Options of test:
   --file <file>      Run the tests of this file in a Sidegate of their own
   --suite <name>     Only this suite (may be repeated)
   --tag <name>       Only tests with this tag (may be repeated)
+  --workflow <name>  Run this workflow: its tests in their order
   --env <name>       Environment to use
   --var <name=value> Set a variable (may be repeated)
   --start <command>  Start your app before the tests and stop it afterwards
@@ -93,7 +94,7 @@ export async function main(argv) {
       options: {
         port: { type: 'string' }, 'ingest-port': { type: 'string' }, db: { type: 'string' }, open: { type: 'boolean' },
         reset: { type: 'boolean' }, client: { type: 'string' }, config: { type: 'string' }, prune: { type: 'boolean' }, to: { type: 'string' }, name: { type: 'string' },
-        file: { type: 'string' }, suite: { type: 'string', multiple: true }, tag: { type: 'string', multiple: true }, env: { type: 'string' }, var: { type: 'string', multiple: true }, start: { type: 'string' }, 'wait-for': { type: 'string' }, 'wait-seconds': { type: 'string' }, reporter: { type: 'string' }, out: { type: 'string' }, bail: { type: 'boolean' }, verbose: { type: 'boolean' },
+        file: { type: 'string' }, suite: { type: 'string', multiple: true }, tag: { type: 'string', multiple: true }, workflow: { type: 'string' }, env: { type: 'string' }, var: { type: 'string', multiple: true }, start: { type: 'string' }, 'wait-for': { type: 'string' }, 'wait-seconds': { type: 'string' }, reporter: { type: 'string' }, out: { type: 'string' }, bail: { type: 'boolean' }, verbose: { type: 'boolean' },
         'dry-run': { type: 'boolean' }, 'no-autostart': { type: 'boolean' }, version: { type: 'boolean', short: 'v' }, help: { type: 'boolean', short: 'h' },
       },
     });

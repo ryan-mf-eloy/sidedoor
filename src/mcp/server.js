@@ -252,7 +252,7 @@ function describe(tool, args) {
 
 // Routes no tool offers, and why. Checked against ROUTES by the tests.
 export const NOT_FOR_AGENTS = {
-  'POST /tests/:id/allow': 'lifts the limits of what an agent wrote', 'POST /test-environments/:id/allow': 'lifts the limits of what an agent wrote',
+  'POST /tests/:id/allow': 'lifts the limits of what an agent wrote', 'POST /test-environments/:id/allow': 'lifts the limits of what an agent wrote', 'POST /workflows/:id/allow': 'lifts the limits of what an agent wrote',
   'GET /endpoints/:id/secrets': 'secrets stay with the person',
   'POST /prefs/sidebar': 'only affects the screen',
   'GET /saved-filters': 'only affects the screen', 'PUT /saved-filters': 'only affects the screen',
@@ -264,7 +264,7 @@ export const NOT_FOR_AGENTS = {
   'POST /storage/compact': 'maintenance', 'POST /storage/backup': 'maintenance',
   'PATCH /requests/:id': 'pins are notes of the person',
   'POST /tests/order': 'only affects the screen', 'GET /tests/examples': 'starting points of the screen', 'POST /tests/examples/:id': 'starting points of the screen',
-  'GET /tests/:id/source': 'list_tests writes it out, without credentials', 'POST /tests/:id/duplicate': 'save_test does it', 'GET /test-runs/:id/report': 'a file for the person; get_test_run has the same',
+  'GET /tests/:id/source': 'list_tests writes it out, without credentials', 'GET /workflows/:id/source': 'list_workflows has it, without credentials', 'POST /tests/:id/duplicate': 'save_test does it', 'GET /test-runs/:id/report': 'a file for the person; get_test_run has the same',
   ...Object.fromEntries(Object.keys(ROUTES).filter((key) => / \/(agents|approvals|pairing)\b/.test(key)).map((key) => [key, 'an agent must not manage agents'])),
 };
 // Fields of the routes above that no tool takes by that name, and why.
@@ -282,8 +282,10 @@ export const FIELDS_NOT_FOR_AGENTS = [
   [['includeCredentials'], /\/replay$/, 'with an agent, credentials do not go to another address'],
   [['definition'], /test/, 'called test'],
   [['requestIds'], /^POST \/tests/, 'called fromRequestIds'],
-  [['baseVersion'], /tests/, 'for the editor on screen'],
+  [['baseVersion'], /tests|workflows/, 'for the editor on screen'],
+  [['everyMinutes'], /workflows/, 'the person decides what runs by itself'],
+  [['workflow'], /test-runs/, 'called name in run_workflow'],
   [['unscheduled'], /tests/, 'always so for an agent'],
-  [['environmentId', 'destinations', 'secrets', 'label', 'trigger', 'wait'], /test-runs/, 'filled in by run_tests: what may be reached and used is what the person agreed to'],
+  [['environmentId', 'destinations', 'secrets', 'label', 'trigger', 'wait'], /test-runs/, 'filled in by run_tests and run_workflow: what may be reached and used is what the person agreed to'],
   [['id'], /environments\/active/, 'called active in save_test_environment'],
 ];

@@ -7,6 +7,7 @@ import { HMAC_ALGOS, HMAC_ENCODINGS, HMAC_PROVIDERS } from '../lib/hmac.js';
 import { RULE_FIELDS, RULE_OPS } from '../lib/match.js';
 import { LEVELS, PRESET_IDS } from '../mcp/policy.js';
 import { TEST_ROUTES } from './testSpecs.js';
+import { WORKFLOW_ROUTES } from './workflowSpecs.js';
 
 export const HTTP_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS', 'QUERY'];
 const PROTOCOLS = ['http', 'websocket', 'socketio', 'graphql'];
@@ -216,6 +217,7 @@ export const ROUTES = {
   'GET /activity': read('Latest requests across endpoints'),
 
   ...TEST_ROUTES,
+  ...WORKFLOW_ROUTES,
 
   'GET /agents': read('Connected agents'),
   'GET /agents/options': read('Permission presets and supported clients'),
