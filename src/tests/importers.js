@@ -2,7 +2,7 @@
 // Scripts are never run; the assertions people write most are recognised and
 // turned into checks, and what is not is counted and reported.
 import { ImportError, exampleFor, openApiOperations, parseCurl, parseDocument } from '../lib/importers.js';
-import { normalize } from './definition.js';
+import { METHODS, normalize } from './definition.js';
 
 const MAX_TESTS = 1000;
 const MAX_STEPS = 200;
@@ -12,16 +12,45 @@ const variableName = (name) => { const clean = String(name).trim().replace(/[^\w
 
 // {{$guid}} and friends have names of their own here.
 const DYNAMIC = { guid: 'uuid', randomUUID: 'uuid', timestamp: 'now.unix', isoTimestamp: 'now', randomInt: 'randomInt 0 1000', randomEmail: 'fake.email', randomFirstName: 'fake.firstName', randomLastName: 'fake.lastName', randomFullName: 'fake.name', randomPhoneNumber: 'fake.phone', randomCity: 'fake.city', randomCompanyName: 'fake.company', randomBoolean: 'fake.boolean', randomWord: 'fake.word', randomUrl: 'fake.url', uuid: 'uuid', datetime: 'now', processEnv: '' };
-export const templates = (text) => String(text ?? '').replace(/\{\{\s*(?:_\.|\$?dotenv\s+|process\.env\.)?\s*(\$?)([^{}|]+?)\s*\}\}/g, (all, dynamic, name) => {
-  if (dynamic) { const [word, ...rest] = name.split(/\s+/); return DYNAMIC[word] ? `{{${DYNAMIC[word]}${word === 'randomInt' && rest.length ? '' : ''}}}` : `{{${variableName(name)}}}`; }
-  return `{{${name.split('.').map(variableName).join('.')}}}`;
+// Names with dots or blanks become plain names here, where they are used and where
+// they are defined.
+export const templates = (text) => String(text ?? '').replace(/\{\{([^{}|]{1,500})\}\}/g, (_all, inner) => {
+  const name = inner.trim().replace(/^(?:_\.|\$?dotenv\s+|process\.env\.)\s*/, '');
+  if (!name.startsWith('$')) return `{{${variableName(name)}}}`;
+  const [word, ...rest] = name.slice(1).split(/\s+/);
+  if (word === 'randomInt' && rest.length === 2 && rest.every((n) => /^-?\d+$/.test(n))) return `{{randomInt ${rest.join(' ')}}}`;
+  return DYNAMIC[word] ? `{{${DYNAMIC[word]}}}` : `{{${variableName(word)}}}`;
 }).replace(/<<([\w-]+)>>/g, (_all, name) => `{{${variableName(name)}}}`);
 const headerMap = (list, name = 'key') => Object.fromEntries((list || []).filter((h) => h && h[name] && !h.disabled && h.enabled !== false && h.active !== false && !SKIP_HEADER.test(h[name])).map((h) => [String(h[name]), templates(h.value)]));
 const textOf = (value) => (typeof value === 'string' ? value : JSON.stringify(value, null, 2));
-const pairs = (list, name = 'key') => Object.fromEntries((list || []).filter((p) => p && p[name] && !p.disabled && p.enabled !== false && p.active !== false).map((p) => [p[name], p.type === 'file' ? { filename: 'file.txt', content: '' } : templates(p.value)]));
+// Fields of a form. A name that comes twice has a list of values.
+function pairs(list, name = 'key') {
+  const out = {};
+  for (const p of list || []) {
+    if (!p || !p[name] || p.disabled || p.enabled === false || p.active === false) continue;
+    const value = p.type === 'file' ? { filename: String(p.src || p.fileName || 'file.txt').split(/[\\/]/).at(-1) || 'file.txt', content: '' } : templates(p.value);
+    out[p[name]] = Object.hasOwn(out, p[name]) ? [].concat(out[p[name]], value) : value;
+  }
+  return out;
+}
+const hasFile = (list) => (list || []).some((p) => p && p.type === 'file' && !p.disabled);
+// Values whose names say that they are private, as variables to be filled in.
+const PRIVATE = /(authorization|api[-_]?key|signature|secret|token|password|passwd|senha|cookie|credential)/i;
+function withoutPrivate(value, found, name = '') {
+  if (Array.isArray(value)) return value.map((item) => withoutPrivate(item, found, name));
+  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, withoutPrivate(item, found, key)]));
+  if (!PRIVATE.test(name) || value === null || value === '' || typeof value === 'boolean') return value;
+  const variable = variableName(name);
+  found.add(variable);
+  return `{{${variable}}}`;
+}
 
 // ---- scripts of Postman, Insomnia, Bruno, Hoppscotch ----
 const VALUE = String.raw`("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\x60(?:[^\x60\\$]|\\.)*\x60|-?\d+(?:\.\d+)?|true|false|null|\[[^\]]*\]|\{[^{}]*\})`;
+// What may stand between brackets: texts, patterns, and brackets three deep.
+const QUOTED = String.raw`"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\x60(?:[^\x60\\]|\\.)*\x60`;
+const level = (inner) => String.raw`(?:${QUOTED}|[^()"'\x60]${inner ? String.raw`|\(${inner}\)` : ''})*`;
+const INSIDE = level(level(level('')));
 const literal = (source) => {
   const text = source.trim();
   if (/^['`]/.test(text)) return text.slice(1, -1).replace(/\\(.)/g, '$1');
@@ -82,7 +111,7 @@ export function readScript(source) {
   used(new RegExp(String.raw`tests\[[^\]]+\]\s*=\s*responseBody\.has\(\s*${VALUE}\s*\)\s*;?`, 'g'), (_all, value) => add({ on: 'text', path: '' }, 'contains', literal(value)));
 
   // expect(x).to.equal(1), in the words of Chai and of Jest.
-  used(/(?:(?:pm|insomnia|chai|pw|hopp)\.)?expect\(((?:[^()]|\((?:[^()]|\([^()]*\))*\))+?)\)((?:\s*\.\s*[A-Za-z]+(?:\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\))?)+)\s*;?/g, (_all, target, chain) => {
+  used(new RegExp(String.raw`(?:(?:pm|insomnia|chai|pw|hopp)\.)?expect\((${INSIDE})\)((?:\s*\.\s*[A-Za-z]+(?:\(${INSIDE}\))?)+)\s*;?`, 'g'), (_all, target, chain) => {
     const [first] = target.split(/,\s*['"`][^'"`]*['"`]\s*$/);
     let from = subject(first);
     let text = first.trim();
@@ -90,10 +119,12 @@ export function readScript(source) {
     if (!from) return false;
     if (!from.length && /(^|\.)length$/.test(from.path)) from = { on: from.on, path: from.path.replace(/\.?length$/, ''), length: true };
     const { length, ...where } = from;
-    const links = [...chain.matchAll(/\.\s*([A-Za-z]+)(?:\(((?:[^()]|\((?:[^()]|\([^()]*\))*\))*)\))?/g)].map((m) => [m[1], m[2]]);
-    const not = links.some(([word]) => word === 'not');
+    const links = [...chain.matchAll(new RegExp(String.raw`\.\s*([A-Za-z]+)(?:\((${INSIDE})\))?`, 'g'))].map((m) => [m[1], m[2]]);
+    // As in Chai, "not" is about what comes after it.
+    let not = false;
     let done = false;
     for (const [word, argument] of links) {
+      if (word === 'not') { not = true; continue; }
       const value = argument === undefined || argument === '' ? undefined : literal(argument.split(/,\s*['"][^'"]*['"]\s*$/)[0]);
       const number = argument !== undefined && value === undefined && argument !== '';
       if (['to', 'be', 'been', 'is', 'that', 'which', 'and', 'has', 'have', 'with', 'at', 'of', 'same', 'deep', 'not', 'a', 'an', 'include', 'contain', 'includes', 'contains', 'any', 'all'].includes(word) && argument === undefined) continue;
@@ -115,7 +146,7 @@ export function readScript(source) {
       else if (word === 'oneOf') done = !not && add(where, 'in', value);
       else if (['a', 'an', 'toBeType'].includes(word)) done = !not && add(where, 'type', value);
       else if (['lengthOf', 'length', 'toHaveLength'].includes(word)) done = !not && add(where, 'length', value);
-      else if (word === 'match' || word === 'toMatch') { const regex = /^\/(.+)\/[a-z]*$/.exec((argument || '').trim()); done = !!regex && add(where, 'regex', regex[1], not); }
+      else if (word === 'match' || word === 'toMatch') { const regex = /^\/(.+)\/([a-z]*)$/.exec((argument || '').trim()); done = !!regex && add(where, 'regex', regex[2].includes('i') ? `(?i:${regex[1]})` : regex[1], not); }
       else if (word === 'property' || word === 'toHaveProperty') {
         const parts = new RegExp(String.raw`^\s*${VALUE}\s*(?:,\s*${VALUE}\s*)?$`).exec(argument || '');
         if (!parts) return false;
@@ -153,7 +184,7 @@ const authOf = (auth) => {
 
 // Collects tests while a document is read.
 class Plan {
-  constructor(name, suite) { this.name = String(name || 'Imported').slice(0, 120); this.suite = suite || this.name; this.tests = []; this.environments = []; this.warnings = []; this.unread = 0; this.unsupported = new Set(); }
+  constructor(name, suite) { this.name = String(name || 'Imported').slice(0, 120); this.suite = suite || this.name; this.tests = []; this.environments = []; this.warnings = []; this.unread = 0; this.files = 0; this.tags = 0; this.others = 0; this.fill = new Set(); this.unsupported = new Set(); }
   test(name, steps, extra = {}) {
     if (!steps.length) return;
     for (let at = 0; at < steps.length; at += MAX_STEPS) {
@@ -175,6 +206,10 @@ class Plan {
   group(name, items, split) { if (split === 'request') for (const steps of items) this.test(steps.find((s) => s.type === 'request')?.name || name, steps); else this.test(name, items.flat()); }
   finish(empty) {
     if (this.unread) this.warnings.push(`${this.unread} ${this.unread === 1 ? 'line' : 'lines'} of script could not be turned into checks. Look for them in the original and add what is missing.`);
+    if (this.files) this.warnings.push(`${this.files} ${this.files === 1 ? 'request sends a file' : 'requests send files'}, which cannot be read from here. Put the content in by hand.`);
+    if (this.tags) this.warnings.push(`${this.tags} template tags of Insomnia ({% … %}) have no counterpart. Replace them with variables.`);
+    if (this.others) this.warnings.push(`${this.others} ${this.others === 1 ? 'item was' : 'items were'} left out: only HTTP requests are read`);
+    if (this.fill.size) this.warnings.push(`Private values were taken out. Fill them in before you run: ${[...this.fill].join(', ')}`);
     if (this.unsupported.size) this.warnings.push(`This kind of authentication is not supported and was left out: ${[...this.unsupported].join(', ')}`);
     if (!this.tests.length && !this.environments.length) throw new ImportError(empty);
     return this;
@@ -182,14 +217,20 @@ class Plan {
 }
 
 // ---- Postman 2.x ----
-function postmanBody(body) {
+function postmanBody(body, plan) {
   if (!body || body.disabled) return { bodyType: 'none' };
+  if (body.mode === 'file' || hasFile(body.formdata)) plan.files++;
   if (body.mode === 'raw') { const text = templates(body.raw); return text ? { bodyType: (body.options && body.options.raw && body.options.raw.language === 'json') || /^\s*[[{]/.test(text) ? 'json' : 'text', body: text } : { bodyType: 'none' }; }
   if (body.mode === 'urlencoded') return { bodyType: 'form', body: textOf(pairs(body.urlencoded)) };
   if (body.mode === 'formdata') return { bodyType: 'multipart', body: textOf(pairs(body.formdata)) };
   if (body.mode === 'graphql') return { bodyType: 'graphql', body: templates(body.graphql && body.graphql.query), variables: templates(textOf(body.graphql && body.graphql.variables || '')) };
   return { bodyType: 'none' };
 }
+const wholeUrl = ({ protocol, host, port, path, query }) => {
+  const where = [].concat(host || []).join('.');
+  const search = (query || []).filter((q) => q && !q.disabled && q.key).map((q) => `${q.key}=${q.value ?? ''}`).join('&');
+  return `${/^\{\{/.test(where) ? '' : `${protocol || 'http'}://`}${where}${port ? `:${port}` : ''}/${[].concat(path || []).map((part) => (isObject(part) ? part.value : part)).join('/')}${search ? `?${search}` : ''}`;
+};
 const scriptOf = (item, listen) => (item.event || []).filter((e) => e.listen === listen && !e.disabled).flatMap((e) => (e.script && e.script.exec) || []);
 function postman(doc, { split }) {
   const plan = new Plan(doc.info.name);
@@ -200,10 +241,10 @@ function postman(doc, { split }) {
       if (child.item) { visit(child, [...path, child.name], inherited, [...before, ...scriptOf(child, 'prerequest')], [...after, ...scriptOf(child, 'test')]); continue; }
       const request = typeof child.request === 'string' ? { url: child.request, method: 'GET' } : child.request;
       if (!request) continue;
-      const url = typeof request.url === 'string' ? request.url : request.url && (request.url.raw || `${[].concat(request.url.host || []).join('.')}/${[].concat(request.url.path || []).join('/')}`) || '';
+      const url = typeof request.url === 'string' ? request.url : request.url ? request.url.raw || wholeUrl(request.url) : '';
       const inPath = Object.fromEntries((request.url && request.url.variable || []).map((v) => [v.key, templates(v.value)]));
       const address = templates(String(url).split('#')[0]).replace(/\/:([A-Za-z_][\w-]*)/g, (all, name) => (inPath[name] ? `/${inPath[name]}` : `/{{${variableName(name)}}}`));
-      own.push(plan.step({ type: 'request', name: child.name, method: String(request.method || 'GET').toUpperCase(), url: address, headers: headerMap(request.header), ...postmanBody(request.body), auth: authOf(request.auth && request.auth.type !== 'inherit' ? request.auth : inherited), followRedirects: !(child.protocolProfileBehavior && child.protocolProfileBehavior.followRedirects === false) },
+      own.push(plan.step({ type: 'request', name: child.name, method: String(request.method || 'GET').toUpperCase(), url: address, headers: headerMap(request.header), ...postmanBody(request.body, plan), auth: authOf(request.auth && request.auth.type !== 'inherit' ? request.auth : inherited), followRedirects: !(child.protocolProfileBehavior && child.protocolProfileBehavior.followRedirects === false) },
         { before: [...before, ...scriptOf(child, 'prerequest')], after: [...after, ...scriptOf(child, 'test')] }));
     }
     if (own.length) plan.group(path.length ? path.join(' / ') : plan.name, own, split);
@@ -220,7 +261,16 @@ function postmanEnvironment(doc) {
 
 // ---- Insomnia: an export (4) or a collection file (5) ----
 const asQuery = (text) => { try { return JSON.parse(text); } catch { return { query: text }; } };
-function insomniaStep(plan, item) {
+// Tags are programs of Insomnia: what they would give is not known here.
+const withoutTags = (value, plan) => JSON.parse(JSON.stringify(value ?? null).replace(/\{%(?:[^%]|%(?!\}))*%\}/g, () => { plan.tags++; return '{{fillIn}}'; }));
+function insomniaStep(plan, raw) {
+  const item = withoutTags(raw, plan);
+  if (hasFile((item.body || {}).params) || (item.body || {}).fileName) plan.files++;
+  const inPath = new Map((item.pathParameters || []).map((p) => [p.name, templates(p.value)]));
+  // A parameter that comes twice only fits into the address.
+  const query = (item.parameters || []).filter((p) => p && p.name && !p.disabled);
+  const search = new Set(query.map((p) => p.name)).size === query.length ? '' : query.map((p) => `${encodeURIComponent(p.name)}=${templates(p.value)}`).join('&');
+  const address = templates(item.url).replace(/\/:([A-Za-z_][\w-]*)/g, (all, name) => (inPath.has(name) ? `/${inPath.get(name)}` : all));
   const body = item.body || {};
   const type = String(body.mimeType || '');
   let content = { bodyType: 'none' };
@@ -229,7 +279,7 @@ function insomniaStep(plan, item) {
   else if (/multipart/.test(type)) content = { bodyType: 'multipart', body: textOf(pairs(body.params, 'name')) };
   else if (body.text) content = { bodyType: /json/.test(type) || /^\s*[[{]/.test(body.text) ? 'json' : 'text', body: templates(body.text) };
   const scripts = item.scripts || {};
-  return plan.step({ type: 'request', name: item.name, method: String(item.method || 'GET').toUpperCase(), url: templates(item.url), headers: headerMap(item.headers, 'name'), query: headerMap(item.parameters, 'name'), ...content, auth: authOf(item.authentication) }, { before: scripts.preRequest || item.preRequestScript, after: scripts.afterResponse || item.afterResponseScript });
+  return plan.step({ type: 'request', name: item.name, method: String(item.method || 'GET').toUpperCase(), url: search ? `${address}${address.includes('?') ? '&' : '?'}${search}` : address, headers: headerMap(item.headers, 'name'), ...(search ? {} : { query: headerMap(item.parameters, 'name') }), ...content, auth: authOf(item.authentication) }, { before: scripts.preRequest || item.preRequestScript, after: scripts.afterResponse || item.afterResponseScript });
 }
 const flat = (data, prefix = '') => Object.entries(data || {}).flatMap(([key, value]) => (isObject(value) ? flat(value, `${prefix}${key}_`) : [{ name: `${prefix}${key}`, value: templates(typeof value === 'string' ? value : value ?? '') }]));
 function insomnia(doc, { split }) {
@@ -239,6 +289,7 @@ function insomnia(doc, { split }) {
     const plan = new Plan(root && root.name);
     const visit = (id, path) => {
       const inside = doc.resources.filter((item) => item.parentId === id).sort((a, b) => (a.metaSortKey || 0) - (b.metaSortKey || 0));
+      plan.others += inside.filter((item) => ['websocket_request', 'grpc_request', 'socketio_request'].includes(item._type)).length;
       const own = inside.filter((item) => item._type === 'request').map((item) => insomniaStep(plan, item));
       if (own.length) plan.group(path.length ? path.join(' / ') : plan.name, own, split);
       for (const folder of inside.filter((item) => item._type === 'request_group')) visit(folder._id, [...path, folder.name]);
@@ -251,7 +302,7 @@ function insomnia(doc, { split }) {
   const plan = new Plan(doc.name);
   const visit = (items, path) => {
     const own = [];
-    for (const item of items || []) { if (item.children) visit(item.children, [...path, item.name]); else if (item.url !== undefined && item.method) own.push(insomniaStep(plan, item)); }
+    for (const item of items || []) { if (item.children) visit(item.children, [...path, item.name]); else if (item.url !== undefined && item.method) own.push(insomniaStep(plan, item)); else if (item.url !== undefined || item.protoFileId) plan.others++; }
     if (own.length) plan.group(path.length ? path.join(' / ') : plan.name, own, split);
   };
   visit(doc.collection, []);
@@ -292,8 +343,10 @@ function bruno(text) {
   const { url } = Object.fromEntries(rows(method));
   const raw = (name) => (blocks.get(name) || '').replace(/^ {2}/gm, '').trim();
   const body = blocks.has('body:json') ? { bodyType: 'json', body: templates(raw('body:json')) } : blocks.has('body:graphql') ? { bodyType: 'graphql', body: templates(raw('body:graphql')), variables: templates(raw('body:graphql:vars')) } : blocks.has('body:form-urlencoded') ? { bodyType: 'form', body: textOf(Object.fromEntries(rows('body:form-urlencoded'))) } : blocks.has('body:multipart-form') ? { bodyType: 'multipart', body: textOf(Object.fromEntries(rows('body:multipart-form'))) } : blocks.has('body:text') || blocks.has('body:xml') ? { bodyType: 'text', body: templates(raw(blocks.has('body:text') ? 'body:text' : 'body:xml')) } : { bodyType: 'none' };
-  const auth = blocks.has('auth:bearer') ? { type: 'bearer', token: Object.fromEntries(rows('auth:bearer')).token || '' } : blocks.has('auth:basic') ? { type: 'basic', user: Object.fromEntries(rows('auth:basic')).username || '', pass: Object.fromEntries(rows('auth:basic')).password || '' } : null;
-  const steps = plan.step({ type: 'request', name: meta.name, method: method.toUpperCase(), url, headers: Object.fromEntries(rows('headers')), ...body, auth }, { before: blocks.get('script:pre-request'), after: `${blocks.get('script:post-response') || ''}\n${blocks.get('tests') || ''}` });
+  const auth = blocks.has('auth:bearer') ? { type: 'bearer', token: Object.fromEntries(rows('auth:bearer')).token || '' } : blocks.has('auth:basic') ? { type: 'basic', user: Object.fromEntries(rows('auth:basic')).username || '', pass: Object.fromEntries(rows('auth:basic')).password || '' } : blocks.has('auth:apikey') ? (({ key, value, placement }) => ({ type: 'apikey', name: key || 'X-Api-Key', token: value || '', in: placement === 'queryparams' ? 'query' : 'header' }))(Object.fromEntries(rows('auth:apikey'))) : null;
+  const inPath = new Map(rows('params:path'));
+  const address = url.replace(/\/:([A-Za-z_][\w-]*)/g, (all, name) => (inPath.has(name) ? `/${inPath.get(name)}` : all));
+  const steps = plan.step({ type: 'request', name: meta.name, method: method.toUpperCase(), url: address, headers: Object.fromEntries(rows('headers')), ...body, auth }, { before: blocks.get('script:pre-request'), after: `${blocks.get('script:post-response') || ''}\n${blocks.get('tests') || ''}` });
   const main = steps.find((step) => step.type === 'request');
   // assert { res.status: eq 200 }
   const OPS = { eq: 'equals', neq: 'not_equal', gt: '>', gte: '>=', lt: '<', lte: '<=', in: 'in', contains: 'contains', notContains: 'not_contains', matches: 'regex', length: 'length', isDefined: 'exists', isUndefined: 'not_exists', isEmpty: 'empty' };
@@ -309,6 +362,7 @@ function bruno(text) {
 
 // ---- HAR: what a browser did, in order ----
 function har(doc, { split }) {
+  const plan = new Plan('Recorded in the browser');
   const groups = new Map();
   let skipped = 0;
   for (const { request, response } of (doc.log.entries || []).slice(0, 5000)) {
@@ -319,19 +373,24 @@ function har(doc, { split }) {
     if (!/^https?:$/.test(url.protocol) || request.method === 'OPTIONS' || /^(image|font|text\/css|text\/javascript|application\/javascript|application\/x-javascript|video|audio)/.test(type) || /\.(js|css|png|jpe?g|gif|svg|woff2?|ico|map)$/i.test(url.pathname)) { skipped++; continue; }
     const post = request.postData || {};
     const json = /json/.test(post.mimeType || '');
-    const headers = headerMap((request.headers || []).filter((h) => !/^(cookie|authorization|origin|referer|accept-language|dnt|priority|upgrade-insecure-requests|if-.*|pragma|x-api-key)$/i.test(h.name)), 'name');
+    // An answer from the cache of the browser says nothing about the server.
+    if (response.status === 304) { skipped++; continue; }
+    const headers = headerMap((request.headers || []).filter((h) => !/^(origin|referer|accept-language|dnt|priority|upgrade-insecure-requests|if-.*|pragma)$/i.test(h.name) && !PRIVATE.test(h.name)), 'name');
+    const search = [...url.searchParams].map(([name, value]) => `${encodeURIComponent(name)}=${PRIVATE.test(name) ? withoutPrivate(value, plan.fill, name) : encodeURIComponent(value)}`).join('&');
+    const posted = post.params && post.params.length && !json ? withoutPrivate(pairs(post.params, 'name'), plan.fill) : null;
+    let text = post.text;
+    if (json && text) { try { const found = new Set(); const value = withoutPrivate(JSON.parse(text), found); if (found.size) { text = JSON.stringify(value, null, 2); for (const name of found) plan.fill.add(name); } } catch { /* sent as it was */ } }
     const checks = [{ on: 'status', op: 'equals', value: response.status }];
     if (/json/.test(type)) checks.push({ on: 'header', path: 'content-type', op: 'contains', value: 'json' });
-    const steps = [{ type: 'request', name: `${request.method} ${url.pathname}`, method: request.method, url: `{{baseUrl}}${url.pathname}${url.search}`, headers, ...(post.params && post.params.length && !json ? { bodyType: 'form', body: textOf(pairs(post.params, 'name')) } : post.text ? { bodyType: json ? 'json' : 'text', body: post.text } : { bodyType: 'none' }), checks }];
+    const steps = [{ type: 'request', name: `${request.method} ${url.pathname}`, method: request.method, url: `{{baseUrl}}${url.pathname}${search ? `?${search}` : ''}`, headers, ...(posted ? { bodyType: 'form', body: textOf(posted) } : text ? { bodyType: json ? 'json' : 'text', body: text } : { bodyType: 'none' }), ...(response.status >= 300 && response.status < 400 ? { followRedirects: false } : {}), checks }];
     if (response.status < 100) continue;
     groups.set(url.origin, [...(groups.get(url.origin) || []), steps]);
   }
-  const plan = new Plan('Recorded in the browser');
   for (const [origin, items] of groups) {
     const { host } = new URL(origin);
     const before = plan.tests.length;
     plan.group(`Calls to ${host}`, items, split);
-    for (const test of plan.tests.slice(before)) test.variables = { baseUrl: origin };
+    for (const test of plan.tests.slice(before)) test.variables = { baseUrl: origin, ...Object.fromEntries([...plan.fill].filter((name) => JSON.stringify(test.steps).includes(`{{${name}}}`)).map((name) => [name, ''])) };
   }
   if (skipped) plan.warnings.push(`${skipped} images, scripts and similar were left out`);
   if (plan.tests.length) plan.warnings.push('Cookies and credentials of the recording were left out. Add a step that signs in where one is needed.');
@@ -356,9 +415,12 @@ function openApi(doc, { split }) {
     const sample = media ? media.example ?? (media.examples ? (resolve(Object.values(media.examples)[0]) || {}).value : undefined) ?? (media.schema ? exampleFor(media.schema, resolve) : undefined) : old && old.schema ? exampleFor(old.schema, resolve) : undefined;
     const answers = response && (response.content ? (Object.entries(response.content).find(([name]) => /json/i.test(name)) || [])[1] : response.schema ? { schema: response.schema } : null);
     const schema = answers && answers.schema ? inlined(answers.schema, resolve) : null;
+    const auth = signIn(doc, operation, resolve);
+    for (const name of auth.names) plan.fill.add(name);
     const step = {
       type: 'request', name: String(operation.summary || operation.operationId || `${method} ${path}`).slice(0, 200), method, url: `{{baseUrl}}${url}`, headers: Object.fromEntries(inside('header').map((p) => [p.name, example(p)])), query: Object.fromEntries(inside('query').map((p) => [p.name, example(p)])),
       ...(sample === undefined ? { bodyType: 'none' } : /urlencoded/.test(type || '') ? { bodyType: 'form', body: textOf(sample) } : /multipart/.test(type || '') ? { bodyType: 'multipart', body: textOf(sample) } : { bodyType: 'json', body: textOf(sample) }),
+      ...(auth.auth ? { auth: auth.auth } : {}),
       checks: [wanted ? { on: 'status', op: 'equals', value: Number(wanted) } : { on: 'status', op: '<', value: 400 }, ...(schema ? [{ on: 'body', path: '', op: 'schema', value: schema }] : [])],
     };
     const tag = String((operation.tags || [])[0] || 'All operations');
@@ -367,10 +429,20 @@ function openApi(doc, { split }) {
   for (const [tag, items] of byTag) {
     const before = plan.tests.length;
     plan.group(tag, items, split);
-    for (const test of plan.tests.slice(before)) { test.variables = { baseUrl: base || 'http://localhost:3000' }; for (const step of test.steps) step.continueOnFailure = true; }
+    for (const test of plan.tests.slice(before)) { test.variables = { baseUrl: base || 'http://localhost:3000', ...Object.fromEntries(['token', 'user', 'password', 'apiKey'].filter((name) => plan.fill.has(name) && JSON.stringify(test.steps).includes(`{{${name}}}`)).map((name) => [name, ''])) }; for (const step of test.steps) step.continueOnFailure = true; }
   }
   if (plan.tests.length) plan.warnings.push('Ids and other values are made-up examples. Replace them with ones that exist, or with values saved from earlier steps.');
   return plan.finish('The document has no operations');
+}
+// The first way to sign in that is described, with variables for what is private.
+function signIn(doc, operation, resolve) {
+  const [first] = operation.security || doc.security || [];
+  const [name] = Object.keys(first || {});
+  const scheme = name && resolve(((doc.components || {}).securitySchemes || doc.securityDefinitions || {})[name]);
+  if (!scheme) return { names: [] };
+  if (scheme.type === 'apiKey') return scheme.in === 'cookie' ? { names: [] } : { auth: { type: 'apikey', name: scheme.name, in: scheme.in === 'query' ? 'query' : 'header', token: '{{apiKey}}' }, names: ['apiKey'] };
+  if (scheme.type === 'basic' || (scheme.type === 'http' && /^basic$/i.test(scheme.scheme))) return { auth: { type: 'basic', user: '{{user}}', pass: '{{password}}' }, names: ['user', 'password'] };
+  return { auth: { type: 'bearer', token: '{{token}}' }, names: ['token'] };
 }
 // A schema that stands on its own. One that contains itself is left open there.
 function inlined(schema, resolve, path = [], budget = { left: 3000 }) {
@@ -396,10 +468,11 @@ function curl(text) {
   const plan = new Plan('curl');
   const commands = text.replace(/\\\r?\n/g, ' ').split(/\r?\n(?=\s*curl\s)/).map((part) => part.trim()).filter((part) => /^curl\s/.test(part));
   const steps = commands.map((command) => {
-    const { method, url, headers, body } = parseCurl(command);
+    const { method, url, headers, body, form, file } = parseCurl(command);
+    if (file || (form && Object.values(form).some((value) => isObject(value)))) plan.files++;
     const type = Object.entries(headers).find(([name]) => name.toLowerCase() === 'content-type');
     const { host, pathname } = new URL(url);
-    return { type: 'request', name: `${method} ${pathname}`, method, url: templates(url), headers: Object.fromEntries(Object.entries(headers).filter(([name]) => !SKIP_HEADER.test(name))), ...(body ? { bodyType: type && /json/i.test(type[1]) ? 'json' : 'text', body } : { bodyType: 'none' }), host };
+    return { type: 'request', name: `${method} ${pathname}`, method, url: templates(url), headers: Object.fromEntries(Object.entries(headers).filter(([name]) => !SKIP_HEADER.test(name))), ...(form ? { bodyType: 'multipart', body: textOf(form) } : body ? { bodyType: type && /json/i.test(type[1]) ? 'json' : 'text', body } : { bodyType: 'none' }), host };
   });
   plan.name = steps.length ? steps[0].host : 'curl';
   plan.suite = '';
@@ -414,7 +487,7 @@ function httpFile(text) {
     const lines = block.split('\n');
     let name = i ? lines.shift().trim() : ''; // what stands before the first "###" has no title
     const handlers = [];
-    while (lines.length && !/^\s*(?:(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s+\S|https?:\/\/|\{\{)/.test(lines[0])) {
+    while (lines.length && !/^\s*(?:[A-Z]{3,12}\s+(?:https?:|\/|\{\{)|https?:\/\/|\{\{)/.test(lines[0])) {
       const line = lines.shift().trim();
       const variable = /^@([\w.-]+)\s*=\s*(.*)$/.exec(line);
       const title = /^(?:#|\/\/)\s*@name\s+(.+)$/.exec(line);
@@ -422,13 +495,14 @@ function httpFile(text) {
       if (title) [, name] = title;
     }
     if (!lines.length) continue;
-    const [, method = 'GET', url] = /^\s*(?:([A-Z]+)\s+)?(\S+)(?:\s+HTTP\/[\d.]+)?\s*$/.exec(lines.shift()) || [];
+    const [, method = 'GET', url] = /^\s*(?:([A-Z]+)\s+)?(\S.*?)(?:\s+HTTP\/[\d.]+)?\s*$/.exec(lines.shift()) || [];
     if (!url) continue;
+    if (!METHODS.includes(method)) { plan.others++; continue; }
     let address = url;
     while (lines.length && /^\s+[?&]/.test(lines[0])) address += lines.shift().trim();
     const headers = {};
     while (lines.length && lines[0].trim()) { const line = lines.shift(); const at = line.indexOf(':'); if (at > 0 && !/^\s*(#|\/\/)/.test(line)) headers[line.slice(0, at).trim()] = templates(line.slice(at + 1).trim()); }
-    let body = lines.join('\n').replace(/^>\s*\{%([\s\S]*?)%\}/gm, (_all, script) => { handlers.push(script); return ''; }).replace(/^(#|\/\/).*$/gm, '').trim();
+    let body = lines.join('\n').replace(/^>\s*\{%([\s\S]*?)%\}/gm, (_all, script) => { handlers.push(script); return ''; }).trim();
     if (/^<\s/.test(body)) { plan.warnings.push(`"${name || address}" reads its body from a file, which was left out`); body = ''; }
     const type = Object.entries(headers).find(([key]) => key.toLowerCase() === 'content-type');
     // client.test("…", () => client.assert(response.status === 200)) of JetBrains
@@ -444,7 +518,7 @@ const KINDS = { postman: 'Postman collection', 'postman-environment': 'Postman e
 function detect(text) {
   if (/^\s*(?:#[^\n]*\n\s*)*curl\s/.test(text)) return ['curl', text];
   if (/^(meta|get|post|put|patch|delete|vars)\s*\{\r?\n/m.test(text) && !/^\s*[[{]/.test(text)) return ['bruno', text];
-  if (/^\s*(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s+\S+/m.test(text) && !/^\s*[[{]/.test(text) && !/^(\s*#[^\n]*\n)*\s*(openapi|swagger|sidegate|name|type|steps|tests)\s*:/.test(text)) return ['http', text];
+  if (/^\s*(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s+\S/m.test(text) && !/^\s*[[{]/.test(text) && !/^(\s*#[^\n]*\n)*\s*(openapi|swagger|sidegate|name|type|steps|tests)\s*:/.test(text)) return ['http', text];
   const doc = parseDocument(text);
   if (doc.openapi || doc.swagger) return ['openapi', doc];
   if (doc.log && Array.isArray(doc.log.entries)) return ['har', doc];
@@ -455,6 +529,31 @@ function detect(text) {
   if ([].concat(doc).every((item) => item && (item.requests || item.folders))) return ['hoppscotch', doc];
   if (doc.tests || doc.steps || (Array.isArray(doc) && doc.every((item) => item && item.steps))) return ['sidegate', doc];
   throw new ImportError('Not recognised. Use a Postman, Insomnia, Hoppscotch, Bruno, OpenAPI or HAR file, a .http file or curl commands.');
+}
+
+// One bad check or request does not cost the rest: it is taken out and told.
+function repaired(raw, lost) {
+  let test = raw;
+  for (let round = 0; round < 4; round++) {
+    const { value, problems } = normalize(test);
+    if (!problems) return { value: value.steps.length || !(raw.steps || []).length ? value : null, problem: lost.at(-1) };
+    const [[where, message]] = Object.entries(problems);
+    const bad = new Map();
+    for (const [path, text] of Object.entries(problems)) {
+      const [, list, at, part, index] = /^(steps|cleanup)\.(\d+)(?:\.(checks|save)\.(\d+))?/.exec(path) || [];
+      if (!list) return { value: null, problem: `${where}: ${message}` };
+      const step = (bad.get(`${list}.${at}`) || bad.set(`${list}.${at}`, { list, at: Number(at), whole: false, checks: new Set(), save: new Set() }).get(`${list}.${at}`));
+      if (part) step[part].add(Number(index)); else step.whole = true;
+      const source = test[list][at] || {};
+      lost.push(`${String(source.name || source.type || `step ${Number(at) + 1}`).slice(0, 60)}: ${text}`);
+    }
+    test = { ...test };
+    for (const list of ['steps', 'cleanup']) {
+      if (!Array.isArray(test[list])) continue;
+      test[list] = test[list].flatMap((step, i) => { const found = bad.get(`${list}.${i}`); if (!found) return [step]; if (found.whole) return []; return [{ ...step, ...(Array.isArray(step.checks) ? { checks: step.checks.filter((_c, n) => !found.checks.has(n)) } : {}), ...(Array.isArray(step.save) ? { save: step.save.filter((_c, n) => !found.save.has(n)) } : {}) }]; });
+    }
+  }
+  return { value: null, problem: 'it could not be read' };
 }
 
 // → { kind, label, name, tests: [definition], environments, warnings }
@@ -476,20 +575,22 @@ export function planTests(text, { suite, split = 'folder' } = {}) {
   // does not pass is reported instead of stopping the rest.
   const tests = [];
   const names = new Set();
+  const lost = [];
   for (const raw of plan.tests) {
-    const { value, problems } = normalize({ ...raw, ...(suite ? { suite } : {}) });
-    if (problems) { const [where, message] = Object.entries(problems)[0]; plan.warnings.push(`"${String(raw && raw.name || 'A test').slice(0, 100)}" was left out: ${where}: ${message}`); continue; }
+    const { value, problem } = repaired({ ...raw, ...(suite ? { suite } : {}) }, lost);
+    if (!value) { plan.warnings.push(`"${String(raw && raw.name || 'A test').slice(0, 100)}" was left out: ${problem}`); continue; }
     let { name } = value;
     for (let n = 2; names.has(name); n++) name = `${value.name} (${n})`;
     names.add(name);
     tests.push({ ...value, name });
   }
-  if (!tests.length && !plan.environments.length) throw new ImportError(plan.warnings[0] || 'Nothing to import');
+  if (lost.length) plan.warnings.push(`${lost.length} ${lost.length === 1 ? 'part does' : 'parts do'} not fit here and ${lost.length === 1 ? 'was' : 'were'} left out: ${lost.slice(0, 5).join('; ')}${lost.length > 5 ? '…' : ''}`);
+  if (!tests.length && !plan.environments.length) throw new ImportError(plan.warnings.at(-1) || 'Nothing to import');
   return { kind, label: KINDS[kind], name: plan.name, tests, environments: plan.environments, warnings: plan.warnings };
 }
 
 // { name, variables: { a: 1 }, secrets: { b: … } } or the long form
 export function readEnvironment(env) {
-  const list = (values, secret) => Object.entries(values || {}).map(([name, value]) => ({ name, value, ...(secret ? { secret: true } : {}) }));
+  const list = (values, secret) => Object.entries(isObject(values) ? values : {}).map(([name, value]) => ({ name, value, ...(secret ? { secret: true } : {}) }));
   return { name: String(env.name || 'Environment'), variables: [...(Array.isArray(env.variables) ? env.variables : list(env.variables)), ...list(env.secrets, true)] };
 }

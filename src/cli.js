@@ -97,7 +97,11 @@ export async function main(argv) {
         'dry-run': { type: 'boolean' }, 'no-autostart': { type: 'boolean' }, version: { type: 'boolean', short: 'v' }, help: { type: 'boolean', short: 'h' },
       },
     });
-  } catch (error) { fail(`${error.message}\n\n${HELP}`); }
+  } catch (error) {
+    // For tests, 1 means that one failed.
+    if (argv[0] === 'test') { process.stderr.write(`${error.message}\nSee: sidegate --help\n`); process.exit(2); }
+    fail(`${error.message}\n\n${HELP}`);
+  }
   const { values, positionals } = parsed;
   if (values.version) return print(version());
   if (values.help) return print(HELP);

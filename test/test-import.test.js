@@ -46,7 +46,7 @@ test('common assertions of scripts become checks', () => {
   assert.deepEqual(short(found.checks).sort((a, b) => String(a).localeCompare(String(b))), [
     ['status', 'equals', 201], ['status', 'in', [200, 201]], ['status', 'equals', 200], ['time', '<', 500], ['body.name', 'equals', 'Ana'], ['body.items[0].sku', 'equals', 'A-1'], ['body.odd-key.id', 'type', 'number'],
     ['body.items', 'length', 2], ['body.items', 'length', 2], ['body.active', 'equals', true], ['body.deleted', 'not_exists'], ['body.error', 'not_exists'], ['body.total', '>=', 10], ['body.tags', 'contains', 'new'], ['body.id', 'exists'],
-    ['body.user.role', 'equals', 'admin'], ['body.email', 'regex', '@example\\.com$'], ['body.address', 'matches', { city: 'Recife' }], ['header.Content-Type', 'contains', 'json'], ['text', 'not_contains', 'error'], ['text', 'contains', 'token'],
+    ['body.user.role', 'equals', 'admin'], ['body.email', 'regex', '(?i:@example\\.com$)'], ['body.address', 'matches', { city: 'Recife' }], ['header.Content-Type', 'contains', 'json'], ['text', 'not_contains', 'error'], ['text', 'contains', 'token'],
   ].sort((a, b) => String(a).localeCompare(String(b))));
   assert.deepEqual(found.save.map((s) => [s.name, s.path]), [['token', 'access_token'], ['orderId', 'items[0].id']]);
   assert.deepEqual(found.set, { kind: 'guest', when: '{{now.ms}}' });
@@ -56,7 +56,8 @@ test('common assertions of scripts become checks', () => {
 });
 
 test('variables of other tools get names that work here', () => {
-  assert.equal(templates('{{base_url}}/{{user name}}/{{$guid}}/{{$timestamp}}/{{$randomEmail}}/{{a.b}}'), '{{base_url}}/{{user_name}}/{{uuid}}/{{now.unix}}/{{fake.email}}/{{a.b}}');
+  assert.equal(templates('{{base_url}}/{{user name}}/{{$guid}}/{{$timestamp}}/{{$randomEmail}}/{{a.b}}'), '{{base_url}}/{{user_name}}/{{uuid}}/{{now.unix}}/{{fake.email}}/{{a_b}}');
+  assert.equal(templates('{{$randomInt 5 10}} {{$nothing.known}}'), '{{randomInt 5 10}} {{nothing_known}}');
   assert.equal(templates('{{ _.token }} <<legacy>>'), '{{token}} {{legacy}}');
 });
 
@@ -135,7 +136,7 @@ test('what is not a test is refused in words, and a bad test does not stop the o
   for (const [text, message] of [['', /Nothing to import/], ['hello', /Not valid|Not recognised/], ['{"a":1}', /Not recognised/], ['{"info":{"name":"x"},"item":[]}', /no requests/]]) assert.throws(() => planTests(text), message);
   const mixed = plan('tests:\n  - { name: Good, steps: [{ wait: 1 }] }\n  - { name: Bad, steps: [{ wait: x }] }\n  - { name: Good, steps: [{ wait: 1 }] }\n');
   assert.deepEqual(mixed.tests.map((item) => item.name), ['Good', 'Good (2)']);
-  assert.match(mixed.warnings[0], /"Bad" was left out: steps\.0\.ms/);
+  assert.match(mixed.warnings[0], /"Bad" was left out: step 1: Must be an integer/);
 
   const app = await bootTestApp();
   t.after(() => app.close());
@@ -146,4 +147,56 @@ test('what is not a test is refused in words, and a bad test does not stop the o
   for (let i = 0; i < 2; i++) twice.push((await api(app, 'POST', '/tests/import', { text: JSON.stringify(POSTMAN), names: ['Orders'] })).json);
   assert.deepEqual(twice.map((r) => [r.created[0].name, r.environments[0].name]), [['Orders', 'Shop'], ['Orders (2)', 'Shop (2)']]);
   assert.equal((await api(app, 'POST', '/tests/import', { text: '{' })).status, 400);
+});
+
+test('what does not fit costs only itself, and is told', () => {
+  const item = (name, request, exec) => ({ name, request, ...(exec ? { event: [{ listen: 'test', script: { exec: [exec] } }] } : {}) });
+  const found = plan({ info: { name: 'P' }, variable: [{ key: 'api.url', value: 'http://a.test' }], item: [
+    item('Good', { method: 'GET', url: '{{api.url}}/x' }, "pm.expect(pm.response.text()).to.match(/a{2,1}/); pm.expect(pm.response.text()).to.include('x').and.not.include('y');"),
+    item('Odd', { method: 'PROPFIND', url: 'http://a.test' }), item('Empty', { method: 'GET', url: '' }),
+    item('No raw', { method: 'POST', url: { protocol: 'https', host: ['a', 'test'], port: '8443', path: ['v1', 'x'], query: [{ key: 'q', value: '1' }] }, body: { mode: 'urlencoded', urlencoded: [{ key: 'ids', value: '1' }, { key: 'ids', value: '2' }] } }, "pm.expect(pm.response.json().list).to.be.an('array').that.is.not.empty; pm.expect(pm.response.json().text).to.equal('Done :)');"),
+    item('File', { method: 'POST', url: 'http://a.test', body: { mode: 'formdata', formdata: [{ key: 'f', type: 'file', src: '/tmp/a.png' }] } }),
+  ] });
+  assert.deepEqual(found.tests[0].steps.map((s) => s.name), ['Good', 'No raw', 'File']);
+  const [good, raw] = found.tests[0].steps;
+  assert.equal(good.url, '{{api_url}}/x');
+  assert.equal(found.environments[0].variables[0].name, 'api_url');
+  assert.deepEqual(short(good.checks), [['text', 'contains', 'x'], ['text', 'not_contains', 'y']]);
+  assert.deepEqual([raw.url, JSON.parse(raw.body)], ['https://a.test:8443/v1/x?q=1', { ids: ['1', '2'] }]);
+  assert.deepEqual(short(raw.checks), [['body.list', 'type', 'array'], ['body.list', 'not_empty'], ['body.text', 'equals', 'Done :)']]);
+  assert.match(found.warnings.join('\n'), /1 request sends a file[\s\S]*3 parts do not fit here and were left out: Good: [\s\S]*Odd: [\s\S]*Empty: /);
+});
+
+test('recordings and descriptions keep private values out and can run', () => {
+  const entry = (method, url, status, extra = {}) => ({ request: { method, url, headers: [{ name: 'X-Auth-Token', value: 'private-1' }, { name: 'If-None-Match', value: '1' }], ...extra }, response: { status, content: { mimeType: 'application/json' } } });
+  const har = plan({ log: { entries: [entry('POST', 'https://a.test/login?access_token=private-2&page=2', 302, { postData: { mimeType: 'application/x-www-form-urlencoded', params: [{ name: 'user', value: 'ana' }, { name: 'password', value: 'private-3' }] } }), entry('GET', 'https://a.test/me', 304), entry('POST', 'https://a.test/x', 200, { postData: { mimeType: 'application/json', text: '{"card":{"token":"private-4"},"n":1}' } })] } });
+  assert.ok(!JSON.stringify(har).includes('private-'));
+  const [login, next] = har.tests[0].steps;
+  assert.deepEqual([login.url, login.followRedirects, JSON.parse(login.body), JSON.parse(next.body)], ['{{baseUrl}}/login?access_token={{access_token}}&page=2', false, { user: 'ana', password: '{{password}}' }, { card: { token: '{{token}}' }, n: 1 }]);
+  assert.deepEqual(Object.keys(har.tests[0].variables).sort(), ['access_token', 'baseUrl', 'password', 'token']);
+  assert.match(har.warnings.join(' '), /Fill them in before you run/);
+  const api_ = plan({ openapi: '3.0.0', info: { title: 'S' }, components: { securitySchemes: { b: { type: 'http', scheme: 'bearer' }, k: { type: 'apiKey', in: 'header', name: 'X-K' } } }, security: [{ b: [] }], paths: { '/a': { get: { responses: { 200: {} } }, post: { security: [{ k: [] }], responses: { 201: {} } }, delete: { security: [], responses: { 204: {} } } } } });
+  assert.deepEqual(api_.tests[0].steps.map((s) => s.auth && [s.auth.type, s.auth.name, s.auth.token]), [['bearer', undefined, '{{token}}'], ['apikey', 'X-K', '{{apiKey}}'], undefined]);
+});
+
+test('the smaller formats keep what they say', () => {
+  const insomnia = plan({ _type: 'export', resources: [{ _id: 'w', _type: 'workspace', name: 'W' }, { _id: 's', _type: 'websocket_request', parentId: 'w', name: 'S', url: 'ws://a' }, { _id: 'r', _type: 'request', parentId: 'w', name: 'R', method: 'GET', url: 'http://a.test/:id', pathParameters: [{ name: 'id', value: '7' }], parameters: [{ name: 'a', value: '1' }, { name: 'a', value: '2' }], headers: [{ name: 'X', value: "{% uuid 'v4' %}" }] }] });
+  assert.equal(insomnia.tests[0].steps[0].url, 'http://a.test/7?a=1&a=2');
+  assert.match(insomnia.warnings.join(' '), /1 template tags of Insomnia.*1 item was left out/);
+  const file = plan('PROPFIND http://a.test/dav\n\n### Create\nPOST http://a.test/{{ my id }}/x HTTP/1.1\n\n# a title\ntext\n');
+  assert.deepEqual([file.tests[0].steps.length, file.tests[0].steps[0].url, file.tests[0].steps[0].body], [1, 'http://a.test/{{my_id}}/x', '# a title\ntext']);
+  const curl = plan("curl -G http://a.test/s -d q=1\ncurl -I http://a.test/h\ncurl http://a.test/u -F name=x -F 'file=@/tmp/a.txt;type=text/plain'\ncurl http://a.test/f -d @body.json");
+  assert.deepEqual(curl.tests[0].steps.map((s) => [s.method, s.url, s.bodyType]), [['GET', 'http://a.test/s?q=1', 'none'], ['HEAD', 'http://a.test/h', 'none'], ['POST', 'http://a.test/u', 'multipart'], ['POST', 'http://a.test/f', 'none']]);
+  assert.deepEqual(JSON.parse(curl.tests[0].steps[2].body), { name: 'x', file: { filename: 'a.txt', content: '' } });
+  const bru = plan('meta {\n  name: K\n}\n\nget {\n  url: http://a.test/:id\n}\n\nparams:path {\n  id: 7\n}\n\nauth:apikey {\n  key: X-K\n  value: {{k}}\n  placement: header\n}\n');
+  assert.deepEqual([bru.tests[0].steps[0].url, bru.tests[0].steps[0].auth.name], ['http://a.test/7', 'X-K']);
+  assert.throws(() => planTests('a: &a\n  b: *a\ntests: []\n'), /refers to itself|Not recognised|Nothing/);
+});
+
+test('hostile documents are read quickly', () => {
+  const started = performance.now();
+  templates(`{{${' '.repeat(50_000)}`);
+  templates('{{'.repeat(50_000));
+  for (const part of ['expect(', 'expect((', 'pm.expect(a).to', "pm.expect('", 'const a = b.c;', 'pm.test("a", () => { ', 'tests["a"] = ', '{% ']) readScript(part.repeat(2_000));
+  assert.ok(performance.now() - started < 5_000, `${Math.round(performance.now() - started)} ms`);
 });

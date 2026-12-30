@@ -7,6 +7,7 @@ import { findApp } from '../mcp/bridge.js';
 import { lines, spent, titleOf } from './report.js';
 
 const FORMATS = ['pretty', 'json', 'junit', 'html'];
+const SIGNALS = process.platform === 'win32' ? ['SIGINT', 'SIGTERM'] : ['SIGINT', 'SIGTERM', 'SIGHUP'];
 const FILES = ['sidegate.yaml', 'sidegate.yml'];
 const sleep = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
 class Problem extends Error {}
@@ -19,13 +20,12 @@ function startProgram(command) {
   child.stdout.on('data', keep);
   child.stderr.on('data', keep);
   const program = { output: () => output, ended: null, stop: async () => {
-    if (program.ended !== null) return;
-    if (process.platform === 'win32') spawnSync('taskkill', ['/pid', String(child.pid), '/t', '/f']);
-    else {
-      try { process.kill(-child.pid, 'SIGTERM'); } catch { /* already gone */ }
-      for (let i = 0; i < 50 && program.ended === null; i++) await sleep(100);
-      if (program.ended === null) { try { process.kill(-child.pid, 'SIGKILL'); } catch { /* already gone */ } }
-    }
+    if (process.platform === 'win32') { if (program.ended === null) spawnSync('taskkill', ['/pid', String(child.pid), '/t', '/f']); return; }
+    // The shell may be gone while what it started goes on: the whole group is asked.
+    const signal = (name) => { try { process.kill(-child.pid, name); return true; } catch { return false; } };
+    if (!signal('SIGTERM')) return;
+    for (let i = 0; i < 50; i++) { await sleep(100); if (!signal(0)) return; }
+    signal('SIGKILL');
   } };
   child.on('exit', (code, signal) => { program.ended = code ?? signal; });
   child.on('error', (error) => { program.ended = error.message; });
@@ -33,7 +33,8 @@ function startProgram(command) {
 }
 async function waitFor(url, program, seconds) {
   for (const until = Date.now() + seconds * 1000; Date.now() < until;) {
-    if (program && program.ended !== null) throw new Problem(`The program ended before it answered (${program.ended}):\n${program.output()}`);
+    // One that ends well may have left the app in the background, as Docker does.
+    if (program && program.ended !== null && program.ended !== 0) throw new Problem(`The program ended before it answered (${program.ended}):\n${program.output()}`);
     try { const res = await fetch(url, { signal: AbortSignal.timeout(2000), redirect: 'manual' }); await res.body?.cancel(); if (res.status < 500) return; } catch { /* not up yet */ }
     await sleep(200);
   }
@@ -46,11 +47,20 @@ export async function testCommand(names, values, { print }) {
   const note = (text) => (reporter === 'pretty' || values.out ? print(text) : process.stderr.write(`${text}\n`));
   let app = null;
   let program = null;
+  let running = null; // { base, id }
   const stop = async () => { if (program) await program.stop(); if (app) await app.close(); };
   let stopping = false;
-  const interrupted = () => { if (stopping) process.exit(130); stopping = true; stop().finally(() => process.exit(130)); };
-  process.on('SIGINT', interrupted);
-  process.on('SIGTERM', interrupted);
+  // First the run, whose clean-up still needs the app, then the app.
+  const halt = async () => {
+    if (running) {
+      const { base, id } = running;
+      await appRequest(base, 'POST', `/test-runs/${id}/cancel`, {}).catch(() => {});
+      for (let i = 0; i < 175 && !(await appRequest(base, 'GET', `/test-runs/${id}`).catch(() => ({ finishedAt: 1 }))).finishedAt; i++) await sleep(200);
+    }
+    await stop();
+  };
+  const interrupted = () => { if (stopping) process.exit(130); stopping = true; process.stderr.write('Stopping, and cleaning up. Again to leave at once.\n'); halt().finally(() => process.exit(130)); };
+  for (const name of SIGNALS) process.on(name, interrupted);
   try {
     let file = values.file;
     let base = file ? null : await findApp({ autostart: false });
@@ -73,8 +83,7 @@ export async function testCommand(names, values, { print }) {
 
     const variables = Object.fromEntries((values.var || []).map((pair) => { const at = pair.indexOf('='); if (at < 1) throw new Problem(`--var needs name=value, not "${pair}"`); return [pair.slice(0, at), pair.slice(at + 1)]; }));
     const run = await appRequest(base, 'POST', '/test-runs', { ...(names.length ? { names } : {}), ...(values.suite ? { suites: values.suite } : {}), ...(values.tag ? { tags: values.tag } : {}), ...(values.env ? { environment: values.env } : {}), variables, bail: !!values.bail, trigger: 'cli' });
-    const cancel = () => { appRequest(base, 'POST', `/test-runs/${run.id}/cancel`, {}).catch(() => {}); };
-    process.prependListener('SIGINT', cancel);
+    running = { base, id: run.id };
 
     let current;
     const told = new Set();
@@ -90,9 +99,11 @@ export async function testCommand(names, values, { print }) {
           for (const line of lines(await appRequest(base, 'GET', `/test-results/${result.id}`))) print(`    ${line}`);
         }
       }
-      if (current.finishedAt) break;
+      if (current.finishedAt || stopping) break;
       await sleep(150);
     }
+    if (stopping) return;
+    running = null;
     const count = (status) => current.results.filter((result) => result.status === status).length;
     const report = reporter === 'pretty' ? null : await appRequest(base, 'GET', `/test-runs/${run.id}/report?format=${reporter}`);
     const written = report && (typeof report === 'string' ? report : `${JSON.stringify(report, null, 2)}\n`);
@@ -100,12 +111,11 @@ export async function testCommand(names, values, { print }) {
     note(`\n${count('passed')} passed, ${count('failed')} failed${count('not_run') ? `, ${count('not_run')} not run` : ''} in ${spent(current.durationMs)}${current.environment ? ` · ${current.environment}` : ''}`);
     if (current.status !== 'passed') process.exitCode = 1;
   } catch (error) {
+    if (stopping) return;
     // 1 says a test failed; 2 says they could not be run at all.
     process.stderr.write(`${error.message}\n`);
     process.exitCode = 2;
   } finally {
-    process.removeListener('SIGINT', interrupted);
-    process.removeListener('SIGTERM', interrupted);
-    if (!stopping) await stop();
+    if (!stopping) { for (const name of SIGNALS) process.removeListener(name, interrupted); await stop(); }
   }
 }

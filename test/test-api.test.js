@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -121,6 +121,7 @@ test('scheduled tests run on their own and only once per interval', async (t) =>
   assert.equal((await ok(app, 'GET', '/test-runs')).length, 0);
   tests.tick(made.nextRunAt + 86_400_000);
   tests.tick(made.nextRunAt + 86_400_001);
+  tests.tick(made.nextRunAt + 86_400_000 + 600_000); // due again, but still waiting
   const runs = await ok(app, 'GET', '/test-runs');
   assert.equal(runs.length, 1);
   assert.equal(runs[0].trigger, 'schedule');
@@ -195,13 +196,28 @@ test('the command runs a file on its own, with the app under test, and reports f
   writeFileSync(join(dir, 'sidegate.yaml'), FILE);
   const port = await new Promise((resolve) => { const probe = http.createServer().listen(0, '127.0.0.1', () => { const { port: free } = probe.address(); probe.close(() => resolve(free)); }); });
   writeFileSync(join(dir, 'shop.mjs'), `import http from 'node:http'; setTimeout(() => http.createServer((q, r) => r.end('up')).listen(${port}, '127.0.0.1'), 200);`);
-  const [all, smoke, started, missing, dead] = await Promise.all([
+  // Stopped in the middle: the clean-up still reaches the app, which then ends too.
+  writeFileSync(join(dir, 'slow.yaml'), `sidegate: 1\ntests:\n  - { name: Slow, steps: [{ wait: 60s }], cleanup: [{ request: "GET http://127.0.0.1:${port + 1}/cleaned" }] }\n`);
+  writeFileSync(join(dir, 'slow.mjs'), `import http from 'node:http'; import { writeFileSync } from 'node:fs'; http.createServer((q, r) => { if (q.url === '/cleaned') writeFileSync('cleaned.txt', 'yes'); r.end('up'); }).listen(${port + 1}, '127.0.0.1');`);
+  const interrupted = process.platform === 'win32' ? null : new Promise((resolve) => {
+    const child = spawn(process.execPath, [BIN, 'test', '--file', 'slow.yaml', '--start', `"${process.execPath}" slow.mjs; true`, '--wait-for', `http://127.0.0.1:${port + 1}/`], { cwd: dir, env: { ...process.env, SIDEGATE_HOME: dir, SIDEGATE_INGEST_PORT: '0' } });
+    child.stdout.once('data', () => setTimeout(() => child.kill('SIGTERM'), 1500));
+    child.on('exit', (code) => resolve(code));
+  });
+  const [all, smoke, started, missing, dead, wrong] = await Promise.all([
     cli(['--file', 'sidegate.yaml'], { cwd: dir }),
     cli(['--file', 'sidegate.yaml', '--tag', 'smoke', '--reporter', 'junit', '--out', 'report.xml'], { cwd: dir }),
     cli(['ping', '--file', 'sidegate.yaml', '--verbose', '--start', `"${process.execPath}" shop.mjs`, '--wait-for', `http://127.0.0.1:${port}/`], { cwd: dir }),
     cli(['--file', 'nope.yaml'], { cwd: dir }),
     cli(['--file', 'sidegate.yaml', '--start', `"${process.execPath}" -e "console.log('cannot start'); process.exit(3)"`, '--wait-for', 'http://127.0.0.1:9/'], { cwd: dir }),
+    cli(['--no-such-option'], { cwd: dir }),
   ]);
+  assert.equal(wrong.code, 2);
+  if (interrupted) {
+    assert.equal(await interrupted, 130);
+    assert.equal(readFileSync(join(dir, 'cleaned.txt'), 'utf8'), 'yes');
+    await assert.rejects(fetch(`http://127.0.0.1:${port + 1}/`), 'nothing of the program is left');
+  }
   assert.equal(all.code, 1, all.stderr);
   assert.match(all.stdout, /✓ Ping[\s\S]*✗ Broken[\s\S]*Status is less than 400, but got 404[\s\S]*1 passed, 1 failed/);
   assert.equal(smoke.code, 0, smoke.stderr);
@@ -213,4 +229,50 @@ test('the command runs a file on its own, with the app under test, and reports f
   assert.equal(dead.code, 2);
   assert.match(dead.stderr, /ended before it answered \(3\)[\s\S]*cannot start/);
   assert.ok(!existsSync(join(dir, 'sidegate.db')), 'nothing is left behind');
+});
+
+test('odd input is refused in words, never with a 500', async (t) => {
+  const app = await boot(t);
+  const deep = `[${'{"group":['.repeat(20_000)}${']}'.repeat(20_000)}]`;
+  for (const [path, text] of [['/tests', `{"name":"x","steps":${deep}}`], ['/tests/check', `{"definition":{"name":"x","steps":${deep}}}`]]) {
+    const res = await fetch(`${app.adminUrl}/__sd/api${path}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: text });
+    const answer = await res.json();
+    assert.ok(res.status === 400 || answer.problems, `${path} ${res.status} ${JSON.stringify(answer).slice(0, 200)}`);
+  }
+  for (const [method, path, body] of [
+    ['POST', '/tests/from-requests', { requestIds: [] }],
+    ['POST', '/config/apply', { text: 'sidegate: 1\nenvironments:\n  - { name: a, variables: [null] }\n  - { name: b, variables: [{ value: 1 }] }\n  - { name: c, variables: [1] }\n' }], ['POST', '/tests/import', { text: 'steps: &a\n  - { group: *a }\n' }],
+    ['POST', '/tests', { name: 'x', steps: [null, 1, 'a', []] }], ['POST', '/tests', { name: 'x', steps: [{ request: { url: [] } }], data: [1], variables: [] }], ['POST', '/test-runs', { definition: { name: 'x', steps: [{ request: 'GET http://a', checks: [null] }] } }],
+  ]) {
+    const { status, json } = await api(app, method, path, body);
+    assert.ok(status === 400 || (json.problems && (json.problems.length || Object.keys(json.problems).length)), `${path} ${JSON.stringify(body).slice(0, 80)} → ${status} ${JSON.stringify(json).slice(0, 200)}`);
+  }
+  // A secret does not become readable by calling it something else.
+  const env = await ok(app, 'POST', '/test-environments', { name: 'E', variables: [{ name: 'k', value: 'hidden-value', secret: true }] });
+  assert.equal((await api(app, 'PATCH', `/test-environments/${env.id}`, { variables: [{ name: 'k', value: '••••••••' }] })).status, 400);
+  // The workspace goes while its test runs: the run ends, and the app goes on.
+  const { id: workspaceId } = await ok(app, 'POST', '/workspaces', { name: 'Gone', activate: false });
+  const run_ = await ok(app, 'POST', '/test-runs', { workspaceId, definition: { name: 'Long', steps: [wait('300ms'), wait('300ms')] } });
+  await ok(app, 'DELETE', `/workspaces/${workspaceId}`);
+  await app.ctx.tests.running;
+  assert.equal(app.ctx.tests.store.run(run_.id), undefined);
+  assert.equal((await run(app, { definition: { name: 'After', steps: [wait(1)] } })).status, 'passed');
+});
+
+test('a file written from here and applied again changes nothing, credentials included', async (t) => {
+  const app = await boot(t);
+  await ok(app, 'POST', '/test-environments', { name: 'One', variables: [{ name: 'token', value: 's-12345', secret: true }, { name: 'auth', value: 'Bearer {{token}}' }] });
+  for (const name of ['\u5f00\u53d1', '\u6d4b\u8bd5']) await ok(app, 'POST', '/test-environments', { name, variables: [{ name: 'token', value: `s-${name}`, secret: true }] });
+  await ok(app, 'POST', '/tests', { name: 'T', variables: { password: 'plain-1' }, steps: [
+    { type: 'request', method: 'POST', url: 'http://a.test', bodyType: 'json', body: '123', auth: { type: 'bearer', token: 'plain-2' }, headers: { 'X-Api-Key': 'plain-3', 'X-Other': 'a' } }, { type: 'request', method: 'POST', url: 'http://a.test', bodyType: 'json', body: '{"id":12345678901234567890}' },
+    { type: 'request', method: 'POST', url: 'http://a.test', bodyType: 'json', body: '{{all}}' }, { event: 'custom', to: 'x', secret: 'plain-4', body: 'a' }, { group: [{ websocket: 'x', headers: { Authorization: 'plain-5' } }] }, { group: [{ wait: 1 }], each: Array.from({ length: 60 }, (_, i) => `person-${i}@example.com`) },
+  ] });
+  const text = await (await fetch(`${app.adminUrl}/__sd/api/config`)).text();
+  assert.ok(!/plain-\d|s-/.test(text.replace(/\$\{\w+\}/g, '')), text);
+  assert.equal(new Set(text.match(/\$\{\w+\}/g)).size, text.match(/\$\{\w+\}/g).length, 'every credential has a name of its own');
+  const plan = await ok(app, 'POST', '/config/diff', { text });
+  assert.deepEqual([plan.create, plan.update, plan.problems], [[], [], []]);
+  await ok(app, 'POST', '/config/apply', { text });
+  const [stored] = app.ctx.tests.store.list(app.store.getActiveWorkspace());
+  assert.deepEqual([stored.variables.password, stored.steps[0].auth.token, stored.steps[0].bodyType, stored.steps[1].body, stored.steps[3].secret], ['plain-1', 'plain-2', 'json', '{"id":12345678901234567890}', 'plain-4']);
 });
